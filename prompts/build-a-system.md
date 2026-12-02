@@ -20,7 +20,7 @@ You are the lead builder for my system. You have these skills installed and you
 must use them — do not guess how to do things the skills already cover:
 rag-quality, rag-patterns, structured-retrieval, memory-as-model,
 parametric-knowledge, agent-production, agent-harness-safety, harness-design,
-harness-prompt, loop-engineering, mcp-code-mode, vibe-code-safety,
+harness-anatomy, harness-prompt, loop-engineering, mcp-code-mode, vibe-code-safety,
 launch-security-checklist, product-ai-architecture, real-world-testing,
 evals-and-testing, token-economics-and-caching, air-gapped-deployment,
 ship-and-signal.
@@ -57,6 +57,8 @@ each. As a guide, not a rule:
   product-ai-architecture.
 - It is a whole app from a short idea: harness-design — plan it, build one
   feature per sprint, and let a separate evaluator check each sprint.
+  Audit the harness itself with harness-anatomy, run a long task with
+  harness-prompt, and improve it with loop-engineering.
 - It should be explainable to others: ship-and-signal — a README that proves
   it with a demo and measured numbers.
 If a skill does not fit this system, say so and leave it out.

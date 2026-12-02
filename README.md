@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.sh)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.sh)
 
-General, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
+20 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -73,7 +73,7 @@ Copy one skill or all of them. To use a skill in a single project only, copy it 
 
 **Muse**
 
-Copy a skill folder into `~/workspace/custom-skills/`. It appears in the skill list and can be loaded with `muse.skill_search`.
+Muse is Meta's personal AI agent. Copy a skill folder into `~/workspace/custom-skills/`. It appears in the skill list and can be loaded with `muse.skill_search`.
 
 **Cursor, Copilot, or any other agent**
 

@@ -101,4 +101,4 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - [GitHub](/opt/hatch/connectors/github/CONNECTOR.md) for publishing the repo, its README and its releases.
 
 - Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with [Custom Connectors and MCPs](/opt/muse/skills/custom-connector-setup/SKILL.md), or build a custom connector.
+- If nothing here fits, look on the web for a maintained API or MCP server and set it up with your agent's custom-connector skill, or build a custom connector.
