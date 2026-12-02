@@ -1,0 +1,5 @@
+name: "real-world-testing"
+title: "Real World Testing"
+description: "Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass."
+category: "Work and knowledge"
+include_in_prompt: true

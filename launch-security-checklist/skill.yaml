@@ -1,0 +1,5 @@
+name: "launch-security-checklist"
+title: "Launch Security Checklist"
+description: "Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing."
+category: "Work and knowledge"
+include_in_prompt: true

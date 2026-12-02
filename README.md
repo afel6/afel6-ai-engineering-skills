@@ -1,0 +1,61 @@
+# afel6-ai-engineering-skills
+
+General, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
+
+Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
+
+## The skills
+
+| Skill | What it does |
+| --- | --- |
+| `rag-quality` | Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis. |
+| `rag-patterns` | Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal. |
+| `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. |
+| `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. |
+| `evals-and-testing` | Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis. |
+| `vibe-code-safety` | Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project. |
+| `launch-security-checklist` | Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing. |
+| `product-ai-architecture` | Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability. |
+| `real-world-testing` | Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass. |
+| `ship-and-signal` | Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof. |
+
+## How to use them with any coding agent
+
+Skills are plain Markdown. Any coding agent can read them.
+
+**Claude Code**
+
+```bash
+git clone https://github.com/afel6/afel6-ai-engineering-skills.git
+cp -r afel6-ai-engineering-skills/rag-quality ~/.claude/skills/
+```
+
+Copy one skill or all of them. To use a skill in a single project only, copy it into that project's `.claude/skills/` folder instead.
+
+**Muse**
+
+Copy a skill folder into `~/workspace/custom-skills/`. It appears in the skill list and can be loaded with `muse.skill_search`.
+
+**Cursor, Copilot, or any other agent**
+
+Copy the skill folder into the project, and point the agent at its `SKILL.md`. The instructions are written in plain second person and name no vendor, so they work wherever an agent can read a file.
+
+**Use only what you need**
+
+Each skill stands alone. Start with `vibe-code-safety` before you build anything with an AI assistant, add `rag-quality` or `rag-patterns` when you build retrieval, and run `launch-security-checklist` before every launch.
+
+## Honest claims
+
+These skills are checklists and playbooks, not guarantees. The numbers inside them are measured results from real projects (for example the SovereignFin-3M retrieval evaluation), used as worked examples — copy the method, not the numbers. Public advice from other creators is credited inside each skill where it is used. Following a skill makes a system safer and better measured; it does not make it unbreakable.
+
+## Credits
+
+Ideas in these skills are grounded in the author's own projects (SovereignFin-3M, AegisMed-4M, folio-ocr, section-team) and in public advice from Bashiri Smith, Ryan Naghib, Matt Murphy, Mohamed Nabil, Shirin Jam, Jake Van Clief, NextWork, and Hayden Smith. Each skill names its sources where they apply.
+
+## Contributing
+
+Found a mistake, a missing check, or a better method? Open an issue or a pull request. Every claim in a skill should be checkable: say where the number or the rule came from, and what would prove it wrong.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,5 @@
+name: "agent-production"
+title: "Agent Production"
+description: "Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff."
+category: "Work and knowledge"
+include_in_prompt: true

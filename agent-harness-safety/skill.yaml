@@ -1,0 +1,5 @@
+name: "agent-harness-safety"
+title: "Agent Harness Safety"
+description: "Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence."
+category: "Work and knowledge"
+include_in_prompt: true

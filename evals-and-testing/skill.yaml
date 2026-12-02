@@ -1,0 +1,5 @@
+name: "evals-and-testing"
+title: "Evals and Testing"
+description: "Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis."
+category: "Work and knowledge"
+include_in_prompt: true

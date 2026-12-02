@@ -1,0 +1,5 @@
+name: "ship-and-signal"
+title: "Ship and Signal"
+description: "Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof."
+category: "Work and knowledge"
+include_in_prompt: true

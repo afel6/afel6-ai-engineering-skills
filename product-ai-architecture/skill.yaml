@@ -1,0 +1,5 @@
+name: "product-ai-architecture"
+title: "Product AI Architecture"
+description: "Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability."
+category: "Work and knowledge"
+include_in_prompt: true

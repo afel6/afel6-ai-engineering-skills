@@ -1,0 +1,5 @@
+name: "rag-patterns"
+title: "RAG Patterns"
+description: "Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal."
+category: "Work and knowledge"
+include_in_prompt: true

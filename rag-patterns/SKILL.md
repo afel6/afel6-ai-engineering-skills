@@ -1,0 +1,87 @@
+# RAG Patterns
+
+Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, known as @jam.with.ai, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Start from Semantic, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
+
+## Start simple and move up only on measured failure
+
+- Start with Semantic retrieval, and measure it before adding anything else.
+
+- Define the failure in words before changing the pattern, and name the questions the current pattern gets wrong.
+
+- Move up only when a measured failure proves the simpler pattern cannot do the job.
+
+- Change one thing at a time, and re-measure after each change so you know what helped.
+
+- Keep the simpler pattern when the measurement shows no gain, because extra machinery costs maintenance on every query.
+
+## Semantic
+
+- Add vector similarity, so the system finds text with the same meaning even when the words differ.
+
+- Pick Semantic when questions use different words from the documents and exact terms do not matter.
+
+- Pay for an embedding model and a vector store, and for keeping the embeddings current when documents change.
+
+## Hybrid
+
+- Add BM25 keyword search beside vector search, so exact terms are caught as well as similar meaning.
+
+- Pick Hybrid when exact codes like X117, names or tickers matter and vector search alone misses them.
+
+- Pay for tuning the blend of keyword and vector scores, and for re-tuning it when the corpus changes.
+
+## GraphRAG
+
+- Add connections between people, places and ideas across documents, so the system can follow relationships instead of matching single passages.
+
+- Pick GraphRAG when the answer needs relationships across documents, such as who did what with whom.
+
+- Pay for building and maintaining a graph, and for keeping it in step with the documents.
+
+## Corrective
+
+- Add a separate evaluator that scores document relevance before passing context to the language model.
+
+- Pick Corrective when retrieved passages sound plausible but are off topic.
+
+- Pay for an extra evaluation step on every query, and for the latency that step adds.
+
+## Self-RAG
+
+- Add a model judgement of retrieval quality, and let the model decide if another search is needed.
+
+- Pick Self-RAG when some questions need a second search and others do not.
+
+- Pay for extra model calls on the questions that search again, and for longer answers on those questions.
+
+## Agentic
+
+- Add an agent that picks tools and iterates searches based on findings, so the system can run several searches before answering.
+
+- Pick Agentic when the question needs several searches and tool calls that no fixed pipeline can plan in advance.
+
+- Pay for step caps, tool scoping and tracing, because an agent without those will loop, overspend or call the wrong tool.
+
+- Give the agent the memory it needs, using working, semantic, episodic, procedural and retrieval memory as the concept list for what to store.
+
+## Multimodal
+
+- Add images, charts and tables as well as text, so retrieval can find answers that live outside prose.
+
+- Pick Multimodal when the answer lives in a chart, a table or an image.
+
+- Pay for parsing and storing non-text content, and for keeping it linked to the text around it.
+
+## Audit before you add a pattern
+
+- Audit what the system already covers before adding a pattern, and treat any concept count as a record of coverage rather than a target to hit.
+
+- Write down which pattern the system uses today and why, so the next change starts from a decision instead of a guess.
+
+- Re-run the golden set after changing the pattern, and confirm the failing questions now pass without breaking the ones that passed before.
+
+## Available connectors
+
+- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
+
+- If nothing here fits, look on the web for a maintained API or MCP server and set it up with [Custom Connectors and MCPs](/opt/muse/skills/custom-connector-setup/SKILL.md), or build a custom connector.

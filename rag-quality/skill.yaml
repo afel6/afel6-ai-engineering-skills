@@ -1,0 +1,5 @@
+name: "rag-quality"
+title: "RAG Quality"
+description: "Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis."
+category: "Work and knowledge"
+include_in_prompt: true
