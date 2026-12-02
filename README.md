@@ -35,6 +35,16 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `real-world-testing` | Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass. |
 | `ship-and-signal` | Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof. |
 
+## Start from an idea
+
+Have an idea for a system and want the agent to build it? Use the master prompt
+in [prompts/build-a-system.md](prompts/build-a-system.md): describe the idea in
+1–4 sentences, and the agent picks the skills it needs, plans it, builds it one
+feature at a time, and proves it with measured numbers. Example: "SovereignFin-3M,
+but for science" — the agent picks rag-quality, structured-retrieval, rag-patterns,
+agent-harness-safety, evals-and-testing, launch-security-checklist,
+token-economics-and-caching and ship-and-signal, then builds it sprint by sprint.
+
 ## How to use them with any coding agent
 
 Skills are plain Markdown. Any coding agent can read them.

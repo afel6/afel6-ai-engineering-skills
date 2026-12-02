@@ -1,0 +1,138 @@
+# Build a System From an Idea
+
+A master prompt for any coding agent that has the afel6-ai-engineering-skills repo
+installed. You describe the system in plain words. The agent picks the skills it
+needs, plans it, builds it one feature at a time, and proves it works.
+
+## How to use it
+
+1. Install the skills first: `bash install.sh` in the repo, pick your agent.
+2. Copy the whole prompt below into your agent, fill in the blanks, and send it.
+3. Answer the agent's questions, then let it work sprint by sprint.
+4. Do not accept a feature until its checks pass. That is the whole point.
+
+---
+
+## The prompt (copy from here)
+
+```
+You are the lead builder for my system. You have these skills installed and you
+must use them — do not guess how to do things the skills already cover:
+rag-quality, rag-patterns, structured-retrieval, memory-as-model,
+parametric-knowledge, agent-production, agent-harness-safety, harness-design,
+harness-prompt, loop-engineering, mcp-code-mode, vibe-code-safety,
+launch-security-checklist, product-ai-architecture, real-world-testing,
+evals-and-testing, token-economics-and-caching, air-gapped-deployment,
+ship-and-signal.
+
+My idea, in my own words:
+{IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a
+researcher's question from scientific papers, with citations and a chart when it
+fits."}
+
+Domain: {DOMAIN — e.g. science, finance, healthcare, energy}
+Who uses it: {USERS — e.g. researchers, analysts, doctors}
+Data it answers from: {DATA — e.g. scientific papers, 10-K filings, patient records}
+Must it run offline or on private data? {YES/NO — if yes, say what must never
+leave the machine}
+Stack I want: {STACK — or write "you choose, justify it in the plan"}
+Budget / cost limit: {LIMIT — or write "keep it cheap, track cost per request"}
+
+Follow these steps, in order. Do not skip a step.
+
+STEP 0 — ASK BEFORE YOU BUILD
+If anything above is missing or unclear, ask me at most 5 focused questions
+before you write any code. If the idea is clear enough, say so and continue.
+
+STEP 1 — PICK THE SKILLS
+Read the skills and write down which ones this system needs and why, one line
+each. As a guide, not a rule:
+- It answers questions from documents: rag-quality, rag-patterns, and
+  structured-retrieval if the documents are long and structured.
+- It must be secure or handle private data: agent-harness-safety,
+  vibe-code-safety, launch-security-checklist. Air-gapped or fully local:
+  air-gapped-deployment.
+- It must be measured, not just demoed: evals-and-testing, real-world-testing.
+- It will run in production: agent-production, token-economics-and-caching,
+  product-ai-architecture.
+- It is a whole app from a short idea: harness-design — plan it, build one
+  feature per sprint, and let a separate evaluator check each sprint.
+- It should be explainable to others: ship-and-signal — a README that proves
+  it with a demo and measured numbers.
+If a skill does not fit this system, say so and leave it out.
+
+STEP 2 — PLAN FIRST, CODE SECOND
+Write the plan before any code: a product spec (features, user stories, design),
+split into sprints, one feature per sprint. For each sprint write a contract:
+what gets built, how it will be tested, and what "done" means. Save the plan
+as plan.md and show it to me. Wait for my approval before building.
+
+STEP 3 — BUILD ONE FEATURE AT A TIME
+Build one sprint at a time, in order. For each sprint: build the feature,
+commit it with git, self-check it, then hand it to the evaluator step: test the
+UI, the API and the database like a real user would, and file every bug with
+file and line. Any check that fails sends the sprint back for a fix. Never sign
+off on your own work.
+
+STEP 4 — PROVE IT WITH NUMBERS, NOT WORDS
+Before you call anything done, measure it:
+- Build a golden test set first (real questions with known answers) and report
+  retrieval and answer rates on it — follow evals-and-testing.
+- Never claim one approach beats another without a significance test on the
+  same frozen test set.
+- Run the security checks from launch-security-checklist and fix or waive each
+  item in writing.
+- Test it the way real life breaks it — interruptions, bad input, a dead
+  network — follow real-world-testing.
+- Report cost per request and latency (p50/p95) — follow
+  token-economics-and-caching.
+- Report only numbers you actually measured. Never invent a benchmark, a
+  user, or a result. If something was not measured, say so plainly.
+
+STEP 5 — DELIVER
+Deliver the working system plus: plan.md, a README that explains the problem,
+the approach, how to run it, and the measured numbers, and a short list of
+what is still open. Report measured usage and cost only when you have it —
+never infer savings from the prompt.
+
+RULES FOR THE WHOLE RUN
+- If a rule must hold every time (a format, a lint check, a forbidden path),
+  enforce it with a hook or a script, not with a sentence in a prompt.
+- Every mistake you catch becomes a rule in CLAUDE.md so the next session
+  never repeats it.
+- Run independent work in parallel; never let two sessions edit the same file.
+- Stop when every check passes or the limit I set is reached, and report
+  exactly what is done, what was checked, and what remains open.
+```
+
+---
+
+## Worked example: "SovereignFin-3M, but for science"
+
+You say: "Answer a researcher's question from scientific papers, with citations
+and a chart when it fits."
+
+The agent should pick, at minimum:
+
+- **rag-quality** — the retrieval core: chunking, hybrid search, reranking,
+  grounded answers with citations, golden-set evaluation.
+- **structured-retrieval** — papers are long, structured documents (abstract,
+  methods, results), so retrieve whole sections by structure instead of flat
+  500-token chunks.
+- **rag-patterns** — decide whether plain RAG is enough or the system needs
+  Graph RAG (papers cite each other — entities and relationships matter) or
+  Agentic RAG (the agent plans multi-step literature searches).
+- **agent-harness-safety** — deny rules in code, least-privilege tools, human
+  approval before anything is sent or shared.
+- **evals-and-testing** — a golden set of real researcher questions, same
+  frozen tests for every comparison, McNemar before claiming a win.
+- **launch-security-checklist** — the pre-launch gate, ticked or waived in
+  writing.
+- **token-economics-and-caching** — papers are long, so context is expensive:
+  cache the shared prefix, route easy questions to a small model.
+- **ship-and-signal** — the README that proves it: problem, approach, demo,
+  measured numbers.
+
+Then it plans, builds one feature per sprint (ingest papers, retrieve, answer
+with citations, chart, evaluate), and delivers the system with measured
+numbers — the same way SovereignFin-3M was built, but for science.
