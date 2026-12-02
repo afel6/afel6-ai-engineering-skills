@@ -1,0 +1,5 @@
+name: "token-economics-and-caching"
+title: "Token Economics and Caching"
+description: "The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real."
+category: "Work and knowledge"
+include_in_prompt: true

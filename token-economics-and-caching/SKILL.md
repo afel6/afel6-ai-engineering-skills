@@ -1,0 +1,78 @@
+# Token Economics and Caching
+
+Use this skill whenever the user runs an AI system in production and needs to know what each answer costs, in any project and any domain. It covers cost per invocation, prompt caching, context window management, fallback routing, tracking, and a worked example with stated assumptions. The numbers in the worked example are illustrative, not measured. Copy the method, not the numbers.
+
+## Measure cost per invocation before optimising anything
+
+- Treat cost per invocation as the unit that matters, not the price of one model call.
+- Define it as the sum of input tokens, output tokens, retrieval and tool calls, and retries, each priced at its own rate.
+- Log the token counts for every invocation before you change anything, because you cannot cut a cost you have not measured.
+- Build a small logging harness that records the task, the model, the tokens in, the tokens out, the cache hits, the cost and the latency for each invocation.
+- Measure per task, not per system, because one task can cost ten times another.
+- Rank tasks by total cost, not by unit cost, and work on the task that costs the most first.
+- Report latency p50 and p95 beside cost, because a cheap answer that arrives too late is not a win.
+- In the SovereignFin-3M example the measured latency is p50 4172 ms and p95 7388 ms, which shows how to report latency, not what your latency should be.
+
+## Use prompt caching where it actually helps
+
+- Understand what caching does: it stores the shared prefix of a prompt, such as the system prompt, the retrieved context or the few-shot examples, so a later call with the same prefix does not pay to process it again.
+- Cache a prefix only when many calls share it, because a prefix used once saves nothing.
+- Measure the cache hit rate, which is the share of calls that reused a cached prefix, and record it weekly.
+- Do not cache when every prompt is unique, when the shared prefix is tiny, or when the retrieved context changes on every call.
+- Put the stable content first in the prompt and the changing content last, so the shared prefix is as long as possible.
+- Keep the cached prefix stable across a session, and do not rewrite the system prompt on every call.
+- Re-measure the hit rate after every prompt change, because a small edit can break the shared prefix.
+- Compare the cached cost against the uncached cost on the same task, and keep caching only when the saving is real.
+
+## Manage the context window with a hard budget
+
+- Set a token budget per call before you build the prompt, and write the budget down.
+- Load context on demand, and send only what the task needs.
+- Filter tool outputs in code and send a count plus the top rows instead of the full output, following the mcp-code-mode skill.
+- Truncate or compact conversation history with a summary when it grows past its share of the budget, and keep the summary short.
+- Prefer fewer highly ranked retrieved snippets over many weak ones, following the rag-quality skill.
+- Define what happens when a call exceeds its budget: refuse, truncate the lowest priority content, or escalate to a human, and log the event.
+- Never let a call silently exceed its budget, because an unbounded prompt is an unbounded bill.
+- Test the over-budget behaviour with a long input before you ship it.
+
+## Route fallbacks by written rules
+
+- Route the cheap model first and the expensive model only on failure or low confidence.
+- Write the routing rule down in one place, so anyone can read why a call went to the expensive model.
+- Log every routed call with the rule that fired and the reason.
+- Route from a hosted model to a local model and back, for example from a NVIDIA NIM hosted model to a local Ollama model, when the hosted model is down, slow or too expensive for the task.
+- Define what counts as a failure before you route on it: an error, a timeout, a low confidence score, or an answer that fails a check.
+- Test the fallback path with the hosted model disabled, because a fallback you have never run is a claim, not a feature.
+- Never route silently to a model with different privacy properties, and log every fallback that crosses the trust boundary.
+- Review the routing log weekly, and ask whether the rule still sends calls to the right model.
+
+## Worked example with stated assumptions
+
+- This example is illustrative, with round numbers and stated assumptions. It is not a measured result from any project.
+- Assume 1,000 invocations of one task, each needing 2,000 input tokens and 500 output tokens, at a price of 1 unit per 1,000 input tokens and 3 units per 1,000 output tokens.
+- Before any change the cost is 1,000 times 2 units plus 1,000 times 1.5 units, which is 3,500 units for 1,000 invocations.
+- Assume prompt caching covers half the input tokens on 80 percent of calls, so the cached input cost falls from 2,000 units to 1,200 units for the batch.
+- Assume fallback routing moves 30 percent of calls from the expensive model to a local model that costs nothing per token, which removes 30 percent of the remaining output cost.
+- Assume filtering tool outputs in code cuts the input tokens by a quarter on every call, which removes a further share of the input cost.
+- After all three changes the illustrative total is roughly 1,500 units for the same 1,000 invocations, which is less than half the starting cost.
+- Treat that final number as arithmetic on invented assumptions, not as a result. Your own numbers will differ, and the point is the method: measure, cache the shared prefix, route the cheap model first, and filter before the model sees the data.
+- Re-run this calculation with your own measured token counts before you promise anyone a saving.
+
+## Track cost the way you track latency
+
+- Keep a minimal per-invocation log: task, model, tokens in, tokens out, cache hits, cost and latency.
+- Aggregate the log weekly by task and by model, and look at total cost first.
+- Ask one question each week: which single change would cut cost the most, and what would prove it worked.
+- Make the change, measure the same week again, and keep the change only when the saving is real.
+- Follow the evals-and-testing skill when you measure, so a cheaper answer that is worse does not count as a win.
+- Follow the agent-production skill for budgets and graceful handoff when a task exceeds its cost limit.
+- Report cost per 1,000 invocations beside latency p50 and p95, because both numbers describe the same system.
+
+## Check before you ship
+
+- Confirm the logging harness records tokens, cache hits, cost and latency for every invocation.
+- Confirm the token budget per call is written down, with the over-budget behaviour defined and tested.
+- Confirm the routing rule is written down, logged, and tested with the hosted model disabled.
+- Confirm the cache hit rate is measured, and that caching is only kept where the saving is real.
+- Confirm the worked example in your own docs uses your own measured numbers, not the illustrative numbers in this skill.
+- Confirm the cost of the most expensive task is known, and that someone owns it.

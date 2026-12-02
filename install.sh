@@ -18,7 +18,9 @@ SKILLS=(
   structured-retrieval
   memory-as-model
   parametric-knowledge
+  air-gapped-deployment
   agent-production
+  token-economics-and-caching
   agent-harness-safety
   mcp-code-mode
   harness-design

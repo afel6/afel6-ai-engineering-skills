@@ -1,0 +1,5 @@
+name: "air-gapped-deployment"
+title: "Air-Gapped Deployment"
+description: "Run an AI system fully offline: trust boundary, hardware sizing by measurement, quantized models, local stack, verified transfers, privacy hygiene and maintenance."
+category: "Work and knowledge"
+include_in_prompt: true

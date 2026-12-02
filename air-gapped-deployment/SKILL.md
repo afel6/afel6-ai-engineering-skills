@@ -1,0 +1,99 @@
+# Air-Gapped Deployment
+
+Use this skill whenever the user runs an AI system fully offline, in any project and any domain. It covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers.
+
+The worked example running through this skill is a local-first financial AI engine. It runs a LangGraph supervisor that routes questions to retrieval over SEC 10-K filings in a local Qdrant vector store, a PostgreSQL anomaly engine, and a knowledge graph. Only the question plus the retrieved snippets leave the machine, and they go to a free hosted model API by default. Its local Ollama mode exists but returned a 503 until it was configured, so local mode is a real design goal that was not yet working. Treat that as a warning: a local mode you have not run is a claim, not a feature.
+
+## Decide what must stay offline
+
+- Draw the trust boundary before you choose any hardware or model.
+- List every kind of data the system touches: documents, database rows, user questions, model weights, prompts, retrieved snippets, logs and caches.
+- Mark each item as stays on the machine or may leave, and write the reason next to each mark.
+- Treat prompts and logs as data, because a prompt can contain a document excerpt and a log can contain a full question.
+- Name the one person who approves any exception to the boundary, and record every exception in writing.
+- Decide what happens when the hosted fallback is unavailable: the system refuses, it answers from local retrieval only, or it queues the request.
+- Write the boundary down in the repo, so a new team member can read it in one page.
+
+## Size the hardware by measuring, not by guessing
+
+- Estimate VRAM from the model size and the quantization level before you buy anything.
+- Use this arithmetic as a starting estimate, not a promise: weights in gigabytes are roughly the parameter count in billions times the bytes per parameter, so an 8 billion parameter model at Q4 is about 4 to 5 gigabytes of weights, and the same model at Q8 is about 8 to 9 gigabytes.
+- Add KV cache headroom on top of the weights, roughly 1 to 2 gigabytes for short conversations at 8 billion parameters, and more for long contexts or many parallel users.
+- Add the memory the vector store, the database and the operating system need, and keep at least 20 percent of the GPU memory free as headroom.
+- Label every sizing number as an estimate until you have measured it on your own hardware.
+- Measure tokens per second on your own machine with your own prompts before you commit to a model or a machine.
+- Run the measurement with the context length you will actually use, because a long context costs more memory and runs slower than a short one.
+- Measure with the number of parallel users you expect, because one user at a time and ten users at a time are different machines.
+- Accept CPU only when the model is small, the load is light and the latency target is loose, and measure it the same way before you decide.
+- Require a GPU when the model is large, the load is heavy, or the latency target is tight, and say which of those three forced the decision.
+
+## Pick a quantized model by measuring quality
+
+- Understand what quantization does: it stores each weight in fewer bits, so the model file is smaller and runs faster, and each step down costs a little quality.
+- Treat Q8 as close to the original model and Q4 as much smaller with a visible quality cost on hard questions.
+- Never pick a quantization level by reputation alone.
+- Build a small eval set from your own questions first, with expected answers and expected sources, following the evals-and-testing skill.
+- Run the same eval set at Q8 and at Q4, and compare the scores side by side.
+- Pick the smallest quantization that still passes your eval set, and record the scores that justified the pick.
+- Re-run the eval set after every model swap, because a new model at the same size is a new model.
+- Pin the exact model file and version you measured, and never let a silent update change it under you.
+
+## Build the local stack
+
+- Run the model with a local runtime such as Ollama, with no hosted model in the default path.
+- Run retrieval against a local vector store such as Qdrant, on the same machine or on the same isolated network.
+- Run structured data in a local PostgreSQL instance, with the same access rules as the hosted version would have.
+- Keep every service on the isolated network, and list every service in one place with its port and its purpose.
+- Block outbound network access at the firewall for the machine that holds the data, and do not rely on the application to police itself.
+- Confirm the hosted fallback is off by default, and that turning it on needs an explicit action, not a missing setting.
+- Keep the local mode working in CI, because a local mode that is only tested by hand will break silently, as the 503 in the worked example shows.
+
+## Prove nothing leaves the machine
+
+- Run a network-off test: disconnect the machine, run the full eval set, and confirm every answer still arrives.
+- Check the egress logs after the test, and confirm the only traffic is the traffic you expected, which should be none.
+- Search the application logs for any outbound request, any API key in use, and any error that mentions a hosted endpoint.
+- Run the same test after every dependency update, because a new library can add a call home.
+- Write the test down as a repeatable script, and run it before every release.
+
+## Get models and updates in without a network
+
+- Download models and packages on a connected machine that holds no private data.
+- Verify the checksum of every file you download, and record the checksum next to the file.
+- Transfer the verified files to the offline machine on removable media, and scan the media before you plug it in.
+- Pin every version: the model file, the runtime, the vector store, the database and every library.
+- Keep a manifest of what is installed on the offline machine, with a version and a checksum for each item.
+- Update one thing at a time, and re-run the eval set after each update, so a regression has one suspect.
+- Never fetch a model from an unverified link, and never skip the checksum because the download looked fine.
+
+## Keep private data private
+
+- Keep prompts, retrieved snippets, logs and caches on the offline disk, and encrypt the disk.
+- Redact personal data from retrieved snippets before they reach the model, and test the redaction with examples that contain names, dates of birth and record numbers.
+- Keep logs short: record the task, the model version and the latency, and never log a full question or a full answer by default.
+- Treat a hosted fallback as a data export, because that is what it is.
+- Allow a hosted fallback only as an explicit opt-in per request, never as a silent default.
+- Send only the question and the retrieved snippets to the fallback, never a raw document and never a database row.
+- Log every fallback request with the time, the user and the reason, and review that log weekly.
+- Follow the vibe-code-safety skill for secrets and the agent-harness-safety skill for approval gates.
+
+## Maintain the system after it ships
+
+- Re-run the eval set after every model swap, every runtime update and every data refresh.
+- Track latency p50 and p95 on the deployment machine, not on a developer machine.
+- In the worked example the measured latency is p50 4172 ms and p95 7388 ms, which is a reporting example, not a target your system must hit.
+- Keep a short list of the worst recent failures with their questions, so the next review starts from real evidence.
+- Review the fallback log weekly, and ask whether each fallback was really needed.
+- Rotate credentials and review access every month, and remove access the day someone leaves.
+- Run the pre-ship offline checklist below before every release.
+
+## Check before you ship
+
+- Confirm the trust boundary is written down and every exception is recorded.
+- Confirm the network-off test passes at the head commit.
+- Confirm the eval set passes at the quantization level you ship.
+- Confirm every model, runtime and library version is pinned with a checksum.
+- Confirm no secret, key or token is stored in the repo or in a client side file.
+- Confirm the hosted fallback is off by default and logged when used.
+- Confirm the disk is encrypted and the logs contain no full questions or answers.
+- Confirm the limits are stated in the release notes, including what is still unmeasured or not yet working.

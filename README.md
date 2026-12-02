@@ -19,7 +19,9 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `structured-retrieval` | Retrieve whole sections from a document's own structure instead of flat vector chunks, and measure whether the change actually helps. |
 | `memory-as-model` | Encode new knowledge into a dedicated memory model while keeping the language model frozen, for cross-document questions, noisy retrieval and closed models. |
 | `parametric-knowledge` | Integrate a large knowledge graph into a language model with tight memory and latency budgets, and know when retrieval is still the right call. |
+| `air-gapped-deployment` | Run an AI system fully offline: trust boundary, hardware sizing by measurement, quantized models, local stack, verified transfers, privacy hygiene and maintenance. |
 | `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. |
+| `token-economics-and-caching` | The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real. |
 | `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. |
 | `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. |
 | `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. |
