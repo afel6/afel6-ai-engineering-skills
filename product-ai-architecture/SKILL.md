@@ -1,6 +1,6 @@
 # Product AI Architecture
 
-Use this skill whenever the user builds a company AI assistant or any AI product that answers from company knowledge and takes actions, in any project and any domain. The pattern comes from Mohamed Nabil, known as @mnabilai66, who writes about AI and Products in Arabic. His example is a fictional delivery company called Parcelco and its bot called Nova. The lesson of that example is that a model alone is not enough, and the layers around the model make the product. Copy the layers, not the fictional company.
+Use this skill whenever the user builds a company AI assistant or any AI product that answers from company knowledge and takes actions, in any project and any domain. The pattern comes from Mohamed Nabil, who writes about AI and Products in Arabic. His example is a fictional delivery company called Parcelco and its bot called Nova. The lesson of that example is that a model alone is not enough, and the layers around the model make the product. Copy the layers, not the fictional company.
 
 ## Decide whether to build your own AI or use an API
 

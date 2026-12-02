@@ -1,6 +1,6 @@
 # Real World Testing
 
-Use this skill whenever the user tests an app before shipping it, in any project and any domain. The interruption list below comes from Ryan Naghib, known as @ryannaghib, and his video about vibe coding an app. His example is a shopping app called Closetloop, and a checkout for a vintage denim chore jacket priced at 64 dollars. The demo worked, and real life broke it. Test the app against real life, not against the demo.
+Use this skill whenever the user tests an app before shipping it, in any project and any domain. The interruption list below comes from Ryan Naghib, and his video about vibe coding an app. His example is a shopping app called Closetloop, and a checkout for a vintage denim chore jacket priced at 64 dollars. The demo worked, and real life broke it. Test the app against real life, not against the demo.
 
 ## Test the interruptions real life throws at a checkout
 

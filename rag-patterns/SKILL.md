@@ -1,6 +1,6 @@
 # RAG Patterns
 
-Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, known as @jam.with.ai, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Start from Semantic, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
+Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Start from Semantic, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
 
 ## Start simple and move up only on measured failure
 
