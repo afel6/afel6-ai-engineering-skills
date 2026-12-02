@@ -1,0 +1,62 @@
+# Structured Retrieval
+
+Use this skill whenever the user builds, changes or reviews a retrieval system over long structured documents, such as books, filings, manuals or reports, and especially when flat vector chunking keeps losing context or returning fragments that do not answer the question. It covers structure aware retrieval: using a document's own Table of Contents and headings as the addressing scheme instead of arbitrary chunks, and measuring whether that change actually helps.
+
+The two sources behind this skill are STAIR, a generative retrieval system from IBM Research described in a write-up the user saved, and PageIndex, a vectorless reasoning based retrieval engine described on its site, in its GitHub repo and in a Medium article by Vishal Mysore. Attribute every figure below to its source, and never present a reported figure as a measured fact about the user's own system.
+
+## How structure aware retrieval differs from flat chunking
+
+- Start from the document's own structure instead of cutting the text into flat arbitrary chunks.
+- Know that standard RAG breaks documents into flat text chunks, and the write-up gives 500 tokens as its example size, then matches those chunks by vector similarity.
+- Know that flat chunking often destroys global context, because a chunk carries no record of where it sits in the document or what surrounds it.
+- Know that flat chunking can cause the "lost in the middle" problem, where relevant material buried in the middle of a long context gets ignored.
+- Use the document's Table of Contents tree as the primary addressing scheme, so retrieval returns entire structured sections rather than fragments.
+- Retrieve a whole section when the question needs the section, and let the section's headings carry the context that a flat chunk would lose.
+- Constrain generation to valid section titles when the system generates an answer, so the model cannot invent a section that does not exist.
+- Use a trie data structure to enforce that constraint when the implementation needs one, because the write-up names a trie as the mechanism STAIR often uses.
+- Know that the write-up reports hallucination rates of less than 0.05 percent for STAIR, compared with higher rates in traditional setups, and treat that figure as the write-up's claim, not as a result measured on the user's documents.
+- Know that the write-up reports 82.6 percent Recall at 1 for STAIR on the SearchTome benchmark, which the write-up describes as 18 books across multiple domains, and treat that figure as the write-up's claim.
+- Know that PageIndex takes a different route to the same idea: it reads documents the way a person reads them, reasoning over the structure instead of relying on vectors, and its site claims 98.7 percent accuracy on FinanceBench.
+- Keep the retrieval traceable, so every answer can point to the exact section it came from, because traceability is the point of mirroring how a person reads a document.
+
+## Choose structure when the document has structure
+
+- Prefer structure aware retrieval for long structured documents, such as books, filings, manuals and reports, where headings already mark the ideas.
+- Prefer it when the question needs a whole section rather than a fragment, for example a chapter summary, a policy explanation or a procedure.
+- Prefer it when flat retrieval keeps failing with "lost in the middle" symptoms, such as good passages ranked low or ignored because they sit deep in the context.
+- Prefer it when the user needs explainable retrieval, where the answer must show which section it came from and why that section was chosen.
+- Prefer it when the document set is stable enough to parse once, so the section tree can be built at ingestion time and reused for every query.
+- Check that the documents actually have reliable headings before committing to this approach, because the whole method rests on the structure being real.
+
+## Stay with vector search when there is no structure
+
+- Keep flat vector search for unstructured text with no headings, such as chat logs, raw notes or freeform prose, because there is no tree to retrieve from.
+- Keep it for short documents, where a single chunk already holds the whole answer and a section tree adds nothing.
+- Keep it for queries that need a single fact, such as a number, a date or a name, because retrieving a whole section wastes context on material the answer does not need.
+- Keep it for mixed collections where only some documents have structure, and use structure only for the documents that have it.
+- Combine the two when the collection is mixed: retrieve sections for structured documents and chunks for the rest, and measure which path wins per query type.
+- Do not force a heading tree onto text that has none, because invented structure is worse than no structure.
+
+## Apply the idea without the full system
+
+- Build a section tree from headings before changing anything else, using the document's own Table of Contents or its heading levels.
+- Store each section with its full path in the tree, such as chapter, section and subsection, so the retriever knows where every section sits.
+- Retrieve whole sections instead of flat chunks, and pass the section path with the text so the model sees the context the headings carry.
+- Constrain generated answers to real section titles, and reject any answer that cites a section that does not exist in the tree.
+- Keep the section tree beside the vector index, not instead of it, until measurement shows which one answers the user's questions better.
+- Add a fallback to flat chunk retrieval for queries that match no section well, and log every fallback so the gap stays visible.
+- Keep the ingestion script that builds the tree in the repo, so the tree is reproducible from the source files alone.
+
+## Measure before you believe any reported figure
+
+- Build a golden question set on the user's own documents before trusting any figure from a write-up or a product site.
+- Measure Recall at 1 on that set, because the write-up's headline figure for STAIR is Recall at 1, and the user's number must be measured the same way to mean anything.
+- Report the set size, the document count and the split beside every number, and never quote a figure without them.
+- Compare structure aware retrieval against the existing flat baseline on the same questions, and keep both numbers side by side.
+- Treat a near perfect reported score as a claim to test, not as a result, and re-run the evaluation on the user's own documents before repeating the claim.
+- Say plainly what a number does not prove, in the same sentence as the number, including whether it was measured on the user's data or only reported by its source.
+
+## Available connectors
+
+- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
+- If nothing here fits, look on the web for a maintained API or MCP server and set it up with [Custom Connectors and MCPs](/opt/muse/skills/custom-connector-setup/SKILL.md), or build a custom connector.

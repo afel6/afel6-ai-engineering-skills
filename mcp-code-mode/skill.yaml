@@ -1,0 +1,5 @@
+name: "mcp-code-mode"
+title: "MCP Code Mode"
+description: "Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt."
+category: "Work and knowledge"
+include_in_prompt: true

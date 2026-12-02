@@ -1,0 +1,5 @@
+name: "harness-prompt"
+title: "Harness Prompt"
+description: "Run a multi-step task inside a harness of plan, context, tools, checks and rules, ending with a verified result and an updated CLAUDE.md."
+category: "Work and knowledge"
+include_in_prompt: true

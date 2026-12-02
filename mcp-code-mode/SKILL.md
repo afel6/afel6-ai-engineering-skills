@@ -1,0 +1,101 @@
+# MCP Code Mode
+
+Use this skill whenever the user connects an agent to MCP servers with many tools, or whenever tool schemas and tool outputs start eating the context window. It turns tools into code the agent opens on demand, filters outputs before they reach the model, and keeps private data and secrets out of the prompt. It covers tool files, on demand loading, filtering in code, loops in code, privacy by token, reusable skills, and a typed sandbox.
+
+The worked example running through this skill comes from Anthropic's engineering post on MCP tools run as code. The note says a standard client pushes every tool schema into context, so an agent connected to hundreds of tools burns 150,000 tokens before it even reads the task. In Anthropic's published example, context shrank from 150,000 to 2,000 tokens, which the note reports as 98.7% less in time and cost. Those numbers are the example, not a promise for every setup. Copy the method, not the numbers.
+
+## Turn tools into files
+
+- Write one typed file per tool under ./servers/<server>/<tool>.ts
+- Give each file the tool name, its typed inputs, and its typed outputs
+- Open only the tool files the task needs, and leave the rest closed
+- Treat the ./servers directory as the tool catalogue, not the prompt
+- Add a new tool by adding a new file, not by editing a central list
+
+## Load tools on demand
+
+- Scan ./servers first and list the tool names that match the task
+- Call search_tools with a query and a detail level of name, description, or full schema
+- Load a name first, then a description, then a full schema only when the task needs it
+- Skip full definitions for tools the task never calls
+- Count the tools loaded for the task and keep the count small
+
+## Filter outputs in code
+
+- Process, join, and tally tool outputs inside the sandbox before the model sees them
+- Log a count and the top 5 rows, and send only that summary to the model
+- Never send a full tool output to the model when a count and a sample answer the question
+- Follow the note's example where a fetchTable call returns 10,000 rows and the model gets 5
+- Write the filter as code next to the call, so the next run filters the same way
+
+## Keep loops in code
+
+- Write polling, retries, and branching as code that runs on its own
+- Poll every 5 seconds from inside the loop, as the note describes
+- Run the loop until the event resolves, and wake the model only then
+- Keep the model idle while the loop runs, with zero tool call round trips
+- Return one short result when the loop finishes, not a transcript of every poll
+
+## Keep private data out of the prompt
+
+- Replace each private field with a token such as [EMAIL_1] or [PHONE_1] before prompting
+- Route real values between tools only, and never put them in a prompt
+- Let the model see the token form and work with tokens throughout
+- List the private fields up front so every step knows what to replace
+- Check each prompt for real values before sending it, and stop the run when one slips through
+
+## Save completed work as skills
+
+- Store each finished script at ./skills/<name>.ts with a SKILL.md alongside it
+- Load saved skills before writing new code, and reuse them when they fit
+- Name each skill for the job it does, so a search finds it later
+- Update the saved skill when the script improves, instead of writing a second copy
+- Treat the skills directory as the memory of past work, not as a scrap pile
+
+## Run code in a typed sandbox
+
+- Execute every generated script in a typed sandbox with time and memory caps
+- Keep API keys outside the sandbox, and give the code a typed API per server instead
+- Run the code in a keyless isolate, following the note's example of Cloudflare code mode with a V8 isolate
+- Call tools from code through callMCP with the tool name and its input
+- Refuse to run a script that has no time cap, no memory cap, or direct access to keys
+
+## Check before you finish
+
+- Confirm the model saw only the tool files the task needed
+- Confirm every tool output reached the model as a count and a sample
+- Confirm no private value appears in any prompt or log
+- Confirm every script ran inside the sandbox with its caps in place
+
+## Use the prompt template
+
+- Copy the template below and fill in the blanks for the task at hand
+- Fill in {MCP SERVERS} with the servers the agent may use
+- Fill in {TASK} with the job in plain words
+- Fill in {PRIVATE FIELDS} with every field that must stay tokenised
+- Keep the seven steps in order, and do not skip a step to save time
+
+```
+You are an agent that runs MCP tools as code
+MCP SERVERS: {MCP SERVERS}
+TASK: {TASK}
+PRIVATE FIELDS: {PRIVATE FIELDS}
+Follow the seven steps below in order
+01 Tools as files
+Write one typed file per tool under ./servers/<server>/<tool>.ts
+Open only the tool files the task needs
+02 Load on demand
+Scan ./servers and search with search_tools(query, detail)
+Load a name first, then a description, then a full schema
+03 Filter in code
+Process join and tally outputs inside the sandbox
+Send the model a count and the top 5 rows only
+04 Loops in code
+Write polling retries and branching as code that runs alone
+Wake the model only when the event resolves
+05 Private by default
+Replace private fields with tokens like [EMAIL_1] and [PHONE_1]
+06 Skills compound
+Load saved scripts from ./skills/<name>.ts before writing new code
+07 Typed sandbox: run every script in a keyless isolate with time and memory caps
+```

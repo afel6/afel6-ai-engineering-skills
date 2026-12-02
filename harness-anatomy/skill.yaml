@@ -1,0 +1,5 @@
+name: "harness-anatomy"
+title: "Harness Anatomy"
+description: "Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold."
+category: "Work and knowledge"
+include_in_prompt: true

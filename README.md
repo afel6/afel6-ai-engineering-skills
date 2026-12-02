@@ -1,5 +1,11 @@
 # afel6-ai-engineering-skills
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Markdown](https://img.shields.io/badge/Markdown-skills-blue.svg)](README.md)
+[![Claude Code](https://img.shields.io/badge/Claude%20Code-compatible-orange.svg)](install.sh)
+[![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.sh)
+[![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.sh)
+
 General, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
@@ -10,8 +16,16 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | --- | --- |
 | `rag-quality` | Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis. |
 | `rag-patterns` | Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal. |
+| `structured-retrieval` | Retrieve whole sections from a document's own structure instead of flat vector chunks, and measure whether the change actually helps. |
+| `memory-as-model` | Encode new knowledge into a dedicated memory model while keeping the language model frozen, for cross-document questions, noisy retrieval and closed models. |
+| `parametric-knowledge` | Integrate a large knowledge graph into a language model with tight memory and latency budgets, and know when retrieval is still the right call. |
 | `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. |
 | `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. |
+| `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. |
+| `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. |
+| `harness-anatomy` | Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold. |
+| `loop-engineering` | Improve a harness with a self-grading loop: write the scoring set first, let a small editor propose edits, score each one, and keep only the winner. |
+| `harness-prompt` | Run a multi-step task inside a harness of plan, context, tools, checks and rules, ending with a verified result and an updated CLAUDE.md. |
 | `evals-and-testing` | Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis. |
 | `vibe-code-safety` | Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project. |
 | `launch-security-checklist` | Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing. |
@@ -22,6 +36,19 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 ## How to use them with any coding agent
 
 Skills are plain Markdown. Any coding agent can read them.
+
+**Quick install**
+
+```bash
+git clone https://github.com/afel6/afel6-ai-engineering-skills.git
+cd afel6-ai-engineering-skills
+bash install.sh
+```
+
+The script asks which agent you use (Claude Code, Muse, Cursor, or
+Copilot / other) and which skills you want, then copies the chosen
+skill folders to the right place. It never overwrites an existing
+skill without asking first.
 
 **Claude Code**
 
@@ -44,9 +71,13 @@ Copy the skill folder into the project, and point the agent at its `SKILL.md`. T
 
 Each skill stands alone. Start with `vibe-code-safety` before you build anything with an AI assistant, add `rag-quality` or `rag-patterns` when you build retrieval, and run `launch-security-checklist` before every launch.
 
+## Example: before and after
+
+See [examples/launch-security-checklist-fastapi/](examples/launch-security-checklist-fastapi/) for a worked demonstration: a small mock FastAPI app with deliberate flaws, the eight things the `launch-security-checklist` skill flagged before launch, and the fixed version with each change mapped to the checklist item it satisfies. It is a demonstration, not a measured result — it shows what following a skill looks like, end to end.
+
 ## Honest claims
 
-These skills are checklists and playbooks, not guarantees. The numbers inside them are measured results from real projects (for example the SovereignFin-3M retrieval evaluation), used as worked examples — copy the method, not the numbers. Public advice from other creators is credited inside each skill where it is used. Following a skill makes a system safer and better measured; it does not make it unbreakable.
+These skills are checklists and playbooks, not guarantees. The numbers inside them are measured results from real projects (for example the SovereignFin-3M retrieval evaluation), used as worked examples — copy the method, not the numbers. Figures taken from papers, blog posts and online notes are the source's claims, not results measured here — each skill attributes them to that source, so check the source before quoting them. Public advice from other creators is credited inside each skill where it is used. Following a skill makes a system safer and better measured; it does not make it unbreakable.
 
 ## Credits
 

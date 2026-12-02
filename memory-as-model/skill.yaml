@@ -1,0 +1,5 @@
+name: "memory-as-model"
+title: "Memory as a Model"
+description: "Encode new knowledge into a dedicated memory model while keeping the language model frozen, for cross-document questions, noisy retrieval and closed models."
+category: "Work and knowledge"
+include_in_prompt: true

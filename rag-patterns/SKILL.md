@@ -72,6 +72,20 @@ Use this skill whenever the user chooses or changes the retrieval pattern for a 
 
 - Pay for parsing and storing non-text content, and for keeping it linked to the text around it.
 
+## RAG vs Graph RAG vs Agentic RAG
+
+- The comparison below follows a diagram by DailyDoseofDS.com that lays the three architectures side by side.
+
+- Use plain RAG when one retrieval pass is enough: embed the documents, store the vectors in a vector database, retrieve the most similar passages for the query, pass them as context to the language model, and return the final response.
+
+- Use Graph RAG when the answer lives in relationships: an LLM graph generator extracts entities and relationships from the documents, the graph and the vectors go into a graph database, the query retrieves nodes and relationships as well as passages, and the language model answers from both.
+
+- Use Agentic RAG when the question needs several different lookups: the LLM agent picks tools such as web search, a database or APIs, gathers context from them, and loops back to the agent until it has enough to answer, then the language model gives the final response.
+
+- Pick plain RAG first, move to Graph RAG when single passages cannot answer relationship questions, and move to Agentic RAG when no fixed pipeline can plan the lookups in advance.
+
+- Pay for the graph build and maintenance with Graph RAG, and for step caps, tool scoping and tracing with Agentic RAG, because an agent without those will loop, overspend or call the wrong tool.
+
 ## Audit before you add a pattern
 
 - Audit what the system already covers before adding a pattern, and treat any concept count as a record of coverage rather than a target to hit.
