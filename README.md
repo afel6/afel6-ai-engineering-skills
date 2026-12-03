@@ -89,6 +89,14 @@ Each skill stands alone. Start with `vibe-code-safety` before you build anything
 
 See [examples/launch-security-checklist-fastapi/](examples/launch-security-checklist-fastapi/) for a worked demonstration: a small mock FastAPI app with deliberate flaws, the eight things the `launch-security-checklist` skill flagged before launch, and the fixed version with each change mapped to the checklist item it satisfies. It is a demonstration, not a measured result — it shows what following a skill looks like, end to end.
 
+## Executable checks
+
+A skill that only tells you what good looks like cannot catch an agent that did not do it. The scripts in [scripts/](scripts/) turn the most important checks into programs that fail the build:
+
+- `scripts/audit-vibecode.py` — audits a codebase against the greppable checks in `vibecode-security`: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL, `Math.random` tokens, JWT `alg: none`, shipped source maps, an exposed `.git`, hardcoded secrets. Standard library only, no dependencies: `python3 scripts/audit-vibecode.py /path/to/your/app`. It exits non-zero on any failure, so it can run in CI. The checks it cannot do — the IDOR console test, prompt injection, price-from-browser, SSRF allowlists, rate limits — are listed at the end of its output and still need the manual audit in the skill.
+
+More scripts will follow for the other skills whose checks can be run, not just read.
+
 ## Honest claims
 
 These skills are checklists and playbooks, not guarantees. The numbers inside them are measured results from real projects (for example the SovereignFin-3M retrieval evaluation), used as worked examples — copy the method, not the numbers. Figures taken from papers, blog posts and online notes are the source's claims, not results measured here — each skill attributes them to that source, so check the source before quoting them. Public advice from other creators is credited inside each skill where it is used. Following a skill makes a system safer and better measured; it does not make it unbreakable.

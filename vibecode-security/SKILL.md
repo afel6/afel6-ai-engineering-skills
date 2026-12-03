@@ -125,6 +125,8 @@ From Walaa's video about apps leaking other people's data. This is a detection t
 
 ## How to run the audit
 
+- Run the executable checks first: `python3 scripts/audit-vibecode.py <path-to-app>` from this repo, or copy the script into your project and run it there. It checks the greppable items — localStorage tokens, NEXT_PUBLIC_ / VITE_ secrets, $queryRaw interpolation and f-string SQL, Math.random tokens, alg none, source maps, an exposed .git, hardcoded secrets — and exits non-zero on any failure. Add `--strict` to fail on warnings too.
+- The script cannot check everything. The rest of the lists above still need the manual check: the IDOR console test, prompt injection, price-from-browser, SSRF allowlists and rate limits are not greppable.
 - Paste the lists above into Claude Code as a check prompt, and ask it to check the app for all of them. Fix or waive each item in writing, with a reason.
 - Run `/security-review` before every commit, and re-run the audit after every fix. A fix that breaks another check sends the work back.
 - Block the launch on any failing item. Pair this skill with launch-security-checklist, which is the pre-launch gate, and with vibe-code-safety for the general rules.
