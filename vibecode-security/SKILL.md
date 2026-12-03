@@ -111,8 +111,10 @@ From Walaa's video "AI will not protect your site unless you give it these comma
 The videos do not cover this, and AI agents do it constantly when asked to build a complex search filter.
 
 - Never build a query by joining user input into a SQL string. Use parameterised queries, or the ORM's typed query builder.
-- Prisma's $queryRaw is the trap: it takes a template string, and interpolating user input into it is an injection. Use Prisma.sql with parameters, or stay on the typed client.
-- Check every raw query in the codebase the way you check the twenty ways in: search for $queryRaw, raw SQL strings, and string-built WHERE clauses, and rewrite each one.
+- Prisma's $queryRaw tagged template is NOT the trap: it parameterises interpolated values, so `await prisma.$queryRaw`SELECT * FROM users WHERE email = ${email}`` sends the email as a parameter, not as SQL text. That form is safe for values — do not flag it.
+- The real traps are $queryRawUnsafe, which does not parameterise; Prisma.raw, which builds raw SQL fragments and is safe only for trusted, fixed fragments; dynamic identifiers, such as a table or column name from user input — parameterisation does not protect those, so allowlist them; and string concatenation, building SQL with + or a template literal outside the tagged template.
+- Use Prisma.sql to build dynamic fragments with parameters, or stay on the typed client.
+- Check every raw query in the codebase the way you check the twenty ways in: search for $queryRawUnsafe, Prisma.raw, and string-built SQL, and rewrite each one.
 
 ## Prove it leaks: the one-line console test
 

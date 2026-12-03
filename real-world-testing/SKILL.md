@@ -81,11 +81,12 @@ The checklist below comes from Aidan Murphy's video about AI slop sites, built o
 - Stop the bouncing animations.
 - Give the page one thing worth looking at — one bright moment.
 
-The twenty above are looks. AI-built interfaces also fail accessibility, and the same slop causes it — glowing blobs and low-contrast grey-on-grey text almost always fail WCAG contrast ratios.
+The twenty above are looks — an opinionated visual-quality rubric, not engineering requirements. The functional tests in this skill are the requirements; the twenty are taste, and taste is optional. AI-built interfaces also fail accessibility, and the same slop causes it — glowing blobs and low-contrast grey-on-grey text almost always fail WCAG contrast ratios.
 
-- Run a Lighthouse accessibility audit before shipping, and fix every contrast failure it reports — text needs a contrast ratio of at least 4.5:1 against its background.
+- Run a Lighthouse accessibility audit before shipping as a first pass, and fix the contrast failures it reports. The WCAG AA thresholds are 4.5:1 for normal text, 3:1 for large text, and 3:1 for non-text interface components and graphical objects — do not judge everything by 4.5:1.
 - Check every grey-on-grey pair by hand: muted body text, placeholder text and secondary labels are where AI-generated interfaces fail contrast most.
 - Make sure every interactive element is reachable and usable by keyboard alone, and that focus is visible.
+- Lighthouse is a first pass, not proof of accessibility — automated checks cover only part of WCAG. Test with a screen reader and do a recorded manual review before you claim the interface is accessible.
 
 ## Make copying detectable and provable
 

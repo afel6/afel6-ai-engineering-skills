@@ -54,7 +54,7 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Assume prompt caching covers half the input tokens on 80 percent of calls, so the cached input cost falls from 2,000 units to 1,200 units for the batch.
 - Assume fallback routing moves 30 percent of calls from the expensive model to a local model that costs nothing per token, which removes 30 percent of the remaining output cost.
 - Assume filtering tool outputs in code cuts the input tokens by a quarter on every call, which removes a further share of the input cost.
-- After all three changes the illustrative total is roughly 1,500 units for the same 1,000 invocations, which is less than half the starting cost.
+- After all three changes the illustrative total is roughly 1,950 units for the same 1,000 invocations — 900 units of input plus 1,050 units of output — which is a little over half the starting cost.
 - Treat that final number as arithmetic on invented assumptions, not as a result. Your own numbers will differ, and the point is the method: measure, cache the shared prefix, route the cheap model first, and filter before the model sees the data.
 - Re-run this calculation with your own measured token counts before you promise anyone a saving.
 

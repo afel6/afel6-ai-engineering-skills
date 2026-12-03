@@ -10,26 +10,39 @@ SSRF allowlist, rate limits, and the rest).
 Usage:
     python3 audit-vibecode.py /path/to/your/app
     python3 audit-vibecode.py /path/to/your/app --strict   # warnings also fail
+    python3 audit-vibecode.py /path/to/your/app --json     # machine-readable output
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
 
+A finding is a signal to look, not a verdict: read the flagged line before
+you fix or waive it. To record a justified exception, put an ignore comment
+on the flagged line, for example:
+    # audit-vibecode: ignore VIB-02
+    // audit-vibecode: ignore VIB-03
+A passing audit means only that the implemented checks passed. It is not
+proof of security.
+
 Checks (IDs match the skill's sections):
     VIB-01  FAIL  auth token stored in localStorage / sessionStorage
     VIB-02  FAIL  server secret exposed with NEXT_PUBLIC_ / VITE_ prefix
-    VIB-03  FAIL  SQL built from strings ($queryRaw interpolation, f-string execute)
+    VIB-03  FAIL  SQL built from strings ($queryRawUnsafe, Prisma.raw,
+                  string concatenation, f-string SQL passed to execute)
+                  NOTE: Prisma's $queryRaw tagged template parameterises
+                  interpolated values, so it is NOT flagged.
     VIB-04  FAIL  Math.random / random.* used to make a token or secret
-    VIB-05  FAIL  JWT accepted with alg none
-    VIB-06  WARN  CREATE VIEW without security_invoker (test it as a second user)
+    VIB-05  WARN  JWT accepted with alg none (heuristic — confirm it is
+                  real verification config, not a test or comment)
+    VIB-06  WARN  CREATE VIEW without security_invoker (needs an RLS review;
+                  not every view needs it)
     VIB-07  FAIL  source maps shipped in a build output directory
+                  (any .map file, or an inline sourceMappingURL)
     VIB-08  FAIL  .git folder inside a web-served directory
     VIB-09  WARN  hardcoded secret-looking value in source
-
-A finding is a signal to look, not a verdict: read the flagged line before
-you fix or waive it, and record waivers in writing like the skill says.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -45,12 +58,18 @@ OUTPUT_DIRS = {"dist", "build", "out", ".next", "public", "www", "html"}
 
 TOKEN_WORDS = r"token|auth|session|jwt|access|refresh|secret|password|passwd|otp|nonce|reset"
 
+# Variable names that are public by design, not secrets, even with a
+# NEXT_PUBLIC_ / VITE_ prefix. A Firebase web API key is a public client
+# identifier (restricted by API rules, not by secrecy); a *_PUBLIC_KEY is
+# a cryptographic public key, which is meant to be public.
+PUBLIC_KEY_NAMES = {"FIREBASE_API_KEY"}
+
 CHECKS = {
     "VIB-01": ("FAIL", "auth token in localStorage / sessionStorage"),
     "VIB-02": ("FAIL", "server secret with NEXT_PUBLIC_ / VITE_ prefix"),
     "VIB-03": ("FAIL", "SQL built from strings"),
     "VIB-04": ("FAIL", "Math.random / random.* used for a token"),
-    "VIB-05": ("FAIL", "JWT accepted with alg none"),
+    "VIB-05": ("WARN", "JWT accepted with alg none (heuristic)"),
     "VIB-06": ("WARN", "CREATE VIEW without security_invoker"),
     "VIB-07": ("FAIL", "source maps shipped in build output"),
     "VIB-08": ("FAIL", ".git folder inside a web-served directory"),
@@ -67,6 +86,24 @@ def is_code_file(path):
     return ext.lower() in CODE_EXTS or is_env_file(os.path.basename(path))
 
 
+def is_test_file(path):
+    """True for test files only: test dirs, or test/spec filename patterns.
+
+    A substring match would wrongly skip production files such as
+    contest.ts, so match path components and filename patterns instead.
+    """
+    parts = [p.lower() for p in os.path.relpath(path, os.getcwd()).split(os.sep)]
+    if any(p in ("test", "tests", "__tests__", "spec", "specs") for p in parts):
+        return True
+    name = os.path.basename(path).lower()
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or ".test." in name
+        or ".spec." in name
+    )
+
+
 def read_text(path):
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -76,25 +113,22 @@ def read_text(path):
 
 
 def walk_source(root):
-    """Yield code files, skipping vendored, generated and hidden dirs."""
+    """Yield (path, unreadable) for code files, skipping vendored dirs."""
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d not in OUTPUT_DIRS]
         for name in filenames:
             # The audit script contains the flagged strings as its own
-            # patterns — it must not audit itself.
-            if name.startswith("audit-vibecode"):
+            # patterns, and its test file contains them as fixtures —
+            # neither is an app, so the script must not audit either.
+            if name.startswith("audit-vibecode") or name.startswith("test_audit_vibecode"):
                 continue
             path = os.path.join(dirpath, name)
             if is_code_file(path):
                 yield path
 
 
-def walk_all(root):
-    """Yield every file, skipping only vendored dirs (for artifact checks)."""
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d == ".git"]
-        for name in filenames:
-            yield os.path.join(dirpath, name)
+def ignored(line, check_id):
+    return f"audit-vibecode: ignore {check_id}" in line
 
 
 def check_vib01(path, text):
@@ -109,6 +143,8 @@ def check_vib01(path, text):
         r"(localStorage|sessionStorage)\s*\.\s*(token|accessToken|refreshToken|authToken|jwt)\b"
     )
     for i, line in enumerate(text.splitlines(), 1):
+        if ignored(line, "VIB-01"):
+            continue
         if pattern.search(line) or prop.search(line):
             findings.append((i, "token kept in browser storage — move it to a server-set HttpOnly cookie (skill: Auth)", line.strip()))
     return findings
@@ -118,30 +154,71 @@ def check_vib02(path, text):
     """Server secret exposed to the frontend build."""
     findings = []
     pattern = re.compile(
-        r"\b(NEXT_PUBLIC|VITE)_[A-Z0-9_]*(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE)\b"
+        r"\b(NEXT_PUBLIC|VITE)_([A-Z0-9_]*?(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE))\b"
     )
     for i, line in enumerate(text.splitlines(), 1):
-        if pattern.search(line):
+        if ignored(line, "VIB-02"):
+            continue
+        for m in pattern.finditer(line):
+            suffix = m.group(2)
+            if suffix in PUBLIC_KEY_NAMES or suffix.endswith("PUBLIC_KEY"):
+                continue
             findings.append((i, "secret with a NEXT_PUBLIC_ / VITE_ prefix is baked into the frontend build — keep it server-side", line.strip()))
+            break
     return findings
 
 
 def check_vib03(path, text):
-    """SQL built from strings."""
+    """SQL built from strings.
+
+    Prisma's $queryRaw tagged template parameterises interpolated values,
+    so a ${...} inside it is safe and is NOT flagged. The traps are
+    $queryRawUnsafe, Prisma.raw, string concatenation, and f-string SQL
+    that reaches execute() through a variable.
+    """
     findings = []
-    if "$queryRawUnsafe" in text:
-        for i, line in enumerate(text.splitlines(), 1):
-            if "$queryRawUnsafe" in line:
-                findings.append((i, "$queryRawUnsafe takes raw SQL — use the typed client or Prisma.sql with parameters", line.strip()))
-    # $queryRaw with a ${...} interpolation inside the template literal.
-    for m in re.finditer(r"\$queryRaw\s*`[^`]*\$\{", text, re.DOTALL):
+    lines = text.splitlines()
+    # $queryRawUnsafe with ${...} interpolation: genuinely unsafe.
+    for m in re.finditer(r"\$queryRawUnsafe\s*`[^`]*\$\{", text, re.DOTALL):
         line_no = text.count("\n", 0, m.start()) + 1
-        snippet = text.splitlines()[line_no - 1].strip()
-        findings.append((line_no, "$queryRaw with ${...} interpolation is an injection — use Prisma.sql with parameters", snippet))
+        if ignored(lines[line_no - 1], "VIB-03"):
+            continue
+        findings.append((line_no, "$queryRawUnsafe with ${...} interpolation builds SQL from user input — use the typed client or Prisma.sql with parameters", lines[line_no - 1].strip()))
+    # $queryRawUnsafe without interpolation: may still be unsafe; warn.
+    for i, line in enumerate(lines, 1):
+        if ignored(line, "VIB-03"):
+            continue
+        if "$queryRawUnsafe" in line and "${" not in line and not any(
+            f[0] == i for f in findings
+        ):
+            findings.append((i, "$queryRawUnsafe does not parameterise — verify its arguments are placeholders, not interpolated values", line.strip()))
+        if "Prisma.raw(" in line:
+            findings.append((i, "Prisma.raw builds a raw SQL fragment — safe only for trusted, fixed fragments, never user input", line.strip()))
+    # JavaScript/TypeScript: SQL keyword inside a string joined by +.
+    if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+        sql_in_string = re.compile(r"""['"`][^'"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b""", re.IGNORECASE)
+        for i, line in enumerate(lines, 1):
+            if ignored(line, "VIB-03"):
+                continue
+            if sql_in_string.search(line) and re.search(r"\+\s*[A-Za-z_$]", line):
+                findings.append((i, "SQL built by string concatenation — use parameterised queries", line.strip()))
+    # Python: f-string SQL assigned to a variable, then executed later.
     if path.endswith(".py"):
-        for i, line in enumerate(text.splitlines(), 1):
+        sql_vars = set()
+        assign = re.compile(
+            r"(\w+)\s*=\s*f['\"][^'\"]*\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE
+        )
+        for line in lines:
+            m = assign.search(line)
+            if m:
+                sql_vars.add(m.group(1))
+        for i, line in enumerate(lines, 1):
+            if ignored(line, "VIB-03"):
+                continue
             if re.search(r"\.(execute|executemany)\s*\(\s*f['\"]", line):
                 findings.append((i, "f-string passed to execute() builds SQL from strings — use parameterised queries", line.strip()))
+            elif sql_vars and re.search(r"\.(execute|executemany)\s*\(\s*(" + "|".join(sorted(sql_vars)) + r")\b", line):
+                findings.append((i, "f-string SQL executed through a variable — use parameterised queries", line.strip()))
     return findings
 
 
@@ -149,6 +226,8 @@ def check_vib04(path, text):
     """Math.random / random.* used to make a token."""
     findings = []
     for i, line in enumerate(text.splitlines(), 1):
+        if ignored(line, "VIB-04"):
+            continue
         low = line.lower()
         if re.search(r"math\.random\s*\(", line, re.IGNORECASE) and re.search(TOKEN_WORDS, low):
             findings.append((i, "Math.random is predictable — use crypto.randomBytes / getRandomValues for tokens", line.strip()))
@@ -158,15 +237,17 @@ def check_vib04(path, text):
 
 
 def check_vib05(path, text):
-    """JWT accepted with alg none."""
+    """JWT accepted with alg none — a heuristic, not proof."""
     findings = []
     patterns = [
         re.compile(r"alg\w*\s*[:=]\s*['\"]none['\"]", re.IGNORECASE),
         re.compile(r"algorithms\s*[:=]\s*\[[^\]]*['\"]none['\"]", re.IGNORECASE),
     ]
     for i, line in enumerate(text.splitlines(), 1):
+        if ignored(line, "VIB-05"):
+            continue
         if any(p.search(line) for p in patterns):
-            findings.append((i, "JWT accepted with alg none — pin the expected algorithm server-side", line.strip()))
+            findings.append((i, "JWT accepted with alg none — confirm this is real verification config, not a test or comment, then pin the expected algorithm server-side", line.strip()))
     return findings
 
 
@@ -179,15 +260,19 @@ def check_vib06(path, text):
         stmt = text[m.start():text.find(";", m.start())]
         if "security_invoker" not in stmt.lower():
             line_no = text.count("\n", 0, m.start()) + 1
-            findings.append((line_no, "view over RLS tables without security_invoker — test it as a second user", text.splitlines()[line_no - 1].strip()))
+            if ignored(text.splitlines()[line_no - 1], "VIB-06"):
+                continue
+            findings.append((line_no, "view without security_invoker — review whether it exposes RLS-protected rows; not every view needs it", text.splitlines()[line_no - 1].strip()))
     return findings
 
 
 def check_vib07(path, text):
-    """Source maps shipped in build output."""
+    """Source maps shipped in build output (config flag)."""
     findings = []
     if re.search(r"productionBrowserSourceMaps\s*:\s*true", text):
         for i, line in enumerate(text.splitlines(), 1):
+            if ignored(line, "VIB-07"):
+                continue
             if "productionBrowserSourceMaps" in line:
                 findings.append((i, "productionBrowserSourceMaps is on — do not ship source maps to production", line.strip()))
     return findings
@@ -196,10 +281,9 @@ def check_vib07(path, text):
 def check_vib09(path, text):
     """Hardcoded secret-looking value in source."""
     findings = []
-    name = os.path.basename(path)
-    if "test" in name.lower() or "spec" in name.lower():
+    if is_test_file(path):
         return findings
-    if name == ".env.example":
+    if os.path.basename(path) == ".env.example":
         return findings
     pattern = re.compile(
         r"(api[_-]?key|secret|password|passwd|pwd|private[_-]?key)\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{8,}['\"]",
@@ -207,6 +291,8 @@ def check_vib09(path, text):
     )
     placeholders = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
     for i, line in enumerate(text.splitlines(), 1):
+        if ignored(line, "VIB-09"):
+            continue
         if pattern.search(line):
             low = line.lower()
             if any(p in low for p in ("process.env", "os.environ", "os.getenv", "getenv(", "environ[")):
@@ -230,20 +316,24 @@ CODE_CHECKS = {
 
 
 def artifact_checks(root):
-    """VIB-07 (map files in output dirs) and VIB-08 (.git in served dirs)."""
+    """VIB-07 (map files, inline maps) and VIB-08 (.git in served dirs)."""
     findings = {"VIB-07": [], "VIB-08": []}
     map_count = 0
     for dirpath, dirnames, filenames in os.walk(root):
         parts = set(os.path.relpath(dirpath, root).split(os.sep))
-        # .git inside a web-served directory
         if ".git" in dirnames and parts & OUTPUT_DIRS:
             findings["VIB-08"].append((0, ".git folder inside a web-served directory — block .git in the web server config", dirpath))
         if parts & OUTPUT_DIRS:
             for name in filenames:
-                if name.endswith(".js.map"):
+                fpath = os.path.join(dirpath, name)
+                if name.endswith(".map"):
                     map_count += 1
                     if len(findings["VIB-07"]) < 5:
-                        findings["VIB-07"].append((0, "source map shipped in build output — do not ship source maps to production", os.path.join(dirpath, name)))
+                        findings["VIB-07"].append((0, "source map shipped in build output — do not ship source maps to production", fpath))
+                elif name.endswith((".js", ".css")):
+                    text = read_text(fpath)
+                    if text and "sourceMappingURL=data:" in text:
+                        findings["VIB-07"].append((0, "inline source map shipped in build output — do not ship source maps to production", fpath))
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d == ".git"]
     if map_count > 5:
         findings["VIB-07"].append((0, f"...and {map_count - 5} more .map files", ""))
@@ -256,6 +346,7 @@ def main(argv=None):
     )
     parser.add_argument("path", nargs="?", default=".", help="directory to audit (default: current directory)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
     args = parser.parse_args(argv)
 
     root = os.path.abspath(args.path)
@@ -264,10 +355,14 @@ def main(argv=None):
         return 2
 
     found = {cid: [] for cid in CHECKS}
+    scanned = 0
+    unreadable = 0
     for path in walk_source(root):
         text = read_text(path)
         if text is None:
+            unreadable += 1
             continue
+        scanned += 1
         rel = os.path.relpath(path, root)
         for cid, fn in CODE_CHECKS.items():
             for line_no, msg, snippet in fn(path, text):
@@ -278,8 +373,33 @@ def main(argv=None):
         for line_no, msg, snippet in items:
             found[cid].append((snippet if snippet else root, line_no, msg, ""))
 
+    failed = sum(len(found[cid]) for cid, (sev, _) in CHECKS.items() if sev == "FAIL")
+    warned = sum(len(found[cid]) for cid, (sev, _) in CHECKS.items() if sev == "WARN")
+
+    if args.json:
+        out = {
+            "root": root,
+            "scanned_files": scanned,
+            "unreadable_files": unreadable,
+            "failed": failed,
+            "warnings": warned,
+            "findings": [
+                {
+                    "id": cid,
+                    "severity": CHECKS[cid][0],
+                    "file": rel,
+                    "line": line_no,
+                    "message": msg,
+                    "evidence": snippet,
+                }
+                for cid in sorted(CHECKS)
+                for rel, line_no, msg, snippet in found[cid]
+            ],
+        }
+        print(json.dumps(out, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
     print(f"vibecode-security audit — {root}\n")
-    failed = warned = 0
     for cid in sorted(CHECKS):
         severity, title = CHECKS[cid]
         items = found[cid]
@@ -291,12 +411,11 @@ def main(argv=None):
             print(f"{severity}  {cid}  {loc}  {msg}")
             if snippet:
                 print(f"        {snippet[:160]}")
-        if severity == "FAIL":
-            failed += len(items)
-        else:
-            warned += len(items)
 
-    print(f"\n{failed} failed, {warned} warnings.")
+    print(f"\nScanned {scanned} files ({unreadable} could not be read).")
+    print(f"{failed} failed, {warned} warnings.")
+    if unreadable:
+        print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
     print("Not checked here (needs a human): IDOR console test, prompt injection,")
     print("price-from-browser, SSRF allowlist, rate limits — see vibecode-security/SKILL.md.")
     if failed or (args.strict and warned):

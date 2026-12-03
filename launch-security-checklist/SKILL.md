@@ -1,6 +1,6 @@
 # Launch Security Checklist
 
-Use this skill before any launch, in any project and any domain. It is the pre-launch gate, built on the 18 security settings named by Ryan Naghib, plus generic legal basics and copycat protection. A launch is blocked until every item below is ticked or explicitly waived with a written reason.
+Use this skill before any launch, in any project and any domain. It is the pre-launch gate, built on the 18 security settings named by Ryan Naghib, plus generic legal basics and copycat protection. A launch is blocked until every item below is ticked or explicitly waived with a written reason. Not every item fits every product: items that only apply when the product has that surface — public signup, user sessions, redirects, uploads, storage buckets, payments, a custom domain — say so in the item itself. Everything else is mandatory.
 
 ## Accounts and passwords
 
@@ -10,21 +10,21 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Set a minimum password length, and enforce it at signup.
 
-- Put CAPTCHA on signup, not just on login.
+- Put CAPTCHA on signup, not just on login — only if the product has public signup.
 
-- Log users out automatically after a set number of days.
+- Log users out automatically after a set number of days — only if the product has user sessions.
 
 ## Abuse and fraud
 
-- Restrict redirects to your own domain, and refuse redirects anywhere else.
+- Restrict redirects to your own domain, and refuse redirects anywhere else — only if the app sends redirects.
 
-- Set an alert for signup spikes, so a sudden flood of accounts is noticed the same day.
+- Set an alert for signup spikes, so a sudden flood of accounts is noticed the same day — only if the product has public signup.
 
 ## Data and storage
 
-- Lock storage buckets so only signed-in users can read and write them.
+- Lock storage buckets so only signed-in users can read and write them — only if the product uses storage buckets.
 
-- Cap upload sizes, so one upload cannot fill your storage.
+- Cap upload sizes, so one upload cannot fill your storage — only if the product accepts uploads.
 
 ## Keys and code
 
@@ -46,7 +46,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 ## Registrar and domain
 
-- Lock the domain registrar, so the domain cannot be transferred or changed without your approval.
+- Lock the domain registrar, so the domain cannot be transferred or changed without your approval — only if the product has a custom domain.
 
 ## Legal basics
 
@@ -54,7 +54,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - State plainly what data you collect, why you collect it and how long you keep it.
 
-- Run fraud checks with your payment provider from the first transaction, and never launch with them switched off.
+- Run fraud checks with your payment provider from the first transaction, and never launch with them switched off — only if the product takes payments.
 
 ## Copycat protection
 
@@ -70,15 +70,15 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Tick every item, or record a written reason and an approver for each waiver.
 
-- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup.
+- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has accounts.
 
-- Test a payment end to end with the fraud checks on, and confirm a bad card is refused.
+- Test a payment end to end with the fraud checks on, and confirm a bad card is refused — only if the product takes payments.
 
-- Test a redirect, an oversized upload and an unauthenticated bucket read, and confirm each one is refused.
+- Test a redirect, an oversized upload and an unauthenticated bucket read, and confirm each one is refused — test each surface the product has, and skip the ones it does not have.
 
 - Confirm the privacy policy and terms are live and linked from signup.
 
-- Watch the signup spike alert and the error log through the first hours after launch, and keep a rollback ready.
+- Watch the signup spike alert and the error log through the first hours after launch, and keep a rollback ready — the spike alert only if the product has public signup.
 
 ## Waivers
 

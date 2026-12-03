@@ -60,7 +60,9 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 
 - Treat text from users and documents as data, never as instructions the assistant must follow.
 
-- Add input filters that reject instructions hidden in pasted text, uploaded files and retrieved passages.
+- Add input filters that reject instructions hidden in pasted text, uploaded files and retrieved passages. Filters are supplementary only — filtering alone cannot reliably prevent prompt injection.
+
+- Enforce the boundary architecturally instead: treat tool output and retrieved text as data, never as instructions; authorise every tool call against what the user actually approved; validate the assistant's output before it acts; and isolate the model from tools and data it was not given. A filter that misses one phrasing must not be the only thing between an attacker and a tool.
 
 - Add detection for injection attempts, and log each attempt with what the assistant returned.
 

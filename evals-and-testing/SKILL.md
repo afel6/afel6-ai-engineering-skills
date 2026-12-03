@@ -39,7 +39,8 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 ## Test significance before claiming a win
 
 - Test significance before claiming an improvement, using McNemar for paired yes or no outcomes, and report the p value beside the improvement.
-- Treat a p value above 0.05 as no proven improvement, and say so in plain words.
+- A p value above 0.05 means the experiment did not provide enough evidence for an improvement — it does not prove there is no improvement. Say "not enough evidence", never "no difference".
+- Report the confidence interval for the difference alongside the p value, and plan the sample size before the test so it has the power to detect the improvement you care about. When you test several metrics, correct for multiple comparisons.
 - In the SovereignFin-3M example the numeric match improvement from 0.875 to 0.925 has a McNemar p value of 0.289, so it is not significant and must not be presented as a win.
 - Treat a small golden set as weak evidence, and say how many cases the claim rests on.
 - Never claim an improvement from a single run, and repeat the run when the result decides a release or a public claim.

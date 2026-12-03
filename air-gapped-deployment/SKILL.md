@@ -2,7 +2,7 @@
 
 Use this skill whenever the user runs an AI system fully offline, in any project and any domain. It covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers.
 
-The worked example running through this skill is a local-first financial AI engine. It runs a LangGraph supervisor that routes questions to retrieval over SEC 10-K filings in a local Qdrant vector store, a PostgreSQL anomaly engine, and a knowledge graph. Only the question plus the retrieved snippets leave the machine, and they go to a free hosted model API by default. Its local Ollama mode exists but returned a 503 until it was configured, so local mode is a real design goal that was not yet working. Treat that as a warning: a local mode you have not run is a claim, not a feature.
+The worked example running through this skill is a local-first financial AI engine. It runs a LangGraph supervisor that routes questions to retrieval over SEC 10-K filings in a local Qdrant vector store, a PostgreSQL anomaly engine, and a knowledge graph. Only the question plus the retrieved snippets leave the machine, and they go to a free hosted model API by default. Its local Ollama mode exists but returned a 503 until it was configured, so local mode is a real design goal that was not yet working. Treat that as a warning: a local mode you have not run is a claim, not a feature. Label this example honestly: it is a local-first system with a hosted fallback, not an air-gapped deployment. Do not cite it as proof of an air-gapped setup.
 
 ## Decide what must stay offline
 

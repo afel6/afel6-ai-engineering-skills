@@ -41,6 +41,8 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 ## Follow the rules that keep the loop honest
 
 - Keep held-out questions out of the editing step and use them only for scoring.
+- Keep a second validation set the loop never scores on, and run it only at the end. The scoring set itself gets overfit by repeated selection — the winning edit each round is chosen because it scored best on that set, so its score climbs even when nothing real improves.
+- Add independent regression tests outside the loop, on tasks the scoring set never covered, and re-run them after every accepted edit.
 - Refuse to let the editor model rewrite the scoring set, and refuse to let it grade its own edits.
 - Score every edit on the same scoring set, with the same frozen model, so rounds can be compared.
 - Keep the big model frozen through the whole loop, and change only the harness file.

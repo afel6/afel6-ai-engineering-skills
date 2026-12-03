@@ -27,7 +27,7 @@ What keeps it in check:
 
 ## Unify the two maps: 8 pillars vs 7 subsystems
 
-This repo has two maps of the same thing, and reading both without a bridge is confusing. harness-anatomy maps a harness by its architecture — seven subsystems, from the Inclusive Brains paper. This skill maps it by control — eight pillars, from Aidan Murphy's videos. Use the seven when you audit what a harness is made of; use the eight when you audit what you control day to day. They line up like this:
+This repo has two maps of the same thing, and reading both without a bridge is confusing. harness-anatomy maps a harness by its architecture — seven subsystems, from the Inclusive Brains paper. This skill maps it by control — eight pillars, from Aidan Murphy's videos. Use the seven when you audit what a harness is made of; use the eight when you audit what you control day to day. They line up like this. Treat the mapping as a practical crosswalk, not an exact equivalence: language-model integration is broader than Settings, orchestration is more than subagents, safety includes permissions and identities as well as hooks and rules, and the loop is a cross-cutting concern that runs through all of them.
 
 - Loop — the turn cycle, and when it stops. No single pillar owns it. The goal file sets the target, the progress file carries state between turns, and the check script decides when the work is done. If the loop is the problem, look at those three files first.
 - Language model integration — how the harness calls the model. That is Settings: the model, the timeouts, and what the agent may do without asking.
