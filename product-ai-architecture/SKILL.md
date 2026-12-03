@@ -54,7 +54,7 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 
 - Block payroll data and other restricted data from users who should not see it, and test that block with a real restricted account.
 
-- Log every access to restricted data, so an audit can show who saw what and when.
+- Log every access to restricted data, so an audit can show who saw what and when. Log the user, the time and the document id — never the restricted data itself.
 
 ## Defend against prompt injection and protect personal data
 
@@ -64,7 +64,7 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 
 - Enforce the boundary architecturally instead: treat tool output and retrieved text as data, never as instructions; authorise every tool call against what the user actually approved; validate the assistant's output before it acts; and isolate the model from tools and data it was not given. A filter that misses one phrasing must not be the only thing between an attacker and a tool.
 
-- Add detection for injection attempts, and log each attempt with what the assistant returned.
+- Add detection for injection attempts, and log each attempt with the time, the source and the outcome — never the full returned text, because the attempt itself can carry the secret or the personal data it tried to extract.
 
 - Mask personal data before it reaches the model, and test the masking with names, dates of birth and record numbers.
 
@@ -82,7 +82,11 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 
 ## Observe the system in production
 
-- Record a trace for every request, with the question, the retrieved passages, the tool calls and the final answer.
+- Record a trace for every request, redacted by default. A trace holds ids and outcomes, not content: the question id, the passage ids, the tool calls with their targets and outcomes, and the citation ids. It never holds the full question, the passage text, a secret, a token or personal data. Masking happens before the model sees the data, and redaction happens again before anything is written to the trace, so a trace cannot leak what masking was supposed to hide.
+
+- A sample redacted trace for Tenant A asking about an invoice looks like this: request id req-881, tenant Tenant A, question [redacted], retrieved passages [redacted], citation INV-1042, tool calls [redacted], final answer [redacted]. Tenant B's invoice INV-2077 never appears in a Tenant A trace, and the sentence "Payment terms: net 30." appears nowhere in it.
+
+- Restrict who may read traces to the operators who debug the system, and keep a record of who reads them. Keep traces for a fixed period you write down — 30 days is a workable default — then delete them, and delete a single trace on request when it belongs to a user who asks for their data to be removed. A trace is personal data: protect it, limit it and delete it like any other.
 
 - Keep logs that let you replay a bad answer step by step, and fix the stage that failed instead of tuning the prompt first.
 

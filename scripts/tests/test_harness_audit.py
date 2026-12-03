@@ -31,7 +31,15 @@ COMPLETE = {
     ".claude/commands/review.md": "# Review\n",
     ".claude/agents/reviewer.md": "# Reviewer\n",
     ".mcp.json": json.dumps({"mcpServers": {"qdrant": {"command": "qdrant-mcp"}}}),
-    ".claude/settings.json": json.dumps({"permissions": {"allow": ["Read"]}, "hooks": {"PreToolUse": []}}),
+    # Hooks are registered in settings AND have a run record behind them:
+    # the settings point at deny.sh and hooks.log shows a denial.
+    ".claude/settings.json": json.dumps({
+        "permissions": {"allow": ["Read"]},
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": ".claude/hooks/deny.sh"}]}]},
+    }),
+    ".claude/hooks/deny.sh": "#!/bin/sh\nexit 2\n",
+    ".claude/hooks.log": "2026-12-03T10:00:00Z PreToolUse Bash denied: rm -rf /\n",
     "GOAL.md": "# Goal\n\nShip the thing.\n",
     "PROGRESS.md": "# Progress\n\n- Done: nothing yet.\n",
     "scripts/check.sh": "#!/bin/sh\npytest\n",
@@ -52,12 +60,17 @@ def run_audit(files, args=None):
 
 
 def findings_of(out):
-    """Return {check id: state} where state is PRESENT or MISSING."""
+    """Return {check id: state} where state is PRESENT, MISSING or N/A."""
     found = {}
     for line in out.splitlines():
         for cid in harness.CHECKS:
             if f"  {cid}  " in line:
-                found[cid] = "PRESENT" if line.startswith("PRESENT") else "MISSING"
+                if line.startswith("PRESENT"):
+                    found[cid] = "PRESENT"
+                elif line.startswith("N/A"):
+                    found[cid] = "N/A"
+                else:
+                    found[cid] = "MISSING"
     return found
 
 
@@ -115,6 +128,92 @@ class TestPillars(unittest.TestCase):
         code, out = run_audit(files)
         self.assertEqual(code, 0, out)
         self.assertIn("3 SKILL.md", out)
+
+
+class TestHookEvidence(unittest.TestCase):
+    def test_unregistered_hook_file_not_credited(self):
+        # A hook script with no registration in settings is a draft, not a control.
+        files = {
+            "README.md": "# Hello\n",
+            ".claude/hooks/deny.sh": "#!/bin/sh\nexit 2\n",
+            ".claude/settings.json": json.dumps({"permissions": {"allow": ["Read"]}}),
+        }
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("not registered", out)
+
+    def test_registered_hook_without_evidence_not_credited(self):
+        # Registered in settings, but no log line, denial or test run behind it.
+        files = dict(COMPLETE)
+        del files[".claude/hooks.log"]
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no evidence", out)
+
+    def test_registered_hook_with_test_evidence_passes(self):
+        # A test that exercises the hooks counts as a run record, same as a log.
+        files = dict(COMPLETE)
+        del files[".claude/hooks.log"]
+        files["tests/test_hooks.py"] = "def test_deny():\n    assert True\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_empty_hooks_key_is_not_registration(self):
+        # "hooks": {} registers nothing.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps(
+            {"permissions": {"allow": ["Read"]}, "hooks": {}})
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+
+
+class TestNotApplicable(unittest.TestCase):
+    def test_na_control_reported_not_failed(self):
+        files = dict(COMPLETE)
+        del files[".claude/agents/reviewer.md"]
+        files["harness-audit.json"] = json.dumps(
+            {"not_applicable": {"HAR-05": "no subagents in this project"}})
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-05"), "N/A")
+        self.assertIn("not applicable: no subagents in this project", out)
+
+    def test_na_safety_pillar_rejected(self):
+        files = {
+            "README.md": "# Hello\n",
+            "harness-audit.json": json.dumps(
+                {"not_applicable": {"HAR-08": "we do not use hooks"}}),
+        }
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("cannot be marked not applicable", out)
+
+    def test_na_without_reason_ignored(self):
+        files = dict(COMPLETE)
+        del files[".claude/agents/reviewer.md"]
+        files["harness-audit.json"] = json.dumps(
+            {"not_applicable": {"HAR-05": ""}})
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+        self.assertEqual(findings_of(out).get("HAR-05"), "MISSING")
+        self.assertIn("without a reason was ignored", out)
+
+    def test_na_in_json_output(self):
+        files = dict(COMPLETE)
+        del files[".mcp.json"]
+        files["harness-audit.json"] = json.dumps(
+            {"not_applicable": {"HAR-06": "no MCP servers in this project"}})
+        code, out = run_audit(files, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(data["not_applicable"], 1)
+        finding = [f for f in data["findings"] if f["id"] == "HAR-06"][0]
+        self.assertEqual(finding["severity"], "N/A")
 
 
 class TestPromptAsCode(unittest.TestCase):

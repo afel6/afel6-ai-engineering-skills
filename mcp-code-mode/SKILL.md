@@ -27,6 +27,9 @@ The worked example running through this skill comes from Anthropic's engineering
 - Never send a full tool output to the model when a count and a sample answer the question
 - Follow the note's example where a fetchTable call returns 10,000 rows and the model gets 5
 - Write the filter as code next to the call, so the next run filters the same way
+- Define what a complete answer requires for each task before you filter: the answer is complete when it contains every record the task asked for, not when it shows five rows. The five-row preview is a summary for the model to decide what to fetch next — it is never the answer itself.
+- Decide completeness from the task, not from the preview: if the task asks for one invoice by number, the answer is complete when that invoice is in hand; if it asks for all overdue orders, the answer is complete when every overdue order is in hand, however many rows that is.
+- Test the case where the requested record falls outside the preview: ask for the sixth row by name or number, and confirm the code fetches past the five-row preview instead of answering from it. If the answer comes from the preview alone, the sixth row is invisible and the answer is wrong — a preview that hides the record the user asked for is a failure, not a saving.
 
 ## Keep loops in code
 
@@ -64,6 +67,7 @@ The worked example running through this skill comes from Anthropic's engineering
 
 - Confirm the model saw only the tool files the task needed
 - Confirm every tool output reached the model as a count and a sample
+- Confirm the answer contains every record the task asked for, including records past the five-row preview — ask for the sixth row by name and check it is there
 - Confirm no private value appears in any prompt or log
 - Confirm every script ran inside the sandbox with its caps in place
 
@@ -89,7 +93,9 @@ Scan ./servers and search with search_tools(query, detail)
 Load a name first, then a description, then a full schema
 03 Filter in code
 Process join and tally outputs inside the sandbox
-Send the model a count and the top 5 rows only
+Send the model a count and the top 5 rows as a preview only, never as the
+answer. Before answering, fetch every record the task asked for, including
+records past the preview.
 04 Loops in code
 Write polling retries and branching as code that runs alone
 Wake the model only when the event resolves

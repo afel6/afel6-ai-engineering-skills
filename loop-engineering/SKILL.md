@@ -6,20 +6,23 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 
 ## Write the exam before the code
 
-- Write the scoring set before you write or change any harness code.
-- Choose held-out questions that cover the task as the user will really run it, including the hard cases and the common cases.
+- Write three distinct sets before you write or change any harness code, and keep them separate for the whole loop. The sets are: an editing set, a candidate-selection set, and a final-evaluation set. Each set has one reader and one job, and mixing them up is what breaks the loop.
+- The editing set is the only set the editor model may read failures from. It proposes edits by reading what failed here.
+- The candidate-selection set is where every proposed edit is scored, and where the winner is picked. The editor never reads failures from this set, and no edit is written against it.
+- The final-evaluation set is read by nobody during the loop. Run it once, at the end, to learn the true score of the winning harness. Touching it earlier — reading it, editing against it, or picking a winner with it — turns it into a second candidate-selection set and leaves you with no honest final number.
+- Choose held-out questions for each set that cover the task as the user will really run it, including the hard cases and the common cases, and keep the three sets disjoint — no question appears in more than one.
 - Write the grading rule for each question so a run passes or fails without a human judging it in the moment.
-- Freeze the scoring set once the loop starts, and treat any change to it as a new experiment, not a tweak inside the loop.
-- Record the hand-written baseline score first, because every later round is judged against it. The reading notes say the figures start from the hand-written baseline v0 and climb from there.
-- Keep the scoring set small enough to run often and large enough to trust, and write down why you trust it.
+- Freeze all three sets once the loop starts, and treat any change to one as a new experiment, not a tweak inside the loop.
+- Record the hand-written baseline score on the candidate-selection set first, because every later round is judged against it. The reading notes say the figures start from the hand-written baseline v0 and climb from there.
+- Keep each set small enough to run often and large enough to trust, and write down why you trust it.
 
 ## Run one round of the loop
 
-- Start with the current harness, the frozen model, and the scoring set. The reading notes describe this as Algorithm 1 in the paper.
-- Run the frozen model on the scoring set with the current harness and collect the failures.
-- Ask the small editor model to read the failures and propose new edits to the harness file. The reading notes say the editor proposes 8 edits each round.
-- Score every proposed edit by running the frozen model on the scoring set with that edit applied.
-- Keep the single edit with the highest score as the next version of the harness.
+- Start with the current harness, the frozen model, and the three sets. The reading notes describe this as Algorithm 1 in the paper.
+- Run the frozen model on the editing set with the current harness and collect the failures.
+- Ask the small editor model to read the failures from the editing set only, and propose new edits to the harness file. The reading notes say the editor proposes 8 edits each round.
+- Score every proposed edit by running the frozen model on the candidate-selection set with that edit applied. Never score an edit on the editing set, and never touch the final-evaluation set in a round.
+- Keep the single edit with the highest score on the candidate-selection set as the next version of the harness.
 - Throw away every losing edit, and do not merge ideas from losers into the winner by hand.
 - Repeat the round from the new harness, and let the score decide each time.
 
@@ -35,16 +38,16 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 - Skip the loop when no clear scoring rule exists, because the loop can only optimise what the score measures.
 - Skip the loop for one-off creative work, where each output is judged on its own merits and no repeatable grade applies.
 - Skip the loop for safety-critical actions, where a bad edit must never be tried, even on a test set.
-- Skip the loop when the scoring set is weak, and fix the scoring set first instead of running rounds on a bad exam.
+- Skip the loop when any of the three sets is weak, and fix the sets first instead of running rounds on a bad exam.
 - Skip the loop when a human must judge every output, because the loop needs a grade it can compute alone.
 
 ## Follow the rules that keep the loop honest
 
-- Keep held-out questions out of the editing step and use them only for scoring.
-- Keep a second validation set the loop never scores on, and run it only at the end. The scoring set itself gets overfit by repeated selection — the winning edit each round is chosen because it scored best on that set, so its score climbs even when nothing real improves.
-- Add independent regression tests outside the loop, on tasks the scoring set never covered, and re-run them after every accepted edit.
+- Keep the three sets apart, or the loop's scores stop meaning anything. The editor reads failures only from the editing set. Candidates are scored only on the candidate-selection set. The final-evaluation set is read by nobody until the end.
+- The rule that breaks the loop's validity if violated: if the editor reads a failure from the candidate-selection set or the final-evaluation set — or if anyone picks a winner, tunes a threshold, or rewrites a question using the final-evaluation set — the loop has optimised the exam, not the system. The scores will climb while nothing real improves, and the final number will be a lie. When that happens, stop, throw the touched set away, build a fresh final-evaluation set the loop has never seen, and start the measurement again.
+- Add independent regression tests outside the loop, on tasks no set covered, and re-run them after every accepted edit.
 - Refuse to let the editor model rewrite the scoring set, and refuse to let it grade its own edits.
-- Score every edit on the same scoring set, with the same frozen model, so rounds can be compared.
+- Score every edit on the same candidate-selection set, with the same frozen model, so rounds can be compared.
 - Keep the big model frozen through the whole loop, and change only the harness file.
 - Throw away losing edits instead of keeping them around as options.
 - Log each round with the winning edit and its score, so the climb from the baseline can be checked later.
@@ -54,7 +57,7 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 - Stop the loop when the best edit in a round scores no better than the current harness.
 - Stop the loop when several rounds in a row bring no improvement, and say how many rounds you waited before stopping.
 - Stop the loop when the score reaches the target you set before the loop started.
-- Report the final score beside the baseline score, and name the winning edits that got it there. The reading notes say the held-out score climbs round by round, changing only when a kept edit wins.
+- Report the final score beside the baseline score, and name the winning edits that got it there. Measure the final score on the final-evaluation set, which the loop never saw, and say so beside the number — a final score measured on the candidate-selection set is inflated by repeated selection, because the winning edit each round was chosen for scoring best on that set. The reading notes say the held-out score climbs round by round, changing only when a kept edit wins.
 - Treat a flat score as a signal to improve the scoring set or the task, not as a reason to run more rounds on the same exam.
 
 ## Available connectors

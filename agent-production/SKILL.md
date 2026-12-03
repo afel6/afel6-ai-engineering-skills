@@ -12,7 +12,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Keep the state small and explicit, such as the question, the retrieved passages, the tool results so far and the step count, and write it down in the repo.
 - Cap the step count and the tool call count per request, and stop with a clear handoff message when the cap is hit.
 - Never let the model decide on its own to keep looping, and never let it invent a new tool call that is not in the tool list.
-- Log the state at every transition, so a bad run can be replayed step by step.
+- Log the state at every transition, so a bad run can be replayed step by step. Log state ids and counts, not full content — a trace records that a passage was retrieved, not the passage text. Follow the redaction rules in the trace section below.
 - A naive loop of a language model with tools burns tokens and ships chaos, because nothing records what happened or why. A state machine costs a little design up front and pays it back on the first bad answer.
 
 ## Scope every tool to the least it needs
@@ -39,7 +39,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Trace every bad answer to one stage
 
-- Log the question, the state at each step, every tool call and result, the retrieved passages, the citations and the final answer for every request.
+- Trace every request, but redact by default. Record the question id, the state at each step, every tool call with its target and outcome, the passage ids, the citation ids and the final answer's outcome — never the full question, the passage text, the tool inputs or the full answer. Redact secrets, tokens and personal data always, and redact full question and passage text unless the operator opts in for a single debug session, with the opt-in recorded. A trace for Tenant A's invoice question shows the citation id INV-1042 and the outcome, never the sentence "Payment terms: net 30." and never Tenant B's INV-2077.
 - Classify every failure into one stage before fixing anything, such as retrieval miss, ranking error, tool error, generation error, approval bypass or missing source.
 - Fix the stage that failed, and do not tune generation to cover a retrieval miss or a tool error.
 - Keep a short list of the worst recent failures with their queries, so the next review starts from real evidence.
@@ -65,7 +65,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Hand off to a human when the agent cannot answer, cannot find a source, hits a tool error twice or reaches its step cap.
 - Include in the handoff what was tried, what was found and what is still missing, so the human does not start from zero.
 - Never invent an answer to avoid a handoff, and never hide a failure behind a confident tone.
-- Return a clear error to the caller when a tool fails, and do not retry a write tool that may already have run.
+- Return a clear error to the caller when a tool fails, and do not retry a write tool that may already have run. A write that timed out may already have happened, so reconcile before you retry: read the target first, and if the write is already there, do not repeat it. Retry once with the same idempotency key, so the second attempt is a no-op if the first one landed. If the target state is still uncertain after the read-back, hand off to a human with the idempotency key and the evidence, and never guess. The operator reconciles the same way: check the record, check the key, then decide — the retry is the last resort, not the first.
 - Retry a read tool once with a short pause, then hand off, because a second identical failure is evidence, not bad luck.
 - Test every failure path with a real failing input, and confirm the user sees a handoff instead of a crash or a guess.
 

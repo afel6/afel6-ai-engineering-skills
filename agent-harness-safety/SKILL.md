@@ -28,13 +28,15 @@ Use this skill whenever you give an AI agent tools, keys or access to act on you
 
 - Show the approver exactly what will happen, including the target and the effect, before the action runs.
 
+- Bind the approval to the exact actor, target and action shown at approval time, and refuse a replayed or widened approval. An approval for one agent to refund order 123 does not authorise a different agent to refund order 123, the same agent to refund order 124, or the same agent to delete order 123. Test this: replay a captured approval with one field changed and confirm the harness refuses it.
+
 - Default to refusing the action when approval is missing, expired or unclear.
 
 - Let the agent draft the risky action, and never let it execute the draft on its own.
 
 ## Log every action and try to break the rules
 
-- Keep an audit log of every agent action, with the agent identity, the tool called, the inputs and the time.
+- Keep an audit log of every agent action, with only these fields: the actor, the action, the target, the timestamp, the approval id and the outcome. Never record tool inputs that can contain secrets, tokens or personal data, because the log would become a second copy of them. When an input must be logged for debugging, redact the secret fields first or store a hash of the input instead of the input itself. A log entry for an invoice lookup records the actor, the action, the target INV-1042 and the time — never the invoice text.
 
 - Read the audit log after every incident, and use it to trace what the agent did and why.
 

@@ -12,7 +12,11 @@ Use this skill whenever you build, change, review or ship software with an AI co
 
 - Treat a leaked key as a bill you will pay, because anyone who finds the key can use it and the charges land on you.
 
-- Keep every API key on your own server, and let the client call your server instead of calling the provider directly.
+- Keep secret keys on your own server, and let the client call your server instead of calling the provider directly. A secret key is a key that performs privileged operations — charging a card, reading private data, spending your money — and it must never ship in client code. A publishable client identifier is different: it only names your project, and it is meant to be public, but only because the provider restricts what it can do. The rule that separates them is what the key can do on its own: if it can spend money or read private data, it is a secret and stays server-side; if it can only identify the project and every privileged operation is blocked by the provider, it may ship in the client.
+
+- Example of a secret key: a Stripe secret key, or an OpenAI API key. Keep it in a server-side environment variable, never in frontend JavaScript or a mobile bundle, and rotate it immediately if it ever appears in shipped code.
+
+- Example of a publishable identifier: a Firebase web API key, or a Stripe publishable key. It ships in the client on purpose, and it is safe only with the restrictions that make it safe: Firebase security rules that decide who can read and write, domain or app restrictions on the key, and no privileged operation reachable with it alone. A publishable key with no rules behind it is a leak, not a public identifier.
 
 - Set a per-user limit on every proxied call, so one user cannot spend your whole quota.
 
@@ -91,6 +95,8 @@ Use this skill whenever you build, change, review or ship software with an AI co
 - Log who did what and when: logins, logouts, access to sensitive data, permission changes and errors, with enough detail to reconstruct an incident.
 
 - Never log a secret, a token, a password, a full API key or full personal data. Redact them before the log line is written, because logs are read by more people and kept for longer than you expect.
+
+- Never log the contents of a tenant's documents either. A log line must never contain the text of an invoice or a record — only its id, such as INV-1042 — because logs are read by more people and kept for longer than the document store, and a sentence that leaks into a log has leaked to everyone who can read logs.
 
 - Alert on failed-login spikes and unusual admin actions the same day they happen, instead of finding them in a log weeks later.
 

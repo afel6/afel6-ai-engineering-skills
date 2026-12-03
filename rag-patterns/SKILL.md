@@ -1,10 +1,10 @@
 # RAG Patterns
 
-Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Start from Semantic, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
+Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Start from a keyword baseline for exact identifiers and Semantic for meaning, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
 
 ## Start simple and move up only on measured failure
 
-- Start with Semantic retrieval, and measure it before adding anything else.
+- Start with a keyword search baseline when the corpus has exact identifiers, codes, names or tickers, and with Semantic retrieval when the questions are about meaning and paraphrase. Choose the starting pattern by where the evidence lives, not by a fixed order — the patterns below are independent choices, not a ladder you must climb in order.
 
 - Define the failure in words before changing the pattern, and name the questions the current pattern gets wrong.
 
@@ -13,6 +13,13 @@ Use this skill whenever the user chooses or changes the retrieval pattern for a 
 - Change one thing at a time, and re-measure after each change so you know what helped.
 
 - Keep the simpler pattern when the measurement shows no gain, because extra machinery costs maintenance on every query.
+
+## Keyword
+
+- Add BM25 keyword search first, so exact terms are caught before any embedding is built.
+- Pick Keyword as the first baseline when exact identifiers and codes matter, such as an identifier like X117, a part number, a ticker or a person's name — a keyword match finds X117 every time, while vector search can miss it because the code has no meaning to embed.
+- Pay for almost nothing: no embedding model, no vector store, no re-indexing when documents change. What you pay is the misses: keyword search cannot find a paraphrase, so it is the wrong start when questions use different words from the documents.
+- Measure the keyword baseline before adding Semantic, so the vector search has to beat a real number, not a guess.
 
 ## Semantic
 
@@ -82,7 +89,7 @@ Use this skill whenever the user chooses or changes the retrieval pattern for a 
 
 - Use Agentic RAG when the question needs several different lookups: the LLM agent picks tools such as web search, a database or APIs, gathers context from them, and loops back to the agent until it has enough to answer, then the language model gives the final response.
 
-- Pick plain RAG first, move to Graph RAG when single passages cannot answer relationship questions, and move to Agentic RAG when no fixed pipeline can plan the lookups in advance.
+- Pick plain RAG first, with the keyword baseline inside it when exact identifiers matter, move to Graph RAG when single passages cannot answer relationship questions, and move to Agentic RAG when no fixed pipeline can plan the lookups in advance.
 
 - Pay for the graph build and maintenance with Graph RAG, and for step caps, tool scoping and tracing with Agentic RAG, because an agent without those will loop, overspend or call the wrong tool.
 

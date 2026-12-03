@@ -170,5 +170,106 @@ class TestArtifactsAndOutput(unittest.TestCase):
         self.assertIn("Scanned 1 files", out)
 
 
+class TestRedaction(unittest.TestCase):
+    """A scanner that prints the credentials it finds is itself a leak.
+
+    Every test uses a dummy credential and asserts two things: the
+    finding still fires, and the dummy value appears nowhere in the
+    output — text mode, JSON mode, and waived findings alike.
+    """
+
+    DUMMY_KEY = "sk-test-DUMMY-12345"
+    DUMMY_GH = "ghp_DUMMY98765"
+    DUMMY_LIVE = "sk_live_DUMMY11111"
+
+    def test_dummy_credentials_flagged_but_never_printed_text(self):
+        code, out = run_audit({
+            "src/config.py": (
+                f'OPENAI_API_KEY = "{self.DUMMY_KEY}"\n'
+                f'api_key = "{self.DUMMY_GH}"\n'
+            ),
+        })
+        self.assertIn("VIB-09", findings_of(out))
+        self.assertNotIn(self.DUMMY_KEY, out)
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_dummy_credentials_flagged_but_never_printed_json(self):
+        code, out = run_audit({
+            "src/config.py": (
+                f'OPENAI_API_KEY = "{self.DUMMY_KEY}"\n'
+                f'api_key = "{self.DUMMY_GH}"\n'
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertTrue(any(f["id"] == "VIB-09" for f in data["findings"]))
+        self.assertNotIn(self.DUMMY_KEY, out)
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_next_public_secret_value_is_redacted(self):
+        code, out = run_audit({
+            "src/config.js": f'NEXT_PUBLIC_STRIPE_KEY="{self.DUMMY_LIVE}"\n',
+        })
+        self.assertIn("VIB-02", findings_of(out))
+        self.assertNotIn(self.DUMMY_LIVE, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_next_public_secret_value_is_redacted_json(self):
+        code, out = run_audit({
+            "src/config.js": f'NEXT_PUBLIC_STRIPE_KEY="{self.DUMMY_LIVE}"\n',
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertTrue(any(f["id"] == "VIB-02" for f in data["findings"]))
+        self.assertNotIn(self.DUMMY_LIVE, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_waived_finding_is_redacted_in_json(self):
+        # The waiver path carries the finding's evidence too — it must
+        # be redacted just like the active findings.
+        with tempfile.TemporaryDirectory() as root:
+            app = os.path.join(root, "src", "config.py")
+            os.makedirs(os.path.dirname(app), exist_ok=True)
+            with open(app, "w") as f:
+                f.write(f'OPENAI_API_KEY = "{self.DUMMY_KEY}"\n')
+            waivers = os.path.join(root, "waivers.json")
+            with open(waivers, "w") as f:
+                json.dump({"waivers": [{"id": "VIB-09", "file": "config.py",
+                                        "reason": "test waiver", "owner": "test",
+                                        "expires": "2999-01-31"}]}, f)
+            proc = subprocess.run(
+                [sys.executable, SCRIPT, root, "--json", "--waivers", waivers],
+                capture_output=True, text=True,
+            )
+            data = json.loads(proc.stdout)
+            self.assertTrue(any(
+                f["id"] == "VIB-09" and f["severity"] == "WAIVED"
+                for f in data["findings"]
+            ))
+            self.assertNotIn(self.DUMMY_KEY, proc.stdout)
+
+    def test_redact_evidence_masks_values_but_keeps_names_and_urls(self):
+        self.assertEqual(
+            audit.redact_evidence(f'OPENAI_API_KEY = "{self.DUMMY_KEY}"'),
+            'OPENAI_API_KEY = "[REDACTED]"',
+        )
+        self.assertEqual(
+            audit.redact_evidence(f'api_key = "{self.DUMMY_GH}"'),
+            'api_key = "[REDACTED]"',
+        )
+        # A URL and a SQL line survive: they carry no credential value.
+        self.assertEqual(
+            audit.redact_evidence("r = requests.get('https://api.example.com/v1/models')"),
+            "r = requests.get('https://api.example.com/v1/models')",
+        )
+        self.assertEqual(
+            audit.redact_evidence('q = "SELECT * FROM users WHERE id = " + user_id'),
+            'q = "SELECT * FROM users WHERE id = " + user_id',
+        )
+        # Idempotent: redacting twice changes nothing.
+        once = audit.redact_evidence(f'OPENAI_API_KEY = "{self.DUMMY_KEY}"')
+        self.assertEqual(audit.redact_evidence(once), once)
+
+
 if __name__ == "__main__":
     unittest.main()

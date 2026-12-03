@@ -11,19 +11,30 @@ Input: a JSONL fact set, one object per line:
     {"question": "...", "answer": "...", "facts": ["...", "..."],
      "split": "train" | "held_out"}
 
+A question may instead list facts from two documents:
+    {"question": "...", "answer": "...",
+     "documents": [{"doc": "prescriptions", "facts": ["..."]},
+                   {"doc": "clinics", "facts": ["...", "..."]}],
+     "split": "train" | "held_out"}
+
 "split" is optional. Items without it are split deterministically: every
 5th item (index 4, 9, 14, ...) is held out, the rest are train. Each
-question's answer must appear verbatim in at least one of its facts (the
-supporting fact). Include distractor facts — same entities, different
-values — so keyword overlap alone is not trivially perfect.
+single-document question's answer must appear verbatim in one of its
+facts. Each multi-document question's answer must appear in NO single
+fact, only in the combination of facts from two documents — otherwise a
+retriever can pass it without combining anything.
 
 Method: for each held-out question, rank every fact in the file by Jaccard
 similarity between the question tokens and the fact tokens (lowercase
-alphanumeric words, stopwords dropped), take the top-k facts, and score
-the question correct when the expected answer, normalised, appears
-verbatim in the system's output. The baseline's output is its top-1
-retrieved fact. The memory model's output is its generated answer. Same
-rule, same held-out set, both numbers reported side by side.
+alphanumeric words, stopwords dropped), and take the top-k facts. The
+baseline's output is those top-k facts joined together. A question is
+correct when the expected answer, normalised, appears verbatim in that
+joined output. Top-1 accuracy scores the same rule against the top fact
+alone, so a multi-document question fails at top-1 by construction and
+passes at top-k only when the retrieval combined the facts it needed.
+The memory model's output is its generated answer, scored by the same
+rule: the expected answer, normalised, appears verbatim in the answer.
+Same rule, same held-out set, both numbers reported side by side.
 
 Usage:
     python3 scripts/memory-eval.py facts.jsonl
@@ -77,20 +88,59 @@ def load_factset(path):
                 obj = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise SystemExit(f"{path}:{line_no}: invalid JSON: {exc}")
-            for field in ("question", "answer", "facts"):
+            for field in ("question", "answer"):
                 if field not in obj:
                     raise SystemExit(
                         f"{path}:{line_no}: missing field {field!r}"
                     )
-            if not isinstance(obj["facts"], list) or not obj["facts"]:
-                raise SystemExit(
-                    f"{path}:{line_no}: 'facts' must be a non-empty list"
-                )
+            if "documents" in obj:
+                docs = obj["documents"]
+                if not isinstance(docs, list) or not docs:
+                    raise SystemExit(
+                        f"{path}:{line_no}: 'documents' must be a non-empty list"
+                    )
+                flat = []
+                for d in docs:
+                    if not isinstance(d, dict) or "doc" not in d or "facts" not in d:
+                        raise SystemExit(
+                            f"{path}:{line_no}: each document needs 'doc' and 'facts'"
+                        )
+                    if not isinstance(d["facts"], list) or not d["facts"]:
+                        raise SystemExit(
+                            f"{path}:{line_no}: document {d['doc']!r} has no facts"
+                        )
+                    flat.extend(d["facts"])
+                obj["facts"] = flat
+            else:
+                if "facts" not in obj:
+                    raise SystemExit(
+                        f"{path}:{line_no}: missing field 'facts' (or 'documents')"
+                    )
+                if not isinstance(obj["facts"], list) or not obj["facts"]:
+                    raise SystemExit(
+                        f"{path}:{line_no}: 'facts' must be a non-empty list"
+                    )
             obj["_line"] = line_no
             items.append(obj)
     if not items:
         raise SystemExit(f"{path}: no items found")
     return items
+
+
+def is_multi_doc(item):
+    """True when the item lists facts from two or more documents."""
+    docs = item.get("documents")
+    return isinstance(docs, list) and len({d["doc"] for d in docs}) >= 2
+
+
+def fact_docs(item):
+    """Map each fact of the item to its document name (None for a flat
+    'facts' list)."""
+    mapping = {}
+    for d in item.get("documents") or []:
+        for fact in d["facts"]:
+            mapping[fact] = d["doc"]
+    return mapping
 
 
 def split_items(items, held_out_every=5):
@@ -109,51 +159,71 @@ def split_items(items, held_out_every=5):
 def retrieve(question, corpus, top_k):
     """Rank corpus facts by Jaccard similarity with the question.
 
-    Corpus entries are (fact_text, fact_tokens). Stable order: ties keep
-    the earlier fact first, so results are reproducible.
+    Corpus entries are (fact_text, fact_tokens, doc_name). Stable order:
+    ties keep the earlier fact first, so results are reproducible.
+    Returns the top-k entries, not just their text, so the caller can
+    report which documents the retrieved facts came from.
     """
     q_tokens = tokenize(question)
     scored = sorted(
-        ((jaccard(q_tokens, tokens), idx, text) for idx, (text, tokens) in enumerate(corpus)),
+        ((jaccard(q_tokens, entry[1]), idx, entry) for idx, entry in enumerate(corpus)),
         key=lambda s: (-s[0], s[1]),
     )
-    return [text for _, _, text in scored[:top_k]]
+    return [entry for _, _, entry in scored[:top_k]]
 
 
 def run_baseline(items, top_k=3, held_out_every=5):
     """Score the keyword baseline on the held-out split.
 
-    Returns a dict with counts, top-1 and top-k accuracy, and per-question
-    results (question, gold answer, top-1 fact, correct flags).
+    The baseline's output is its top-k retrieved facts joined together.
+    Top-1 accuracy scores the expected answer against the top fact alone;
+    top-k accuracy scores it against the joined output, so a
+    multi-document question passes only when the retrieval combined the
+    facts it needed. Returns counts, top-1 and top-k accuracy, the
+    multi-document breakdown, and per-question results.
     """
     _, held_out = split_items(items, held_out_every)
     corpus = []
     seen = set()
     for item in items:
+        docs = fact_docs(item)
         for fact in item["facts"]:
             if fact not in seen:
                 seen.add(fact)
-                corpus.append((fact, tokenize(fact)))
+                corpus.append((fact, tokenize(fact), docs.get(fact)))
     results = []
     for item in held_out:
         top = retrieve(item["question"], corpus, top_k)
         gold = normalize(item["answer"])
-        top1_ok = bool(top) and gold in normalize(top[0])
-        topk_ok = any(gold in normalize(f) for f in top)
+        top1_ok = bool(top) and gold in normalize(top[0][0])
+        output = " ".join(text for text, _, _ in top)
+        topk_ok = gold in normalize(output)
+        docs = []
+        for _, _, doc in top:
+            if doc is not None and doc not in docs:
+                docs.append(doc)
         results.append({
             "question": item["question"],
             "answer": item["answer"],
-            "top1_fact": top[0] if top else "",
+            "multi_doc": is_multi_doc(item),
+            "top1_fact": top[0][0] if top else "",
+            "output": output,
+            "docs": docs,
             "top1_correct": top1_ok,
             "topk_correct": topk_ok,
         })
     n = len(results)
+    multi = [r for r in results if r["multi_doc"]]
     return {
         "total_questions": len(items),
         "held_out": n,
         "corpus_facts": len(corpus),
         "top1_accuracy": (sum(r["top1_correct"] for r in results) / n) if n else 0.0,
         "topk_accuracy": (sum(r["topk_correct"] for r in results) / n) if n else 0.0,
+        "multi_doc_held_out": len(multi),
+        "multi_doc_topk_accuracy": (
+            (sum(r["topk_correct"] for r in multi) / len(multi)) if multi else None
+        ),
         "results": results,
     }
 
@@ -177,6 +247,12 @@ def main(argv=None):
     print(f"corpus facts: {report['corpus_facts']}")
     print(f"baseline top-1 accuracy: {report['top1_accuracy']:.3f}")
     print(f"baseline top-{args.top_k} accuracy: {report['topk_accuracy']:.3f}")
+    if report["multi_doc_held_out"]:
+        print(
+            f"multi-document held-out: {report['multi_doc_held_out']}, "
+            f"combined top-{args.top_k} accuracy: "
+            f"{report['multi_doc_topk_accuracy']:.3f}"
+        )
     misses = [r for r in report["results"] if not r["top1_correct"]]
     if misses:
         print(f"\nmisses (top-1), showing {min(args.show_misses, len(misses))} of {len(misses)}:")
@@ -187,8 +263,10 @@ def main(argv=None):
     print("  Run the memory-model variant on the same file and the same")
     print("  held-out split. Score a question correct when the expected")
     print("  answer, normalised, appears verbatim in the model's answer.")
-    print("  The memory model must beat the baseline top-1 accuracy above;")
-    print("  report both numbers, the set size and the commit, side by side.")
+    print("  The memory model must beat the baseline top-1 accuracy above")
+    print("  on single-document questions, and the combined top-k accuracy")
+    print("  on multi-document questions; report both numbers, the set")
+    print("  size and the commit, side by side.")
     print("  This baseline is the bar — it is not the result.")
     return 0
 

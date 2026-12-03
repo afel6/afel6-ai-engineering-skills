@@ -7,7 +7,9 @@ Run from the repo root:
 The tests prove the baseline measures something real: it scores perfectly
 when the supporting fact is distinctive, it can be fooled by a distractor
 that shares more keywords with the question, and its held-out split is
-deterministic.
+deterministic. The multi-document tests prove the combined-output rule:
+a question whose answer lives in no single fact fails at top-1 and
+passes at top-k only when the retrieval combined the facts it needed.
 """
 
 import importlib.util
@@ -105,6 +107,104 @@ class TestBaselineScoring(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 memory_eval.load_factset(path)
             self.assertIn(":2:", str(ctx.exception))
+        finally:
+            os.unlink(path)
+
+
+class TestMultiDocument(unittest.TestCase):
+    def test_multi_doc_passes_only_when_facts_combine(self):
+        # The worked example from the skill: the answer "Cardionex,
+        # Clinic B" appears in no single fact. The top-1 fact is the
+        # prescription, which does not contain the clinic, so top-1
+        # fails; the joined top-3 output contains both facts, so
+        # top-k passes. The retrieved facts must come from both
+        # documents — that is what "combining" means here.
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            self.assertTrue(memory_eval.is_multi_doc(items[0]))
+            report = memory_eval.run_baseline(items)
+            self.assertEqual(report["held_out"], 1)
+            self.assertEqual(report["multi_doc_held_out"], 1)
+            self.assertEqual(report["top1_accuracy"], 0.0)
+            self.assertEqual(report["topk_accuracy"], 1.0)
+            self.assertEqual(report["multi_doc_topk_accuracy"], 1.0)
+            self.assertEqual(
+                report["results"][0]["docs"], ["prescriptions", "clinics"]
+            )
+        finally:
+            os.unlink(path)
+
+    def test_multi_doc_fails_when_a_distractor_breaks_the_join(self):
+        # Same question, but a distractor fact ranks between the two
+        # supporting facts. The joined output then reads "...Cardionex.
+        # Dr. Amara runs a clinic... Clinic B stocks Cardionex.", so
+        # the answer "Cardionex, Clinic B" never appears verbatim and
+        # the question fails — even though both supporting facts were
+        # retrieved. The joined-output rule is order-sensitive, and
+        # this test pins that behaviour.
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }, {
+            "question": "What does Dr. Amara do?",
+            "answer": "runs a clinic",
+            "facts": ["Dr. Amara runs a clinic in the city centre."],
+            "split": "train",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items)
+            self.assertEqual(report["top1_accuracy"], 0.0)
+            self.assertEqual(report["topk_accuracy"], 0.0)
+        finally:
+            os.unlink(path)
+
+    def test_documents_format_validation(self):
+        # A document without facts fails loudly with a line number.
+        fd, path = tempfile.mkstemp(suffix=".jsonl")
+        with os.fdopen(fd, "w") as f:
+            f.write('{"question": "Q?", "answer": "A", "documents": [{"doc": "d1", "facts": []}]}\n')
+        try:
+            with self.assertRaises(SystemExit) as ctx:
+                memory_eval.load_factset(path)
+            self.assertIn(":1:", str(ctx.exception))
+        finally:
+            os.unlink(path)
+        # A documents item loads with its facts flattened, in order.
+        path = write_factset([{
+            "question": "Q?",
+            "answer": "A",
+            "documents": [
+                {"doc": "d1", "facts": ["Fact one."]},
+                {"doc": "d2", "facts": ["Fact two."]},
+            ],
+            "split": "held_out",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            self.assertEqual(items[0]["facts"], ["Fact one.", "Fact two."])
+            self.assertFalse(memory_eval.is_multi_doc(
+                {"documents": [{"doc": "d1", "facts": ["F."]}]}))
         finally:
             os.unlink(path)
 

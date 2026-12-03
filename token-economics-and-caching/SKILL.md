@@ -6,6 +6,8 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 
 - Treat cost per invocation as the unit that matters, not the price of one model call.
 - Define it as the sum of input tokens, output tokens, retrieval and tool calls, and retries, each priced at its own rate.
+- Price complete calls: a call that moves to a free local model costs nothing at all — its input is free too, not just its output. Never remove one side of a call's cost and call the rest the saving.
+- Compare cost per successfully completed task, not just totals: a cheaper total that completes fewer tasks is not a saving, and a higher total that completes more tasks at a lower cost each is not a failure. Divide the total cost of every invocation, including the failed ones, by the number of tasks that completed.
 - Log the token counts for every invocation before you change anything, because you cannot cut a cost you have not measured.
 - Build a small logging harness that records the task, the model, the tokens in, the tokens out, the cache hits, the cost and the latency for each invocation.
 - Measure per task, not per system, because one task can cost ten times another.
@@ -52,9 +54,9 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Assume 1,000 invocations of one task, each needing 2,000 input tokens and 500 output tokens, at a price of 1 unit per 1,000 input tokens and 3 units per 1,000 output tokens.
 - Before any change the cost is 1,000 times 2 units plus 1,000 times 1.5 units, which is 3,500 units for 1,000 invocations.
 - Assume prompt caching covers half the input tokens on 80 percent of calls, so the cached input cost falls from 2,000 units to 1,200 units for the batch.
-- Assume fallback routing moves 30 percent of calls from the expensive model to a local model that costs nothing per token, which removes 30 percent of the remaining output cost.
+- Assume fallback routing moves 30 percent of calls from the expensive model to a local model that costs nothing per token. A moved call costs nothing at all — its input and its output are both free — so it removes 30 percent of the remaining input cost as well as 30 percent of the remaining output cost: the hosted share falls to 840 units of input and 1,050 units of output, 1,890 units in total.
 - Assume filtering tool outputs in code cuts the input tokens by a quarter on every call, which removes a further share of the input cost.
-- After all three changes the illustrative total is roughly 1,950 units for the same 1,000 invocations — 900 units of input plus 1,050 units of output — which is a little over half the starting cost.
+- After all three changes the illustrative total is roughly 1,680 units for the same 1,000 invocations — 630 units of input plus 1,050 units of output — which is a little under half the starting cost. That is 1.68 units per successfully completed task, against 3.50 before. An earlier version of this skill said 1,950 units — 900 of input plus 1,050 of output — because it kept charging input for the calls moved to the free local model. Price complete calls.
 - Treat that final number as arithmetic on invented assumptions, not as a result. Your own numbers will differ, and the point is the method: measure, cache the shared prefix, route the cheap model first, and filter before the model sees the data.
 - Re-run this calculation with your own measured token counts before you promise anyone a saving.
 
@@ -66,7 +68,7 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Make the change, measure the same week again, and keep the change only when the saving is real.
 - Follow the evals-and-testing skill when you measure, so a cheaper answer that is worse does not count as a win.
 - Follow the agent-production skill for budgets and graceful handoff when a task exceeds its cost limit.
-- Report cost per 1,000 invocations beside latency p50 and p95, because both numbers describe the same system.
+- Report cost per 1,000 invocations beside latency p50 and p95, because both numbers describe the same system, and report cost per successfully completed task beside it, because a total without the volume of work it bought is not a saving.
 
 ## Check before you ship
 

@@ -161,6 +161,55 @@ class TestStatistics(unittest.TestCase):
                 self.assertIn(key, finding)
 
 
+class TestNewcombeInterval(unittest.TestCase):
+    def test_identical_outcomes_small_sample_interval_is_non_degenerate(self):
+        # n=10, both runs agreed on every item. The old interval was
+        # [0, 0] — agreement proving nothing. Newcombe method 10 must
+        # leave a range open, and the verdict must stay honest: no
+        # change observed, not a claimed improvement.
+        base, cand = make_run(a=8, b=0, c=0, d=2)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertLess(data["summary"]["ci_lo"], 0)
+        self.assertGreater(data["summary"]["ci_hi"], 0)
+        self.assertLess(data["summary"]["ci_lo"], data["summary"]["ci_hi"])
+        self.assertIn("identical outcomes", out)
+        self.assertNotIn("improvement: candidate is better", out)
+
+    def test_identical_outcomes_interval_narrows_with_sample_size(self):
+        # Same agreement rate (80% right on every item), n=10 against
+        # n=100: the bigger sample must leave a narrower range open.
+        small_base, small_cand = make_run(a=8, b=0, c=0, d=2)
+        _, small_out, _ = run_eval(
+            {"baseline.jsonl": small_base, "candidate.jsonl": small_cand}, args=["--json"]
+        )
+        large_base, large_cand = make_run(a=80, b=0, c=0, d=20)
+        _, large_out, _ = run_eval(
+            {"baseline.jsonl": large_base, "candidate.jsonl": large_cand}, args=["--json"]
+        )
+        small = json.loads(small_out)["summary"]
+        large = json.loads(large_out)["summary"]
+        small_width = small["ci_hi"] - small["ci_lo"]
+        large_width = large["ci_hi"] - large["ci_lo"]
+        self.assertGreater(small_width, large_width)
+        self.assertLess(large_width, small_width / 2)
+
+    def test_interval_matches_published_armitage_berry_example(self):
+        # a=20, b=12, c=2, d=16: the published Newcombe 95% interval for
+        # the Armitage and Berry (1994, p. 138) example is
+        # [0.056156, 0.329207] (StatsDirect).
+        base, cand = make_run(a=20, b=12, c=2, d=16)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertAlmostEqual(data["summary"]["ci_lo"], 0.056156, places=4)
+        self.assertAlmostEqual(data["summary"]["ci_hi"], 0.329207, places=4)
+
+
 class TestSelfTest(unittest.TestCase):
     def test_self_test_passes(self):
         code, out, _ = run_self_test()
@@ -168,6 +217,9 @@ class TestSelfTest(unittest.TestCase):
         for check_id in ("EVAL-S1", "EVAL-S2", "EVAL-S3", "EVAL-S4", "EVAL-S5"):
             self.assertIn(check_id, out)
         self.assertIn("1623/1782", out)
+        # EVAL-S6 must say the paired counts are missing, not just the
+        # sample size — the worked p-values cannot be recomputed.
+        self.assertIn("paired counts", out)
 
     def test_self_test_strict_fails_on_subset_size_warning(self):
         # EVAL-S6 warns that the skill does not state the subset sizes;

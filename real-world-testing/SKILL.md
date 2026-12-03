@@ -28,6 +28,8 @@ Use this skill whenever the user tests an app before shipping it, in any project
 
 - Return to the app three days later, and confirm the page still loads instead of showing a dead page.
 
+- Interrupt a checkout, then retry the payment, and confirm the payment provider's records show exactly one charge for the order. A retry that passes while two charges sit in the provider's records is a failure, not a pass — check the idempotency key or the provider's charge list, not just the success screen.
+
 ## Test on a real phone, not only an emulator
 
 - Run the full flow on a real phone before shipping, and treat emulator only results as untested.
@@ -100,7 +102,8 @@ The twenty above are looks — an opinionated visual-quality rubric, not enginee
 
 ## Run a pre-release test on a real phone
 
-- Run the whole interruption list on a real phone, and record a pass or a fail for each check.
+- Select the checks by supported platform and feature before you run the list, and write the selection down beside the result. A web-only product skips the phone checks — no incoming call, no Face ID, no Screen Time, no AirPods — and runs the web equivalents instead, such as a dropped connection during a save and a browser tab closed mid-checkout. A product without payments skips every payment check, including the interrupted-checkout charge check. A product without accounts skips the signup checks. A check that does not apply is marked not applicable with the reason, not passed by default.
+- Run the selected interruption list on a real phone, and record a pass or a fail for each check.
 
 - Block the release when any check fails, and fix the failure before running the list again.
 

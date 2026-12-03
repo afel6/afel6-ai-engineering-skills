@@ -5,6 +5,70 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.4.0 — 2026-12-03
+
+The "make it 10" release: the grader's highest-value fixes from the
+78.4/100 review, applied skill by skill and script by script.
+
+- `vibecode-security` and `air-gapped-deployment`: scanner output is
+  redacted — both scanners now flag a dummy credential without its value
+  appearing anywhere in text or JSON output.
+- `evals-and-testing`: the paired-proportion interval is replaced with a
+  validated Newcombe interval. The paired counts (b, c) must now be
+  published beside every p-value; the worked p-values are marked as
+  reported without them (they imply n of at most ~448 and ~612, not the
+  full 1782-question set) — no counts were invented.
+- `token-economics-and-caching`: the cost checker prices complete calls
+  and compares cost per successfully completed task, so a saving claim
+  cannot pass while spending rises. The worked example is corrected from
+  1,950 to 1,680 units: the old figure kept charging input for the calls
+  moved to the free local model.
+- `rag-quality`: tenant filtering is unconditional — a filter is never
+  dropped to lift recall; relevance is measured only within the documents
+  the user may access.
+- `air-gapped-deployment`: a strict profile with no hosted path or
+  credentials, kept separate from a local-first profile that may fall
+  back to a hosted service.
+- Worked examples for the lowest-scoring skills: a scored harness-anatomy
+  audit with scoring anchors, a multi-document memory-as-model question,
+  a parametric-knowledge graph update with its cost and result, and a
+  launch-security-checklist example with two signed-in users of different
+  permissions.
+- `harness-design`: the loop now says what passing work looks like, caps
+  each sprint at three fix attempts, and hands a sprint that still fails
+  back to a human with the evaluator's objections, the attempts spent and
+  the last failing evidence — the loop stops, it does not spin.
+- `harness-prompt`: a lesson becomes a permanent CLAUDE.md rule only when
+  it is inside the project's scope and likely to recur; one-off fixes stay
+  in the session notes in progress.md.
+- `loop-engineering`: three distinct sets — an editing set the editor
+  reads failures from, a candidate-selection set that scores and picks
+  winners, and a final-evaluation set read by nobody until the end — with
+  the rule that reading the final set early invalidates the loop.
+- `mcp-code-mode`: completeness is defined per task, not by the five-row
+  preview, with a test case where the requested record is the sixth row.
+- `rag-patterns`: keyword search is a first baseline for exact
+  identifiers such as X117, and the modality is chosen by where the
+  evidence lives, not by a fixed order.
+- `real-world-testing`: checks are selected by supported platform and
+  feature, and an interrupted checkout must show exactly one charge in
+  the payment provider's records.
+- `ship-and-signal`: one workflow observation or target-user interview
+  before committing to the build, with what it taught and what it changed
+  recorded in the repo.
+- `structured-retrieval`: section retrieval and answer support are
+  measured as two separate numbers, including a long-section case where
+  retrieval succeeded and support failed.
+- `agent-control` and `scripts/harness-audit.py`: a hook is credited only
+  on observed evidence it ran — registered in settings plus a log line, a
+  denied action or a test run — and a control that genuinely does not
+  apply can be marked N/A with a reason in `harness-audit.json`. Safety
+  pillars cannot be marked N/A. 8 new tests; suite now 89 tests, all
+  passing.
+- `README.md`: the "Executable checks" section now maps all seven
+  scripts to their skill, input, what a pass establishes and what still
+  needs a human. The stale "More scripts will follow" line is removed.
+
 ## 0.3.0 — 2026-12-03
 
 The executable-standards release. The repo stops being only advice and

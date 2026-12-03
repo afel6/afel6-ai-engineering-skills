@@ -23,7 +23,7 @@ The template comes from a research note the user saved, titled "Research Note - 
 
 - Start in plan mode and agree the plan before editing anything, following the habit the note adapts from Cherny.
 - Give the model a way to verify its own work, so no step is accepted on confidence alone.
-- Add the rule to CLAUDE.md whenever the model makes a mistake, so the next session never repeats it.
+- Add a rule to CLAUDE.md only when the lesson passes the permanence test in Layer 6: it is inside this project's scope, and it is likely to recur in a different session. A one-off fix stays in the session notes, not in the permanent file.
 - Run parallel sessions only on independent work, and never let two sessions edit the same file.
 
 ## Layer 1: plan
@@ -70,15 +70,16 @@ The template comes from a research note the user saved, titled "Research Note - 
 
 - Build two feedback paths: correction and memory.
 - Send a failed step back with the reason, the evidence and the scope "fix this step only", and cap correction at three attempts per step.
-- Write the rule into CLAUDE.md whenever you catch a mistake or a correction lands, so the next session never repeats it.
-- Record the correction in progress.md with the step, the reason and the attempt count.
+- Before a lesson becomes a permanent rule, run the permanence test: is it inside this project's scope, and is it likely to recur in a different session? Only when both answers are yes does the rule go into CLAUDE.md. A lesson that fails either question — a one-off review fix, a workaround for this task's data, a rule about a file that will not exist next week — stays in the session notes in progress.md, not in the permanent file.
+- Tell the difference by asking what changes if the task changes: a rule about how this codebase handles dates, secrets or approvals survives a new task, so it is permanent; a fix that only makes sense for this one review, this one dataset or this one output does not, so it stays in progress.md.
+- Record the correction in progress.md with the step, the reason and the attempt count, and note beside it whether the lesson passed the permanence test and where the rule now lives.
 
 ## Layer 7: completion
 
 - Write a completion checklist from the checks before execution starts, and give each item an observable piece of evidence it must point to.
 - Confirm every output exists and can be opened at its stated path.
 - Confirm every check ran against the saved version, and that failures are fixed or explicitly reported.
-- Confirm CLAUDE.md holds every new rule from this run.
+- Confirm CLAUDE.md holds every rule from this run that passed the permanence test, and that one-off fixes stayed in progress.md instead.
 - Return a partial status with the exact steps left when a limit or a blocker stops the run, instead of presenting it as finished.
 
 ## Run the execution loop
@@ -119,8 +120,9 @@ change the harness.
 
 Principles, adapted from Cherny's habits: start in plan mode and agree the
 plan before editing. Give the model a way to verify its own work. When it
-makes a mistake, add the rule to CLAUDE.md. Run parallel sessions only on
-independent work.
+makes a mistake, add the rule to CLAUDE.md only if the lesson is inside
+this project's scope and likely to recur; a one-off fix stays in the
+session notes. Run parallel sessions only on independent work.
 
 Inputs: task {TASK}, deliverable and output path {OUTPUT}, acceptance checks
 {CHECKS}, source material {SOURCES}, allowed changes {SCOPE}, run limit
@@ -158,14 +160,16 @@ visible.
 
 Layer 6 feedback: build two feedback paths. Correction: a failed step sends
 the step back with the reason, the evidence and the scope "fix this step
-only", capped at three attempts. Memory: when you catch a mistake or a
-correction lands, write the rule into CLAUDE.md so the next session never
-repeats it.
+only", capped at three attempts. Memory: a lesson becomes a permanent rule
+in CLAUDE.md only when it is inside this project's scope and likely to
+recur in a different session; a one-off fix stays in the session notes in
+progress.md.
 
 Layer 7 completion: before execution, write a completion checklist from the
 checks. Each item must point to observable evidence. Every output exists
 and can be opened. Every check ran against the saved version. Failures are
-fixed or explicitly reported. CLAUDE.md holds every new rule from this run.
+fixed or explicitly reported. CLAUDE.md holds every rule from this run that
+passed the permanence test, and one-off fixes stayed in progress.md.
 If a limit or blocker stops the run, return a partial status with the exact
 steps left.
 

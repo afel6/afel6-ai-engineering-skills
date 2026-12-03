@@ -26,11 +26,19 @@ Checks:
     HAR-05  Subagents configured (.claude/agents or agents/)
     HAR-06  MCP servers configured (.mcp.json or an mcpServers key)
     HAR-07  Settings present (a settings/permissions file)
-    HAR-08  Hooks present (a hooks config or hook scripts)
+    HAR-08  Hooks registered in settings AND evidence they ran
+            (a log line, a denied action, or a test run)
     HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
     HAR-10  Progress file present (PROGRESS.md, progress.md)
     HAR-11  Check script present (check*.sh/.py, or a test/check command)
     HAR-12  Prompt as code: a system prompt file is under version control
+
+Not applicable: a harness-audit.json file at the project root may mark a
+control not applicable with a reason, for example
+{"not_applicable": {"HAR-05": "no subagents in this project"}}. A marked
+control reports as N/A and never fails the run. Safety pillars (HAR-07
+settings, HAR-08 hooks) cannot be marked not applicable, and a marking
+without a reason is ignored.
 
 Severity: the safety pillars are HAR-07 (settings/permissions) and
 HAR-08 (hooks) — missing either one FAILS the audit, because a prompt
@@ -41,7 +49,11 @@ This script audits PRESENCE, not quality. A CLAUDE.md that exists can
 still be wrong, a hook that exists can still be bypassed, and a skills
 directory can hold skills the agent never reads. A passing run means
 only that the pieces are present. Read them — presence is the floor,
-not the proof.
+not the proof. A hook file that merely exists gets no credit: the audit
+credits enforcement only when the hook is registered in settings and
+there is a run record behind it. The script checks for the record, not
+the denial itself — reading the log and confirming a denial happened is
+still a human's job.
 """
 
 import argparse
@@ -150,6 +162,55 @@ def read_json(path):
         return False  # exists but not valid JSON
 
 
+def load_na_markings(root):
+    """Return ({check id: reason}, {check id}) for N/A markings.
+
+    Reads harness-audit.json at the project root, expecting
+    {"not_applicable": {"HAR-05": "no subagents in this project"}}.
+    A marking counts only when the check id is real and the reason is a
+    non-empty string; anything else is invalid and the check is audited
+    normally.
+    """
+    data = read_json(os.path.join(root, "harness-audit.json"))
+    if not isinstance(data, dict):
+        return {}, set()
+    raw = data.get("not_applicable")
+    if not isinstance(raw, dict):
+        return {}, set()
+    valid, invalid = {}, set()
+    for cid, reason in raw.items():
+        if cid in CHECKS and isinstance(reason, str) and reason.strip():
+            valid[cid] = reason.strip()
+        else:
+            invalid.add(cid)
+    return valid, invalid
+
+
+def find_hook_evidence(root):
+    """Return the rel path of a run record for hooks, else None.
+
+    Evidence is a log line, a denied action, or a test run. The script
+    checks for the record itself — a non-empty hooks log file, or a test
+    file that exercises hooks — it cannot read the log and confirm that
+    a denial actually happened. That reading is still a human's job.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = os.path.relpath(dirpath, root).count(os.sep)
+        if depth > 3:
+            dirnames[:] = []
+            continue
+        for f in filenames:
+            low = f.lower()
+            stem, _, ext = low.rpartition(".")
+            path = os.path.join(dirpath, f)
+            if "hook" in low and ext == "log" and os.path.getsize(path) > 0:
+                return os.path.relpath(path, root)
+            if ext in ("py", "js", "ts", "sh") and "hook" in stem and "test" in stem:
+                return os.path.relpath(path, root)
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
+    return None
+
+
 def git_available(root):
     try:
         proc = subprocess.run(
@@ -178,8 +239,32 @@ def git_status(root, rel):
 def audit(root):
     """Return a list of findings with the shared keys."""
     findings = []
+    na_markings, na_invalid = load_na_markings(root)
 
     def add(cid, severity, path, message, remediation):
+        # A missing (non-PASS) check marked not applicable reports as N/A
+        # with its reason and never fails. Safety pillars cannot be
+        # marked not applicable. A marking without a reason is ignored.
+        if severity != "PASS":
+            if cid in na_markings:
+                if cid in ("HAR-07", "HAR-08"):
+                    findings.append({
+                        "id": cid, "severity": "FAIL", "file": path or "",
+                        "line": 0,
+                        "message": message + " — safety controls cannot be marked not applicable "
+                                             f"(marked N/A: {na_markings[cid]})",
+                        "evidence": path or "", "remediation": remediation,
+                    })
+                    return
+                findings.append({
+                    "id": cid, "severity": "N/A", "file": path or "",
+                    "line": 0, "message": f"not applicable: {na_markings[cid]}",
+                    "evidence": path or "",
+                    "remediation": "check the reason still holds when the project changes",
+                })
+                return
+            if cid in na_invalid:
+                message += " (an N/A entry without a reason was ignored)"
         findings.append({
             "id": cid, "severity": severity, "file": path or "",
             "line": 0, "message": message, "evidence": path or "",
@@ -310,6 +395,9 @@ def audit(root):
             "create .claude/settings.json with permissions, model and timeouts")
 
     # HAR-08: hooks (safety pillar — FAIL if missing)
+    # A hook counts only when it is registered in settings AND there is
+    # evidence it ran: a log line, a denied action, or a test run. A hook
+    # file that merely exists gets no credit.
     hook_files = find_md_files(root, "hooks")
     hook_scripts = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -319,22 +407,27 @@ def audit(root):
                 for f in filenames if f.endswith((".sh", ".py", ".js"))
             )
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
-    hooks_in_settings = None
+    hooks_registered = None
     for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
         p = os.path.join(root, name)
         data = read_json(p) if os.path.isfile(p) else None
         if isinstance(data, dict) and data.get("hooks"):
-            hooks_in_settings = name
+            hooks_registered = name
             break
-    if hook_files or hook_scripts:
+    evidence = find_hook_evidence(root)
+    if hooks_registered and evidence:
+        add("HAR-08", "PASS", evidence,
+            f"hooks registered in {hooks_registered} with evidence they ran ({evidence})",
+            "keep the run record — a hook with no evidence behind it gets no credit next time")
+    elif hooks_registered:
+        add("HAR-08", "FAIL", hooks_registered,
+            "hooks are registered in settings but no evidence they ran — a hook with no run record gets no credit",
+            "run the hook once, or add a test that triggers a denial, and keep the log (for example .claude/hooks.log)")
+    elif hook_files or hook_scripts:
         where = (hook_files or hook_scripts)[0]
-        add("HAR-08", "PASS", where,
-            f"hooks present ({len(hook_files) + len(hook_scripts)} hook file{'s' if len(hook_files) + len(hook_scripts) != 1 else ''})",
-            "a hook that blocks a forbidden action is a control; a sentence in a prompt is not")
-    elif hooks_in_settings:
-        add("HAR-08", "PASS", hooks_in_settings,
-            f"hooks present (hooks key in {hooks_in_settings})",
-            "a hook that blocks a forbidden action is a control; a sentence in a prompt is not")
+        add("HAR-08", "FAIL", where,
+            "hook files exist but are not registered in settings — a file that merely exists is not a control",
+            "register the hook in .claude/settings.json so the agent actually runs it")
     else:
         add("HAR-08", "FAIL", ".claude/settings.json",
             "no hooks found — no hooks directory, no hook scripts, no hooks key in settings",
@@ -467,6 +560,7 @@ def main(argv=None):
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
     present = sum(1 for f in findings if f["severity"] == "PASS")
+    not_applicable = sum(1 for f in findings if f["severity"] == "N/A")
 
     if args.json:
         out = {
@@ -474,6 +568,7 @@ def main(argv=None):
             "failed": failed,
             "warnings": warned,
             "present": present,
+            "not_applicable": not_applicable,
             "findings": findings,
         }
         print(json.dumps(out, indent=2))
@@ -481,14 +576,25 @@ def main(argv=None):
 
     print(f"harness audit — {root}\n")
     for f in findings:
-        state = "PRESENT" if f["severity"] == "PASS" else ("MISSING" if f["severity"] in ("FAIL", "WARN") else f["severity"])
+        if f["severity"] == "PASS":
+            state = "PRESENT"
+        elif f["severity"] == "N/A":
+            state = "N/A"
+        else:
+            state = "MISSING"
         loc = f["file"] if f["file"] else "—"
         print(f"{state}  {f['id']}  {loc}  {f['message']}")
         if f["remediation"]:
             print(f"        fix: {f['remediation']}")
-    print(f"\n{present} present, {failed} failed, {warned} warnings.")
+    summary = f"\n{present} present, {failed} failed, {warned} warnings."
+    if not_applicable:
+        summary = f"\n{present} present, {failed} failed, {warned} warnings, {not_applicable} not applicable."
+    print(summary)
     print("This audit checks PRESENCE, not quality: a CLAUDE.md that exists can")
     print("still be wrong, and a hook that exists can still be bypassed. Read them.")
+    if not_applicable:
+        print("N/A controls were marked not applicable in harness-audit.json with")
+        print("a reason — check the reason still holds when the project changes.")
     if failed or (args.strict and warned):
         return 1
     return 0

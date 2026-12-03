@@ -34,6 +34,55 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
 - Plan how you will audit an answer, because a retrieval system can point at the source passage, while a parametric system cannot point at a document in the same way.
 - Compare the total cost honestly, by counting the encoder and integration work on one side and the retriever, index and long context on the other.
 
+## Walk one snapshot and one update through the pipeline
+
+- The trial below is fictional and invented for this example, with
+  illustrative numbers from a trial on one workstation GPU, not the
+  paper's results. It shows the shape of a trial to run, not a
+  measurement you can quote. The graph is a small clinic graph: six
+  entities (Cardionex, Clinic B, Clinic C, Dr. Amara, patient Lina,
+  Rovaniemi) and eight triples: (Dr. Amara, prescribed, Cardionex),
+  (Clinic B, stocks, Cardionex), (Clinic B, located-in, Rovaniemi),
+  (Clinic C, located-in, Rovaniemi), (Dr. Amara, works-at, Clinic B),
+  (patient Lina, treated-by, Dr. Amara), (Cardionex, treats,
+  hypertension), (Clinic C, stocks, Amoxil).
+- The snapshot is the encoded form of all eight triples, the entries
+  the language model attends over. In this toy it is eight encoded
+  entries, a few kilobytes. The size grows with the triple count, and
+  the paper's example is 1 billion triples in under 20GB of VRAM,
+  attributed to the paper. What the snapshot cost to encode, in this
+  fictional trial, is about 4 seconds on a single workstation GPU.
+  Record encoding time, encoding compute and encoding storage as their
+  own budget lines, separate from anything the query costs.
+- The query before the update is "Which clinic stocks Cardionex?" and
+  the answer is "Clinic B". In this fictional trial the query took
+  about 0.4 seconds with the encoded graph held in memory. Keep query
+  numbers separate from encoding numbers: query latency, query memory
+  and query throughput are one budget, encoding is another.
+- The update changes one triple: (Clinic B, stocks, Cardionex) is
+  removed and (Clinic C, stocks, Cardionex) is added. What is
+  re-encoded is only the two changed triples' entries. What is left
+  alone is the other six triples, which are not re-encoded and not
+  re-read. What the update cost, in this fictional trial, is under a
+  second, a fraction of the original encoding, because the work scales
+  with the change and not with the graph.
+- The query after the update is the same question, "Which clinic
+  stocks Cardionex?" and the answer is now "Clinic C", with the same
+  query latency as before. A second question about an unchanged triple,
+  "Where is Clinic B?", still returns "Rovaniemi", which is the check
+  that the update did not disturb what it should not have touched.
+- Report encoding resources separately from query resources, because
+  the paper's reported GPU numbers cover query-time memory and the
+  offline encoding cost is not in them. The encoding cost you measure
+  yourself — time, compute, storage — is the number that matters for
+  your budget, not the paper's query-time figure.
+- What this trial proves, and what it does not: it proves the update
+  path works on a toy graph, one triple in and one triple out, the rest
+  untouched, the answer changes and nothing else does. It does not
+  prove the method scales to a billion triples, or that encoding a
+  billion triples fits your budget. Run the same trial on your own
+  graph at your own scale before you commit.
+
 ## Choose retrieval instead when it fits better
 
 - Keep retrieval when the knowledge changes often, because editing a document in a retrieval store is simpler than updating knowledge baked into a model or an encoder.

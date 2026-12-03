@@ -51,8 +51,10 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 
 - Build a golden question set on the user's own documents before trusting any figure from a write-up or a product site.
 - Measure Recall at 1 on that set, because the write-up's headline figure for STAIR is Recall at 1, and the user's number must be measured the same way to mean anything.
+- Measure section retrieval and answer support as two separate numbers, because they are two different failures. Section retrieval is the share of questions where the retriever returned the right section. Answer support is the share of answers whose cited evidence is actually inside the retrieved section. Report both, side by side, on the same question set.
+- Include a case with a long correct section: the section was retrieved, but the answer missed evidence buried inside it. That is a support failure, not a retrieval failure, and a single combined score would hide it. A worked example on a 20-question set: 17 questions retrieved the right section (85 percent section retrieval), but only 12 answers cited evidence from inside the retrieved section (60 percent answer support) — the bottleneck is support, not retrieval, so the fix is in generation, not in the retriever.
 - Report the set size, the document count and the split beside every number, and never quote a figure without them.
-- Compare structure aware retrieval against the existing flat baseline on the same questions, and keep both numbers side by side.
+- Compare structure aware retrieval against the existing flat baseline on the same questions, and keep both numbers side by side — both the section-retrieval number and the answer-support number, for each system.
 - Treat a near perfect reported score as a claim to test, not as a result, and re-run the evaluation on the user's own documents before repeating the claim.
 - Say plainly what a number does not prove, in the same sentence as the number, including whether it was measured on the user's data or only reported by its source.
 

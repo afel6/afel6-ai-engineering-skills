@@ -19,7 +19,9 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - List the product problems that appear most often, and pick one that is real, specific and small enough to solve well.
 - Judge a candidate problem by its specificity, by how well you understand the domain, and by whether a working system would change an outcome for a real user.
 - In the worked method from the user's own learning material, market research means reading job descriptions for tools such as Python, SQL and APIs, plus responsibilities and product problems, and problem selection means picking a real pain point such as delays discovered too late.
-- Record the job descriptions and the problem you chose in the repo, so the choice is evidence and not a guess.
+- Job postings show what employers hire for. They are weak evidence that the proposed user has the stated problem, so do not let them be the only evidence. Before you commit to the build, do one workflow observation or one target-user interview: watch a real user do the task today, without your system, and note where they slow down, what they work around, and what they complain about — or ask them directly, and record their words.
+- Record what the observation or interview taught you and what it changed: the problem in one sentence, the feature it added or removed, and the outcome it must change. If it taught you nothing, say so — and do not build on job postings alone.
+- Record the job descriptions, the observation or interview notes, and the problem you chose in the repo, so the choice is evidence and not a guess.
 - Do not start building until the problem is written in one sentence that names the user, the pain and the outcome.
 
 ## Map the system before building
@@ -89,6 +91,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 ## Check before you launch
 
 - Confirm the industry, the problem and the user are written in one sentence in the README.
+- Confirm the workflow observation or target-user interview happened before the build, and that what it taught you and what it changed is recorded in the repo.
 - Confirm the architecture is drawn and every data source, tool and review step is named.
 - Confirm the system runs from a fresh clone with the steps in the README, and the demo video shows the real system.
 - Confirm the measured results are committed with the set size, the split and the date, and the limits are stated beside them.

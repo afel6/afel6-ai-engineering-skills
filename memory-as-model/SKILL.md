@@ -49,23 +49,61 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   question, answer, facts, and an optional split of train or held_out.
   Use at least 100 questions and at least 20 held out. Leave split out and
   the script below holds out every fifth item instead, deterministically.
-- Make every question's answer appear verbatim in at least one of its
-  facts, and include distractor facts with the same entities and different
-  values, so keyword overlap alone is not trivially perfect.
+- A question may list facts from two documents instead of one flat list:
+  use a documents field, one entry per document, each with a doc name and
+  its facts. The corpus is still every fact in the file, and the script
+  reports which documents each retrieved fact came from.
+- For a single-document question, make the answer appear verbatim in one
+  of its facts, and include distractor facts with the same entities and
+  different values, so keyword overlap alone is not trivially perfect.
+- For a multi-document question, write the answer so it appears in NO
+  single fact, only in the combination of two facts from two documents.
+  If the answer appears verbatim in one fact, the question is
+  single-document and a retriever can pass it without combining anything.
+  Check this before you commit the set: search each fact for the expected
+  answer and reject any multi-document question where one fact contains
+  it. A multi-document question is only valid if the baseline fails it at
+  top-1 and passes it with its joined top-k output — check both before
+  you commit the set.
 - Run the baseline before you build anything: `python3
   scripts/memory-eval.py facts.jsonl`. It ranks every fact by keyword
-  overlap with the question, takes the top fact, and scores the question
-  correct when the expected answer appears verbatim in it. Record the
-  top-1 accuracy on the held-out split. The script measures the baseline
+  overlap with the question and takes the top facts. Its output is the
+  top facts joined together, and it scores a question correct when the
+  expected answer, normalised to lowercase with punctuation stripped,
+  appears verbatim in that joined output. A single-document question is
+  scored on its top-1 fact; a multi-document question is scored on the
+  joined top-k output, so it only passes when the retrieval combined the
+  facts it needed. Record the top-1 accuracy and the combined top-k
+  accuracy on the held-out split. The script measures the baseline
   only — it has no model and no memory, and it does not pretend otherwise.
 - Run the memory-model variant on the same file and the same held-out
   split, with the language model frozen. Score it with the same rule: a
   question is correct when the expected answer, normalised to lowercase
   with punctuation stripped, appears verbatim in the model's answer.
-- The bar is the baseline's top-1 accuracy on that held-out set. The
-  memory model must beat it. Report both numbers, the set size and the
+- The bar is the baseline's top-1 accuracy on single-document questions
+  and its combined top-k accuracy on multi-document questions. The
+  memory model must beat both. Report both numbers, the set size and the
   commit, side by side. If it cannot beat a keyword baseline, it has not
   earned its place — fix the memory model or drop it, and say which.
+- Worked example, invented and fictional: a small clinic fact set with
+  two documents. The prescriptions document holds one fact: "Dr. Amara
+  prescribed Cardionex." The clinics document holds two facts: "Clinic B
+  stocks Cardionex." and "Clinic B is in Rovaniemi." The question is
+  "Which drug was prescribed by Dr. Amara, and which clinic stocks it?"
+  and the expected answer is "Cardionex, Clinic B". The answer appears
+  in no single fact: the drug is in the first document and the clinic in
+  the second. The wording matters, and this is the part to check: the
+  first fact ends with the drug and the second fact starts with the
+  clinic, so the joined output contains the answer, and the question
+  uses "prescribed" so the prescription fact ranks first. Run through
+  the script, the baseline fails this question at top-1, because the top
+  fact is the prescription and it does not contain the clinic, and
+  passes it with its joined top-3 output, because the joined output
+  contains both facts. That is what a multi-document question must do:
+  separate a system that combines facts from one that returns a single
+  passage. If you change the wording and the top-k run stops passing,
+  the question is broken, not the script — fix the facts, and re-check
+  both numbers before you commit the set.
 - Run the two checks the baseline cannot run: feed the memory outdated or
   incorrect knowledge and record what it returns, and time and cost a
   memory update end to end against reindexing a retrieval store.

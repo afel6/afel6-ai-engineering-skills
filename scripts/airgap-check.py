@@ -44,6 +44,9 @@ patterns. It does NOT mean the system is air-gapped: a call built at
 runtime, a dependency phoning home, or traffic the patterns miss will
 not show up here. Prove air-gapped the way the skill says — run the
 network-off test and read the egress logs.
+Every finding's evidence is redacted at creation (see redact_evidence):
+a matched credential is flagged, never printed — not in text output
+and not in JSON.
 """
 
 import argparse
@@ -154,6 +157,67 @@ CHECKS = {
     "AIR-04": ("FAIL", "hardcoded key in code"),
     "AIR-05": ("FAIL", "hosted fallback on the default path"),
 }
+
+
+# A credential value must never reach the output: not in text mode, not in
+# JSON, not in a waived finding. Every finding's evidence passes through
+# redact_evidence() at creation, so the scanner can flag a secret without
+# printing it into logs, CI output, or a JSON file. The variable name and
+# the fact a value was present are kept; only the value is masked. The
+# helper is idempotent, so applying it twice (at creation and again at
+# assembly) changes nothing.
+_SENSITIVE_NAME = (
+    r"[A-Za-z0-9_.\-]*?(?:key|secret|password|passwd|pwd|token|auth|"
+    r"private|credential|bearer)[A-Za-z0-9_.\-]*"
+)
+_TOKEN_PREFIXES = (
+    r"sk[-_][A-Za-z0-9_\-]{8,}",  # OpenAI / Stripe-style sk_ keys
+    r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}",  # GitHub personal tokens
+    r"github_pat_[A-Za-z0-9_]{8,}",
+    r"xox[baprs]-[A-Za-z0-9\-]{10,}",  # Slack tokens
+    r"AKIA[0-9A-Z]{16}",  # AWS access key id
+    # A JWT: three base64url segments separated by dots.
+    r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}",
+)
+
+
+def redact_evidence(text):
+    """Mask credential values in a source-line snippet.
+
+    Keeps the variable name and the fact a value was present; never the
+    value itself. Covers, in order: known token prefixes anywhere in the
+    line, Bearer/Basic tokens, values assigned to a sensitive-named
+    variable (quoted or bare), and any other long high-entropy quoted
+    string. URLs, paths and SQL contain slashes or spaces, so they
+    survive; a value the patterns do not recognise is NOT masked — the
+    skill states that limit plainly.
+    """
+    if not text:
+        return text
+    for pattern in _TOKEN_PREFIXES:
+        text = re.sub(pattern, "[REDACTED]", text)
+    text = re.sub(r"(Bearer\s+)[A-Za-z0-9_\-./+=]{8,}", r"\1[REDACTED]", text, flags=re.IGNORECASE)
+    text = re.sub(r"(Basic\s+)[A-Za-z0-9+/=]{8,}", r"\1[REDACTED]", text, flags=re.IGNORECASE)
+    # Quoted value after a sensitive-named variable:
+    #   OPENAI_API_KEY = "sk-..."  /  "api_key": 'ghp_...'  /  NEXT_PUBLIC_X="..."
+    text = re.sub(
+        r"(" + _SENSITIVE_NAME + r"[\"']?\s*[:=]\s*)([\"'])([^\"']+)\2",
+        r"\1\2[REDACTED]\2",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Bare value after a sensitive-named variable:  api_key = sk-...
+    text = re.sub(
+        r"(" + _SENSITIVE_NAME + r"[\"']?\s*[:=]\s*)([^\s,;\)\]\}\"']+)",
+        r"\1[REDACTED]",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Any other long high-entropy quoted string (a token with no name
+    # nearby). Slashes and spaces are excluded, so URLs, paths and SQL
+    # are left alone.
+    text = re.sub(r"([\"'])[A-Za-z0-9_\-+=]{24,}\1", r"\1[REDACTED]\1", text)
+    return text
 
 
 def is_env_file(name):
@@ -281,7 +345,7 @@ def check_keys(path, text):
                 continue
             if any(p in low for p in placeholders):
                 continue
-            findings.append((i, "hardcoded key in code — it can leave the machine with the app's outbound calls; move it to a server-side environment variable", line.strip()))
+            findings.append((i, "hardcoded key in code — it can leave the machine with the app's outbound calls; move it to a server-side environment variable", redact_evidence(line.strip())))
     return findings
 
 
@@ -321,7 +385,7 @@ def scan(root, allow_hosts):
                     findings.append({
                         "id": "AIR-02", "severity": "WARN", "file": rel, "line": i,
                         "message": "outbound call with a dynamic URL — the target cannot be checked statically; confirm it is local",
-                        "evidence": line.strip()[:160],
+                        "evidence": redact_evidence(line.strip())[:160],
                         "remediation": "make the target explicit (a named constant or config value) so it can be audited, or waive it in writing",
                     })
                 continue
@@ -333,7 +397,7 @@ def scan(root, allow_hosts):
                 findings.append({
                     "id": "AIR-03", "severity": "PASS", "file": rel, "line": i,
                     "message": f"outbound call to local host {host}",
-                    "evidence": line.strip()[:160],
+                    "evidence": redact_evidence(line.strip())[:160],
                     "remediation": "",
                 })
                 continue
@@ -343,14 +407,14 @@ def scan(root, allow_hosts):
                     findings.append({
                         "id": "AIR-01", "severity": "PASS", "file": rel, "line": i,
                         "message": f"outbound call to hosted host {host} — allowed with --allow-host",
-                        "evidence": line.strip()[:160],
+                        "evidence": redact_evidence(line.strip())[:160],
                         "remediation": "",
                     })
                 elif not ignored(line, "AIR-01"):
                     findings.append({
                         "id": "AIR-01", "severity": "FAIL", "file": rel, "line": i,
                         "message": f"outbound call to hosted-model/API host {host} — the question, the snippets or the key leaves the machine",
-                        "evidence": line.strip()[:160],
+                        "evidence": redact_evidence(line.strip())[:160],
                         "remediation": f"remove the call, point it at the local runtime, or pass --allow-host {host} only if the call is intended",
                     })
                 continue
@@ -358,14 +422,14 @@ def scan(root, allow_hosts):
                 findings.append({
                     "id": "AIR-02", "severity": "WARN", "file": rel, "line": i,
                     "message": f"outbound call to external host {host}",
-                    "evidence": line.strip()[:160],
+                    "evidence": redact_evidence(line.strip())[:160],
                     "remediation": "confirm the host is an intended service; if it is a model API, add it to the hosted list or allow it explicitly",
                 })
 
         for line_no, msg, snippet in check_keys(path, text):
             findings.append({
                 "id": "AIR-04", "severity": "FAIL", "file": rel, "line": line_no,
-                "message": msg, "evidence": snippet,
+                "message": msg, "evidence": redact_evidence(snippet),
                 "remediation": "move the key to a server-side environment variable and rotate it",
             })
 
@@ -384,7 +448,7 @@ def scan(root, allow_hosts):
                 findings.append({
                     "id": "AIR-05", "severity": "FAIL", "file": rel, "line": line_no,
                     "message": f"hosted call to {host} on the default path — no explicit opt-in flag in this file; the skill requires the hosted fallback to be off by default",
-                    "evidence": files_text[rel].splitlines()[line_no - 1].strip()[:160],
+                    "evidence": redact_evidence(files_text[rel].splitlines()[line_no - 1].strip())[:160],
                     "remediation": "gate the call behind an explicit opt-in (for example a USE_HOSTED_FALLBACK env var) and keep it off by default",
                 })
     elif hosted_sites and not local_runtime:

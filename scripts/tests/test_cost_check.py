@@ -98,16 +98,23 @@ class TestRowVerification(unittest.TestCase):
 
 
 class TestSelfTest(unittest.TestCase):
-    def test_self_test_asserts_1950(self):
+    def test_self_test_asserts_1680(self):
+        # The worked example used to assert 1,950. That figure was
+        # wrong: it removed only the output cost of the 30% of calls
+        # moved to a free local model and kept charging their input.
+        # A moved call costs nothing at all, so the correct total is
+        # 3,500 -> 2,700 -> 1,890 -> 1,680 (630 input + 1,050 output).
         code, out = run_cost({}, args=["--self-test"])
         self.assertEqual(code, 0, out)
-        self.assertIn("1950.0", out)
-        self.assertIn("after_filtering: computed 1950.0, expected 1950.0", out)
+        self.assertIn("1680.0", out)
+        self.assertIn("after_filtering: computed 1680.0, expected 1680.0", out)
+        self.assertIn("Cost per completed task: 3.50 before -> 1.68 after", out)
+        self.assertNotIn("1950.0", out)
 
     def test_self_test_steps_are_all_present(self):
         code, out = run_cost({}, args=["--self-test"])
         for step in ("baseline: computed 3500.0", "after_cache: computed 2700.0",
-                     "after_routing: computed 2250.0"):
+                     "after_routing: computed 1890.0"):
             self.assertIn(step, out)
 
 
@@ -182,6 +189,97 @@ class TestSavings(unittest.TestCase):
         )
         self.assertEqual(code, 0, out)
         self.assertNotIn("COST-04", findings_of(out))
+
+
+class TestSavingsPerCompletedTask(unittest.TestCase):
+    """The saving is judged on cost per successfully completed task,
+    not on the raw totals. These are the cases the old checker got
+    wrong: it passed a cache claim when the bill rose, and it treated
+    a volume change as a saving."""
+
+    BEFORE = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        for _ in range(10)
+    ]
+
+    def test_cache_share_up_but_bill_up_is_not_a_saving(self):
+        # Cache share rises 0% -> 50%, but every task costs more
+        # (3.50 -> 5.00). A higher cache share does not make a higher
+        # bill a saving.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 4000,
+             "output_tokens": 1000, "cached_input_tokens": 2000, "cost": 5.0}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-04", findings_of(out))
+        self.assertIn("cost per completed task rose from 3.50 to 5.00", out)
+
+    def test_bill_up_fails_even_without_a_method_claim(self):
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 4000,
+             "output_tokens": 1000, "cached_input_tokens": 2000, "cost": 5.0}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-04", findings_of(out))
+        self.assertIn("no saving", out)
+
+    def test_more_work_cheaper_per_task_is_a_saving(self):
+        # The total rises (35 -> 50) only because twice the work ran.
+        # Each completed task is cheaper (3.50 -> 2.50), so this is a
+        # saving, not a failure.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(20)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-04", findings_of(out))
+        self.assertIn("Cost per completed task: 3.50 -> 2.50", out)
+
+    def test_less_work_dearer_per_task_is_not_a_saving(self):
+        # The total falls (35 -> 25) only because half the work ran.
+        # Each completed task costs more (3.50 -> 5.00), so this is not
+        # a saving however the total moved.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 1000, "cached_input_tokens": 0, "cost": 5.0}
+            for _ in range(5)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-04", findings_of(out))
+        self.assertIn("cost per completed task rose from 3.50 to 5.00", out)
+
+    def test_failed_invocations_count_toward_cost_per_task(self):
+        # Two of ten invocations failed. The money was still spent, so
+        # cost per completed task is 35/8 = 4.38, not 35/10 = 3.50.
+        after = ([dict(r, completed=False) for r in self.BEFORE[:2]]
+                 + [dict(r) for r in self.BEFORE[2:]])
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-04", findings_of(out))
+        self.assertIn("cost per completed task rose from 3.50 to 4.38", out)
 
 
 if __name__ == "__main__":

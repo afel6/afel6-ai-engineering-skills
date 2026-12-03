@@ -2,7 +2,15 @@
 
 Use this skill whenever the user runs an AI system fully offline, in any project and any domain. It covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers.
 
-The worked example running through this skill is a local-first financial AI engine. It runs a LangGraph supervisor that routes questions to retrieval over SEC 10-K filings in a local Qdrant vector store, a PostgreSQL anomaly engine, and a knowledge graph. Only the question plus the retrieved snippets leave the machine, and they go to a free hosted model API by default. Its local Ollama mode exists but returned a 503 until it was configured, so local mode is a real design goal that was not yet working. Treat that as a warning: a local mode you have not run is a claim, not a feature. Label this example honestly: it is a local-first system with a hosted fallback, not an air-gapped deployment. Do not cite it as proof of an air-gapped setup.
+The worked example running through this skill is a local-first financial AI engine. It runs a LangGraph supervisor that routes questions to retrieval over SEC 10-K filings in a local Qdrant vector store, a PostgreSQL anomaly engine, and a knowledge graph. Only the question plus the retrieved snippets leave the machine, and they go to a free hosted model API by default. Its local Ollama mode exists but returned a 503 until it was configured, so local mode is a real design goal that was not yet working. Treat that as a warning: a local mode you have not run is a claim, not a feature. Label this example honestly: it is a local-first system with a hosted fallback, not an air-gapped deployment. Do not cite it as proof of an air-gapped setup. It uses the LOCAL-FIRST profile defined below, and its fallback being on by default is a defect in the example, not the rule — the LOCAL-FIRST profile requires the fallback off by default and switched on only by an explicit opt-in.
+
+## Pick a profile before you build
+
+- Name the deployment profile in the repo before you build anything, and build only to that profile. There are two profiles, and a system is one or the other, never both.
+- STRICT means fully offline: no hosted model path exists in the code or the config, no hosted credentials exist anywhere in the config, and the network-off test must pass for every request. A STRICT system that calls a hosted API has failed, even if the call was convenient.
+- LOCAL-FIRST means local by default with a hosted fallback: the fallback is off by default, turning it on needs an explicit opt-in flag or environment variable per deployment, and every fallback request is logged with the time, the user and the reason. A LOCAL-FIRST system whose fallback is on by default is misconfigured, not local-first.
+- The worked example in this skill uses the LOCAL-FIRST profile. Its fallback was on by default, which breaks the profile — fix the default before copying the example.
+- State the profile in the release notes, because a buyer who needs STRICT cannot accept a LOCAL-FIRST system, however good its latency looks.
 
 ## Decide what must stay offline
 
@@ -45,12 +53,12 @@ The worked example running through this skill is a local-first financial AI engi
 - Run structured data in a local PostgreSQL instance, with the same access rules as the hosted version would have.
 - Keep every service on the isolated network, and list every service in one place with its port and its purpose.
 - Block outbound network access at the firewall for the machine that holds the data, and do not rely on the application to police itself.
-- Confirm the hosted fallback is off by default, and that turning it on needs an explicit action, not a missing setting.
+- Confirm the hosted fallback is off by default, and that turning it on needs an explicit action, not a missing setting. In the STRICT profile there is no fallback to turn on at all: confirm no hosted endpoint and no hosted credential exists anywhere in the config.
 - Keep the local mode working in CI, because a local mode that is only tested by hand will break silently, as the 503 in the worked example shows.
 
 ## Prove nothing leaves the machine
 
-- Run a network-off test: disconnect the machine, run the full eval set, and confirm every answer still arrives.
+- Run a network-off test: disconnect the machine and run the full eval set. In the STRICT profile, confirm every answer still arrives. In the LOCAL-FIRST profile, confirm the system does what the trust boundary says it does when the fallback is unavailable — refuse, answer from local retrieval only, or queue the request — and confirm it never reaches a hosted endpoint.
 - Check the egress logs after the test, and confirm the only traffic is the traffic you expected, which should be none.
 - Search the application logs for any outbound request, any API key in use, and any error that mentions a hosted endpoint.
 - Run the same test after every dependency update, because a new library can add a call home.
@@ -72,7 +80,7 @@ The worked example running through this skill is a local-first financial AI engi
 - Redact personal data from retrieved snippets before they reach the model, and test the redaction with examples that contain names, dates of birth and record numbers.
 - Keep logs short: record the task, the model version and the latency, and never log a full question or a full answer by default.
 - Treat a hosted fallback as a data export, because that is what it is.
-- Allow a hosted fallback only as an explicit opt-in per request, never as a silent default.
+- Allow a hosted fallback only as an explicit opt-in per request, never as a silent default — and only in the LOCAL-FIRST profile. The STRICT profile has no fallback. A fallback request carries one tenant's data only: a fallback for Tenant A sends Tenant A's snippets and Tenant A's tenant id, never Tenant B's invoice INV-2077 alongside Tenant A's INV-1042, and the fallback log records the tenant and the document ids, never the document text.
 - Send only the question and the retrieved snippets to the fallback, never a raw document and never a database row.
 - Log every fallback request with the time, the user and the reason, and review that log weekly.
 - Follow the vibe-code-safety skill for secrets and the agent-harness-safety skill for approval gates.
@@ -94,6 +102,6 @@ The worked example running through this skill is a local-first financial AI engi
 - Confirm the eval set passes at the quantization level you ship.
 - Confirm every model, runtime and library version is pinned with a checksum.
 - Confirm no secret, key or token is stored in the repo or in a client side file.
-- Confirm the hosted fallback is off by default and logged when used.
+- Confirm the profile is named in the repo, the STRICT profile has no hosted path or credential anywhere, and the LOCAL-FIRST fallback is off by default and logged when used.
 - Confirm the disk is encrypted and the logs contain no full questions or answers.
 - Confirm the limits are stated in the release notes, including what is still unmeasured or not yet working.

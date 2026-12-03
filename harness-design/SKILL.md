@@ -52,6 +52,15 @@ The worked example running through this skill comes from the November 2026 harne
 - Note the cost the note reports for harness v2, $124.70 and 3 hr 14 min, and treat it as an example, not as a budget
 - Stop only when every feature in the spec passes, and say so plainly when the run ends
 
+## Know what passing looks like, and when to stop
+
+- A sprint passes only when every criterion in its contract.md is met in the running app, with evidence the evaluator can show — a screenshot, a test run, or an API response for each criterion. A claim without evidence is not a pass.
+- Passing work looks like this: the login form rejects a wrong password with a visible error and keeps the user on the page; the save button writes the record and the record is there after a restart; the list shows every record the contract asked for, not just the first page of them. If the evaluator cannot point at the evidence, the sprint has not passed.
+- Cap the loop at three fix attempts per sprint. Three attempts is the same cap the harness-prompt skill puts on corrections, and it is the point where more attempts cost more than they teach.
+- Record the cost and time of each attempt in progress.md, so the spend is visible before the next attempt starts.
+- When the third attempt still fails, stop the loop for that sprint and hand it back to a human — this is the blocked handoff. Write into progress.md the evaluator's objections, the attempts spent, and the last failing evidence, and name the decision the human has to make: change the contract, change the design, or drop the feature.
+- Never lower the quality bar to pass a sprint, and never let the loop spin past the attempt cap while the evaluator keeps rejecting the same subjective design criterion. A sprint that cannot pass in three attempts is a decision for a human, not a fourth attempt.
+
 ## Use the prompt template
 
 - Copy the template below and fill in the blanks for the app at hand
@@ -81,4 +90,7 @@ File every bug with file and line
 05 Thresholds: grade depth functionality design and code quality
 Fail any sprint that scores under the quality bar
 06 Loop: fail fix retest update progress.md and stop when every feature passes
+Cap each sprint at three fix attempts. On the third failure, stop and hand
+the sprint back to a human with the evaluator's objections, the attempts
+spent and the last failing evidence. Never lower the bar to pass a sprint.
 ```

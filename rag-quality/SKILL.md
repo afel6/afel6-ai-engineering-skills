@@ -12,7 +12,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Use one chunk per question and answer pair for question and answer data, and keep the question text in the chunk.
 - Keep metadata on every chunk: source document, source date, page or section, and every filter the system will need later, such as ticker, tenant or clinic.
 - Keep the metadata the filters need, because a filter can only use metadata that was stored at ingestion time.
-- Deduplicate chunks by content hash before indexing, and keep the first occurrence with its source recorded.
+- Deduplicate chunks by content hash within each tenant, never across tenants, and keep the first occurrence with its source recorded. Two tenants can hold the same sentence — Tenant A's invoice INV-1042 and Tenant B's invoice INV-2077 both contain the sentence "Payment terms: net 30." — and they are two different chunks with different owners, never one merged chunk.
 - Record the licence of every source dataset before ingesting it, and do not ingest text whose licence forbids the planned use.
 - Record the privacy status of every source before ingesting it, and never index real personal data in a system built for synthetic data.
 - Rebuild the index from the same ingestion script every time, so the index is reproducible from source files alone.
@@ -22,11 +22,11 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Start with dense embeddings in a vector store such as Qdrant, and measure Recall at k before adding anything else.
 - Add BM25 keyword search and combine it with dense search when exact terms, tickers, codes or names matter, because dense search alone misses exact matches.
 - Apply metadata filters before ranking, never after, so a filter cannot silently drop the best passage.
-- Test every filter both ways and keep the numbers, because a filter that helps one query set can hurt another.
+- Test every relevance filter both ways and keep the numbers, because a filter that helps one query set can hurt another. A relevance filter such as a ticker filter is a claim that needs evidence. An authorization filter such as a tenant filter is not — it is unconditional and never traded for recall.
 - Rerank the top candidates with a cross encoder or a language model judge when the first stage returns plausible but wrong passages.
 - Choose top k from measurement, not from a round number, and record the Recall at k curve for k of 1, 3, 5 and 10.
 - Measure Recall at k on a held out set, and report the set size and the split beside the number.
-- Treat a filter as a claim that needs evidence, and drop it when the evidence shows it hurts Recall at k.
+- Measure Recall at k only within the documents the user is allowed to access: run retrieval with the tenant filter on, and report recall against the relevant documents inside that tenant's set. A recall number measured over documents the user must never see is not a result, it is a leak.
 - In the SovereignFin-3M example the ticker filter raised Recall at 5 from 0.868 to 0.911 on the 1782 questions that name the company, which is why the filter stayed.
 
 ## Generate only from what was retrieved
@@ -48,6 +48,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - A p value above 0.05 means the experiment did not provide enough evidence for an improvement — it does not prove there is no improvement. Say "not enough evidence", never "no difference".
 - Report the confidence interval for the difference alongside the p value, and plan the sample size before the test so it has the power to detect the improvement you care about. When you test several metrics, correct for multiple comparisons.
 - State the sample size (n) beside every p value — a p value without n cannot be checked. The same p value means different things at different sample sizes, and a comparison run on a subset must say so instead of letting the reader assume the full set.
+- Publish the paired counts b and c beside every McNemar p value, so the test can be recomputed from the numbers shown. The worked p values in this skill were published without them: the numeric match p value of 0.289 implies the comparison ran on at most about 448 items, and the citation p value of 0.064 on at most about 612, not the full 1782-question set. Treat them as reported, not recomputed, until the paired counts are published.
 - In the SovereignFin-3M example the numeric match improvement from 0.875 to 0.925 has a McNemar p value of 0.289, so it is not significant and must not be presented as a win.
 - Write a verify script that recomputes the committed claims from the committed per row files and exits non-zero on any mismatch, following scripts/verify_claims.py.
 - Run the verify script in CI on every pull request, and treat a mismatch as a failed check.
@@ -68,6 +69,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Enforce tenant filtering inside retrieval, at the query level, so a query for one tenant can never return another tenant's passages.
 - Test tenant isolation with attack tests that try to cross tenants, and keep them in the test suite.
 - In the AegisMed-4M example the system serves Clinic A and Clinic B with tenant filtered retrieval, and 25 attack tests named ATK-01 to ATK-25 probe that isolation.
+- Carry one two-tenant example through the whole pipeline: Tenant A's invoice INV-1042 and Tenant B's invoice INV-2077 both contain the sentence "Payment terms: net 30." A query from Tenant A returns only INV-1042, never INV-2077, and a citation to INV-1042 belongs to Tenant A. The identical text is the test: if the system ever returns the wrong invoice, the tenant filter failed, however good the recall number looks.
 - Redact personal data from retrieved snippets before they reach the model, and test the redaction with examples that contain names, dates of birth and record numbers.
 - Keep all patient or customer data synthetic in a system built for synthetic data, and fail the build when a real record is detected.
 - Guard any database access with a read only runner, a single plain select, a row limit and a timeout, and refuse every other statement.
@@ -75,7 +77,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Observe and fix the stage that failed
 
-- Log the query, the retrieved passages, the citations and the final answer for every request, with the tenant and the model version.
+- Log the query id, the passage ids, the citation ids and the outcome for every request, with the tenant and the model version. Never log the full question, the passage text or the final answer by default, because a log is a second copy of private content — a trace for Tenant A must show the citation id INV-1042, never the invoice sentence. Follow the agent-production skill for redacted traces.
 - Classify every failure into one stage before fixing anything: retrieval miss, ranking error, filter bug, generation error or missing source.
 - Fix the stage that failed, and do not tune generation to cover a retrieval miss.
 - Track the failure counts by stage over time, and work on the stage with the most failures first.

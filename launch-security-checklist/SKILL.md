@@ -22,7 +22,9 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 ## Data and storage
 
-- Lock storage buckets so only signed-in users can read and write them — only if the product uses storage buckets.
+- Lock storage buckets so only signed-in users can read and write them — only if the product uses storage buckets. Signed-in is not enough: enforce ownership and role checks on every read and write, so a signed-in user can reach only their own files and the files their role allows. A bucket that lets any signed-in user read any other user's private files has failed this check, even if unauthenticated reads are blocked.
+
+- Test storage with two signed-in users who have different permissions. User A, from Tenant A, uploads Tenant A's invoice INV-1042. Confirm User A can read and write it. Then sign in as User B, from Tenant B, and try to read INV-1042: the read must be refused. Confirm User B can read Tenant B's own invoice INV-2077. An admin role may read both only if the design says so — if the design does not say so, the admin read must also be refused. Record the expected result for each step before you run the test, and a pass means every step matched.
 
 - Cap upload sizes, so one upload cannot fill your storage — only if the product accepts uploads.
 
@@ -75,6 +77,8 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 - Test a payment end to end with the fraud checks on, and confirm a bad card is refused — only if the product takes payments.
 
 - Test a redirect, an oversized upload and an unauthenticated bucket read, and confirm each one is refused — test each surface the product has, and skip the ones it does not have.
+
+- Run the two-user storage test from the Data and storage section, and confirm every step matched its expected result — only if the product has user storage.
 
 - Confirm the privacy policy and terms are live and linked from signup.
 

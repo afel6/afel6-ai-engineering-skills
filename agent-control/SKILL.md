@@ -6,7 +6,7 @@ The framework below comes from Aidan Murphy's harness videos, and the prompt-as-
 
 ## Audit the harness: 8 pillars, 3 jobs
 
-A good harness has eight pillars that do three jobs, from Aidan Murphy's video. Audit them before a build and after every change: list the eight, mark each one present or missing, and build only the missing ones. Most projects have only one tiny piece of a proper harness — usually just a context file. A study of 2,853 open-source GitHub repos found exactly that, with context files the top mechanism at 90.6 percent and the others under 20 percent (Galster et al., "Harness Engineering for Agentic AI Coding Tools", arXiv:2602.14690, as cited in the video).
+A good harness has eight pillars that do three jobs, from Aidan Murphy's video. Audit them before a build and after every change: list the eight, mark each one present, missing, or not applicable with a reason, and build only the missing ones. A control that genuinely does not apply to this project — no subagents run here, no MCP servers are connected — is marked N/A with the reason written down, not forced into a pass or a fail. Safety controls are never N/A: settings and hooks apply to every project. Most projects have only one tiny piece of a proper harness — usually just a context file. A study of 2,853 open-source GitHub repos found exactly that, with context files the top mechanism at 90.6 percent and the others under 20 percent (Galster et al., "Harness Engineering for Agentic AI Coding Tools", arXiv:2602.14690, as cited in the video).
 
 What the model knows:
 
@@ -24,6 +24,7 @@ What keeps it in check:
 
 - Settings — are the settings set: permissions, model, timeouts, and what the agent may do without asking? Default permission prompts stay on; bypass mode runs only inside a container or a virtual machine.
 - Hooks — are hooks in place that run before and after actions? A hook that blocks a forbidden action is a control; a sentence in a prompt is not. See agent-harness-safety for deny hooks.
+- Credit a hook only on observed evidence that it ran, never on a file that merely exists. A hook counts as present when it is registered in the settings or config and there is evidence it fired: a log line showing a denied action, a test that triggers the denial, or a run record. A hook file sitting in a directory with no registration and no run behind it gets no credit — it is a draft, not a control.
 
 ## Unify the two maps: 8 pillars vs 7 subsystems
 

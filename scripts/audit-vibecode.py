@@ -33,6 +33,9 @@ expired waiver is reported normally, with a note that it expired — renew
 the waiver with a new expiry date or fix the finding.
 A passing audit means only that the implemented checks passed. It is not
 proof of security.
+Every finding's evidence is redacted at creation (see redact_evidence):
+a matched credential is flagged, never printed — not in text output,
+not in JSON, not in a waived finding.
 
 Checks (IDs match the skill's sections):
     VIB-01  FAIL  auth token stored in localStorage / sessionStorage
@@ -87,6 +90,67 @@ CHECKS = {
     "VIB-08": ("FAIL", ".git folder inside a web-served directory"),
     "VIB-09": ("WARN", "hardcoded secret-looking value"),
 }
+
+
+# A credential value must never reach the output: not in text mode, not in
+# JSON, not in a waived finding. Every finding's evidence passes through
+# redact_evidence() at creation, so the scanner can flag a secret without
+# printing it into logs, CI output, or a JSON file. The variable name and
+# the fact a value was present are kept; only the value is masked. The
+# helper is idempotent, so applying it twice (at creation and again at
+# assembly) changes nothing.
+_SENSITIVE_NAME = (
+    r"[A-Za-z0-9_.\-]*?(?:key|secret|password|passwd|pwd|token|auth|"
+    r"private|credential|bearer)[A-Za-z0-9_.\-]*"
+)
+_TOKEN_PREFIXES = (
+    r"sk[-_][A-Za-z0-9_\-]{8,}",  # OpenAI / Stripe-style sk_ keys
+    r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}",  # GitHub personal tokens
+    r"github_pat_[A-Za-z0-9_]{8,}",
+    r"xox[baprs]-[A-Za-z0-9\-]{10,}",  # Slack tokens
+    r"AKIA[0-9A-Z]{16}",  # AWS access key id
+    # A JWT: three base64url segments separated by dots.
+    r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}",
+)
+
+
+def redact_evidence(text):
+    """Mask credential values in a source-line snippet.
+
+    Keeps the variable name and the fact a value was present; never the
+    value itself. Covers, in order: known token prefixes anywhere in the
+    line, Bearer/Basic tokens, values assigned to a sensitive-named
+    variable (quoted or bare), and any other long high-entropy quoted
+    string. URLs, paths and SQL contain slashes or spaces, so they
+    survive; a value the patterns do not recognise is NOT masked — the
+    skill states that limit plainly.
+    """
+    if not text:
+        return text
+    for pattern in _TOKEN_PREFIXES:
+        text = re.sub(pattern, "[REDACTED]", text)
+    text = re.sub(r"(Bearer\s+)[A-Za-z0-9_\-./+=]{8,}", r"\1[REDACTED]", text, flags=re.IGNORECASE)
+    text = re.sub(r"(Basic\s+)[A-Za-z0-9+/=]{8,}", r"\1[REDACTED]", text, flags=re.IGNORECASE)
+    # Quoted value after a sensitive-named variable:
+    #   OPENAI_API_KEY = "sk-..."  /  "api_key": 'ghp_...'  /  NEXT_PUBLIC_X="..."
+    text = re.sub(
+        r"(" + _SENSITIVE_NAME + r"[\"']?\s*[:=]\s*)([\"'])([^\"']+)\2",
+        r"\1\2[REDACTED]\2",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Bare value after a sensitive-named variable:  api_key = sk-...
+    text = re.sub(
+        r"(" + _SENSITIVE_NAME + r"[\"']?\s*[:=]\s*)([^\s,;\)\]\}\"']+)",
+        r"\1[REDACTED]",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Any other long high-entropy quoted string (a token with no name
+    # nearby). Slashes and spaces are excluded, so URLs, paths and SQL
+    # are left alone.
+    text = re.sub(r"([\"'])[A-Za-z0-9_\-+=]{24,}\1", r"\1[REDACTED]\1", text)
+    return text
 
 
 def is_env_file(name):
@@ -158,7 +222,7 @@ def check_vib01(path, text):
         if ignored(line, "VIB-01"):
             continue
         if pattern.search(line) or prop.search(line):
-            findings.append((i, "token kept in browser storage — move it to a server-set HttpOnly cookie (skill: Auth)", line.strip()))
+            findings.append((i, "token kept in browser storage — move it to a server-set HttpOnly cookie (skill: Auth)", redact_evidence(line.strip())))
     return findings
 
 
@@ -175,7 +239,7 @@ def check_vib02(path, text):
             suffix = m.group(2)
             if suffix in PUBLIC_KEY_NAMES or suffix.endswith("PUBLIC_KEY"):
                 continue
-            findings.append((i, "secret with a NEXT_PUBLIC_ / VITE_ prefix is baked into the frontend build — keep it server-side", line.strip()))
+            findings.append((i, "secret with a NEXT_PUBLIC_ / VITE_ prefix is baked into the frontend build — keep it server-side", redact_evidence(line.strip())))
             break
     return findings
 
@@ -195,7 +259,7 @@ def check_vib03(path, text):
         line_no = text.count("\n", 0, m.start()) + 1
         if ignored(lines[line_no - 1], "VIB-03"):
             continue
-        findings.append((line_no, "$queryRawUnsafe with ${...} interpolation builds SQL from user input — use the typed client or Prisma.sql with parameters", lines[line_no - 1].strip()))
+        findings.append((line_no, "$queryRawUnsafe with ${...} interpolation builds SQL from user input — use the typed client or Prisma.sql with parameters", redact_evidence(lines[line_no - 1].strip())))
     # $queryRawUnsafe without interpolation: may still be unsafe; warn.
     for i, line in enumerate(lines, 1):
         if ignored(line, "VIB-03"):
@@ -203,9 +267,9 @@ def check_vib03(path, text):
         if "$queryRawUnsafe" in line and "${" not in line and not any(
             f[0] == i for f in findings
         ):
-            findings.append((i, "$queryRawUnsafe does not parameterise — verify its arguments are placeholders, not interpolated values", line.strip()))
+            findings.append((i, "$queryRawUnsafe does not parameterise — verify its arguments are placeholders, not interpolated values", redact_evidence(line.strip())))
         if "Prisma.raw(" in line:
-            findings.append((i, "Prisma.raw builds a raw SQL fragment — safe only for trusted, fixed fragments, never user input", line.strip()))
+            findings.append((i, "Prisma.raw builds a raw SQL fragment — safe only for trusted, fixed fragments, never user input", redact_evidence(line.strip())))
     # JavaScript/TypeScript: SQL keyword inside a string joined by +.
     if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
         sql_in_string = re.compile(r"""['"`][^'"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b""", re.IGNORECASE)
@@ -213,7 +277,7 @@ def check_vib03(path, text):
             if ignored(line, "VIB-03"):
                 continue
             if sql_in_string.search(line) and re.search(r"\+\s*[A-Za-z_$]", line):
-                findings.append((i, "SQL built by string concatenation — use parameterised queries", line.strip()))
+                findings.append((i, "SQL built by string concatenation — use parameterised queries", redact_evidence(line.strip())))
     # Python: f-string SQL assigned to a variable, then executed later.
     if path.endswith(".py"):
         sql_vars = set()
@@ -228,9 +292,9 @@ def check_vib03(path, text):
             if ignored(line, "VIB-03"):
                 continue
             if re.search(r"\.(execute|executemany)\s*\(\s*f['\"]", line):
-                findings.append((i, "f-string passed to execute() builds SQL from strings — use parameterised queries", line.strip()))
+                findings.append((i, "f-string passed to execute() builds SQL from strings — use parameterised queries", redact_evidence(line.strip())))
             elif sql_vars and re.search(r"\.(execute|executemany)\s*\(\s*(" + "|".join(sorted(sql_vars)) + r")\b", line):
-                findings.append((i, "f-string SQL executed through a variable — use parameterised queries", line.strip()))
+                findings.append((i, "f-string SQL executed through a variable — use parameterised queries", redact_evidence(line.strip())))
     return findings
 
 
@@ -242,9 +306,9 @@ def check_vib04(path, text):
             continue
         low = line.lower()
         if re.search(r"math\.random\s*\(", line, re.IGNORECASE) and re.search(TOKEN_WORDS, low):
-            findings.append((i, "Math.random is predictable — use crypto.randomBytes / getRandomValues for tokens", line.strip()))
+            findings.append((i, "Math.random is predictable — use crypto.randomBytes / getRandomValues for tokens", redact_evidence(line.strip())))
         if re.search(r"random\.(random|choice|randint|randrange|sample)\s*\(", line) and re.search(TOKEN_WORDS, low):
-            findings.append((i, "random.* is predictable — use the secrets module for tokens", line.strip()))
+            findings.append((i, "random.* is predictable — use the secrets module for tokens", redact_evidence(line.strip())))
     return findings
 
 
@@ -259,7 +323,7 @@ def check_vib05(path, text):
         if ignored(line, "VIB-05"):
             continue
         if any(p.search(line) for p in patterns):
-            findings.append((i, "JWT accepted with alg none — confirm this is real verification config, not a test or comment, then pin the expected algorithm server-side", line.strip()))
+            findings.append((i, "JWT accepted with alg none — confirm this is real verification config, not a test or comment, then pin the expected algorithm server-side", redact_evidence(line.strip())))
     return findings
 
 
@@ -274,7 +338,7 @@ def check_vib06(path, text):
             line_no = text.count("\n", 0, m.start()) + 1
             if ignored(text.splitlines()[line_no - 1], "VIB-06"):
                 continue
-            findings.append((line_no, "view without security_invoker — review whether it exposes RLS-protected rows; not every view needs it", text.splitlines()[line_no - 1].strip()))
+            findings.append((line_no, "view without security_invoker — review whether it exposes RLS-protected rows; not every view needs it", redact_evidence(text.splitlines()[line_no - 1].strip())))
     return findings
 
 
@@ -286,7 +350,7 @@ def check_vib07(path, text):
             if ignored(line, "VIB-07"):
                 continue
             if "productionBrowserSourceMaps" in line:
-                findings.append((i, "productionBrowserSourceMaps is on — do not ship source maps to production", line.strip()))
+                findings.append((i, "productionBrowserSourceMaps is on — do not ship source maps to production", redact_evidence(line.strip())))
     return findings
 
 
@@ -311,7 +375,7 @@ def check_vib09(path, text):
                 continue
             if any(p in low for p in placeholders):
                 continue
-            findings.append((i, "hardcoded secret-looking value — move it to a server-side environment variable", line.strip()))
+            findings.append((i, "hardcoded secret-looking value — move it to a server-side environment variable", redact_evidence(line.strip())))
     return findings
 
 
@@ -334,18 +398,18 @@ def artifact_checks(root):
     for dirpath, dirnames, filenames in os.walk(root):
         parts = set(os.path.relpath(dirpath, root).split(os.sep))
         if ".git" in dirnames and parts & OUTPUT_DIRS:
-            findings["VIB-08"].append((0, ".git folder inside a web-served directory — block .git in the web server config", dirpath))
+            findings["VIB-08"].append((0, ".git folder inside a web-served directory — block .git in the web server config", redact_evidence(dirpath)))
         if parts & OUTPUT_DIRS:
             for name in filenames:
                 fpath = os.path.join(dirpath, name)
                 if name.endswith(".map"):
                     map_count += 1
                     if len(findings["VIB-07"]) < 5:
-                        findings["VIB-07"].append((0, "source map shipped in build output — do not ship source maps to production", fpath))
+                        findings["VIB-07"].append((0, "source map shipped in build output — do not ship source maps to production", redact_evidence(fpath)))
                 elif name.endswith((".js", ".css")):
                     text = read_text(fpath)
                     if text and "sourceMappingURL=data:" in text:
-                        findings["VIB-07"].append((0, "inline source map shipped in build output — do not ship source maps to production", fpath))
+                        findings["VIB-07"].append((0, "inline source map shipped in build output — do not ship source maps to production", redact_evidence(fpath)))
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d == ".git"]
     if map_count > 5:
         findings["VIB-07"].append((0, f"...and {map_count - 5} more .map files", ""))
@@ -440,7 +504,7 @@ def main(argv=None):
         rel = os.path.relpath(path, root)
         for cid, fn in CODE_CHECKS.items():
             for line_no, msg, snippet in fn(path, text):
-                found[cid].append((rel, line_no, msg, snippet))
+                found[cid].append((rel, line_no, msg, redact_evidence(snippet)))
 
     artifacts = artifact_checks(root)
     for cid, items in artifacts.items():
@@ -465,7 +529,7 @@ def main(argv=None):
                     "file": rel,
                     "line": line_no,
                     "message": message,
-                    "evidence": snippet,
+                    "evidence": redact_evidence(snippet),
                     "remediation": remediation,
                 }
                 w = expired_keys.get((cid, rel, line_no))
@@ -485,7 +549,7 @@ def main(argv=None):
                 "file": rel,
                 "line": line_no,
                 "message": message,
-                "evidence": snippet,
+                "evidence": redact_evidence(snippet),
                 "remediation": remediation,
                 "waiver": {
                     "status": "waived",

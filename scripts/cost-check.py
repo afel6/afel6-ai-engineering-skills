@@ -8,7 +8,8 @@ per task and rank tasks by total cost — and never to promise a saving
 you have not measured. This script checks the arithmetic: it recomputes
 each row's cost from its token counts and prices, aggregates cost by
 task and model, and checks any claimed saving against the inputs that
-actually changed.
+actually changed — and against cost per successfully completed task,
+so a cheaper total that completes fewer tasks is never called a saving.
 
 Usage:
     python3 cost-check.py costs.json
@@ -22,22 +23,27 @@ Usage:
 
 Log format: a JSON list of rows, or {"rows": [...]}. Each row:
     {"task": ..., "model": ..., "input_tokens": N, "output_tokens": N,
-     "cached_input_tokens": N, "cost": C}
-cached_input_tokens is optional and defaults to 0. Prices are per 1,000
-tokens; the default prices are the skill's worked-example rates (1 unit
-per 1k input, 3 per 1k output, cached input free), and the output always
-states which prices were used — never quote a cost without its prices.
+     "cached_input_tokens": N, "cost": C, "completed": true}
+cached_input_tokens is optional and defaults to 0. "completed" is
+optional and defaults to true: it says whether the invocation finished
+the task. A row that failed still cost money, so cost per completed
+task divides the total cost of every row by the number of completed
+rows. Prices are per 1,000 tokens; the default prices are the skill's
+worked-example rates (1 unit per 1k input, 3 per 1k output, cached
+input free), and the output always states which prices were used —
+never quote a cost without its prices.
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
 
 Checks:
     COST-01  FAIL  a row's stated cost does not match the recomputation
-    COST-02  FAIL  the worked-example self-test does not come out at 1,950
+    COST-02  FAIL  the worked-example self-test does not come out at 1,680
     COST-03  WARN  a single task's total cost exceeds --budget
-    COST-04  FAIL  a claimed saving method (--method) is not supported by
-                   the data; WARN when a saving exists but no step's
-                   inputs changed, so it cannot be attributed
+    COST-04  FAIL  cost per completed task rose — no saving, whatever the
+                   cache share did; or a claimed saving method (--method)
+                   is not supported by the data; WARN when a saving exists
+                   but no step's inputs changed, so it cannot be attributed
     COST-05  WARN  a row cannot be verified (missing fields, negative
                    tokens, cached tokens above input tokens)
 
@@ -75,7 +81,7 @@ SELF_TEST = {
     "routing_share": 0.30,   # 30 percent of output moves to a free local model
     "filter_cut": 0.25,      # filtering cuts input tokens by a quarter
     "expected": {"baseline": 3500.0, "after_cache": 2700.0,
-                 "after_routing": 2250.0, "after_filtering": 1950.0},
+                 "after_routing": 1890.0, "after_filtering": 1680.0},
 }
 
 
@@ -210,10 +216,20 @@ def self_test():
     cached_tokens = total_in * s["cache_share"] * s["cache_calls"]
     after_cache = ((total_in - cached_tokens) * s["input_per_1k"]
                    + total_out * s["output_per_1k"]) / 1000.0
-    after_routing = ((total_in - cached_tokens) * s["input_per_1k"]
-                     + total_out * (1 - s["routing_share"]) * s["output_per_1k"]) / 1000.0
-    after_filtering = ((total_in - cached_tokens) * (1 - s["filter_cut"]) * s["input_per_1k"]
-                       + total_out * (1 - s["routing_share"]) * s["output_per_1k"]) / 1000.0
+    # Routing moves 30% of calls to a free local model. A moved call
+    # costs nothing at all — its input is free too, not just its
+    # output. The old self-test removed only 30% of the output cost
+    # and kept charging input for the moved calls, which is how the
+    # worked example landed on 1,950 instead of 1,680. Price complete
+    # calls: the hosted share is 70% of the input cost and 70% of the
+    # output cost. Filtering then cuts the remaining hosted input by a
+    # quarter (the moved calls cost nothing either way, so filtering
+    # them changes nothing).
+    hosted = 1.0 - s["routing_share"]
+    after_routing = ((total_in - cached_tokens) * hosted * s["input_per_1k"]
+                     + total_out * hosted * s["output_per_1k"]) / 1000.0
+    after_filtering = ((total_in - cached_tokens) * hosted * (1 - s["filter_cut"]) * s["input_per_1k"]
+                       + total_out * hosted * s["output_per_1k"]) / 1000.0
     steps = [
         ("baseline", baseline),
         ("after_cache", after_cache),
@@ -233,21 +249,32 @@ def self_test():
             "evidence": f"1,000 invocations, 2,000 in / 500 out tokens, 1 per 1k in, 3 per 1k out",
             "remediation": "" if ok else "fix the arithmetic in the skill's worked example",
         })
-    total_ok = abs(after_filtering - 1950.0) < 0.01
+    total_ok = abs(after_filtering - 1680.0) < 0.01
     detail["total_ok"] = total_ok
     return findings, detail
 
 
 def aggregate(rows, prices, free_models):
-    """Totals and per-row averages used for savings attribution."""
+    """Totals and per-row averages used for savings attribution.
+
+    "completed" counts the rows where the invocation finished the task
+    (a missing "completed" field counts as completed, as in older logs).
+    Cost per completed task divides the total cost of EVERY row — a
+    failed invocation still cost money — by the number of completed
+    rows. That is the number a saving is judged on: a cheaper total
+    that completes fewer tasks is not a saving.
+    """
     total_cost = 0.0
     total_in = total_cached = total_out = 0.0
     rows_ok = 0
+    completed = 0
     for row in rows:
         expected, problems = recompute(row, prices, free_models)
         if expected is None:
             continue
         rows_ok += 1
+        if row.get("completed", True) is not False:
+            completed += 1
         total_cost += float(row["cost"])
         total_in += float(row["input_tokens"])
         total_cached += float(row.get("cached_input_tokens") or 0)
@@ -256,7 +283,9 @@ def aggregate(rows, prices, free_models):
         return None
     return {
         "rows": rows_ok,
+        "completed": completed,
         "cost": total_cost,
+        "cost_per_completed": (total_cost / completed) if completed else None,
         "input_tokens": total_in,
         "cached_tokens": total_cached,
         "output_tokens": total_out,
@@ -267,7 +296,18 @@ def aggregate(rows, prices, free_models):
 
 
 def savings_check(before_rows, after_rows, prices, free_models, method, before_path, after_path):
-    """Compare a before/after pair. Returns (findings, summary)."""
+    """Compare a before/after pair. Returns (findings, summary).
+
+    The saving is judged on cost per successfully completed task, not
+    on the raw totals. Two logs rarely cover the same volume of work,
+    so the totals are normalised first: a total that fell only because
+    fewer tasks ran is not a saving, and a total that rose while the
+    per-task cost fell is not a failure. What fails the run is spending
+    more per completed task — even when the cache share rose, even when
+    the total fell. Only once a real per-task saving exists does the
+    method attribution run: a claimed method must have moved its own
+    inputs in the claimed direction.
+    """
     findings = []
     before = aggregate(before_rows, prices, free_models)
     after = aggregate(after_rows, prices, free_models)
@@ -279,11 +319,27 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
             "remediation": "fix the logs so every row has task, model, input_tokens, output_tokens and cost",
         })
         return findings, None
+    if before["completed"] == 0 or after["completed"] == 0:
+        findings.append({
+            "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
+            "message": "cost per completed task cannot be computed: "
+                       f"{before['completed']} completed tasks before, {after['completed']} after",
+            "evidence": f"before {before['rows']} rows, after {after['rows']} rows",
+            "remediation": "log whether each invocation completed, and do not claim a saving from a run that completed nothing",
+        })
+        return findings, None
+    cpc_before = before["cost_per_completed"]
+    cpc_after = after["cost_per_completed"]
+    saving_per_task = cpc_before - cpc_after
     saving = before["cost"] - after["cost"]
     summary = {
         "before_cost": before["cost"], "after_cost": after["cost"],
         "saving": saving,
         "saving_pct": (saving / before["cost"] * 100.0) if before["cost"] else 0.0,
+        "before_completed": before["completed"], "after_completed": after["completed"],
+        "cost_per_completed_before": cpc_before,
+        "cost_per_completed_after": cpc_after,
+        "saving_per_completed_task": saving_per_task,
     }
     # Which steps' inputs actually changed?
     cache_changed = after["cache_share"] > before["cache_share"] + 1e-9
@@ -308,30 +364,72 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     summary["cache_share_after"] = after["cache_share"]
     summary["avg_input_before"] = before["avg_input"]
     summary["avg_input_after"] = after["avg_input"]
-    if method:
-        if not changed.get(method, False):
-            reasons = {
-                "cache": f"cached share did not rise ({before['cache_share']:.2%} -> {after['cache_share']:.2%})",
-                "filtering": f"average input tokens per row did not fall ({before['avg_input']:.0f} -> {after['avg_input']:.0f})",
-                "routing": "output did not move to a free/cheaper model",
-            }
+
+    # The saving test, in order: first, did spending per completed task
+    # actually fall? If it rose, there is no saving to attribute — the
+    # claim fails whatever the cache share did. Second, if a method was
+    # claimed, did that method's inputs actually change? A claimed
+    # method that never happened fails even when nothing was saved.
+    # Only then: a real per-task saving with a supported method passes.
+    if saving_per_task < -1e-9:
+        detail = (f"cost per completed task rose from {cpc_before:.2f} to {cpc_after:.2f} "
+                  f"(totals {before['cost']:.2f} -> {after['cost']:.2f} over "
+                  f"{before['completed']} -> {after['completed']} completed tasks)")
+        if method:
+            detail += f"; cache share moved {before['cache_share']:.0%} -> {after['cache_share']:.0%} in the meantime"
             findings.append({
                 "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
-                "message": f"claimed saving method '{method}' is not supported by the data: {reasons[method]}",
-                "evidence": f"saving {saving:.2f} units, but the {method} inputs did not change",
-                "remediation": "do not attribute the saving to that method; find which step's inputs actually changed",
+                "message": f"claimed saving method '{method}' is not a saving: {detail}",
+                "evidence": f"cache share {before['cache_share']:.2%} -> {after['cache_share']:.2%}, "
+                            f"avg input {before['avg_input']:.0f} -> {after['avg_input']:.0f}",
+                "remediation": "a higher cache share does not make a higher bill a saving — find why each task costs more before claiming anything",
             })
         else:
             findings.append({
-                "id": "COST-04", "severity": "PASS", "file": after_path, "line": 0,
-                "message": f"claimed saving method '{method}' is supported by the data",
-                "evidence": f"saving {saving:.2f} units; {method} inputs changed in the claimed direction",
-                "remediation": "",
+                "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
+                "message": f"no saving: {detail}",
+                "evidence": f"cache share {before['cache_share']:.2%} -> {after['cache_share']:.2%}",
+                "remediation": "compare cost per completed task, not raw totals, and find why each task costs more",
             })
-    elif saving > 0 and not any(changed.values()):
+        return findings, summary
+    if method and not changed.get(method, False):
+        reasons = {
+            "cache": f"cached share did not rise ({before['cache_share']:.2%} -> {after['cache_share']:.2%})",
+            "filtering": f"average input tokens per row did not fall ({before['avg_input']:.0f} -> {after['avg_input']:.0f})",
+            "routing": "output did not move to a free/cheaper model",
+        }
+        findings.append({
+            "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
+            "message": f"claimed saving method '{method}' is not supported by the data: {reasons[method]}",
+            "evidence": f"saving per completed task {saving_per_task:.2f} units, but the {method} inputs did not change",
+            "remediation": "do not attribute the saving to that method; find which step's inputs actually changed",
+        })
+        return findings, summary
+    if saving_per_task <= 1e-9:
         findings.append({
             "id": "COST-04", "severity": "WARN", "file": after_path, "line": 0,
-            "message": f"saving of {saving:.2f} units cannot be attributed to cache, routing or filtering — no step's inputs changed",
+            "message": f"no saving per completed task: cost per task is unchanged at {cpc_before:.2f} "
+                       f"— the total moved {before['cost']:.2f} -> {after['cost']:.2f} only because "
+                       f"the volume of completed work changed ({before['completed']} -> {after['completed']} tasks)",
+            "evidence": f"cache share {before['cache_share']:.2%} -> {after['cache_share']:.2%}, "
+                        f"avg input {before['avg_input']:.0f} -> {after['avg_input']:.0f}",
+            "remediation": "do not present a volume change as a saving; judge the change on cost per completed task",
+        })
+        return findings, summary
+
+    # A real per-task saving exists, and a claimed method (if any) moved
+    # its inputs in the claimed direction.
+    if method:
+        findings.append({
+            "id": "COST-04", "severity": "PASS", "file": after_path, "line": 0,
+            "message": f"claimed saving method '{method}' is supported by the data",
+            "evidence": f"saving per completed task {saving_per_task:.2f} units; {method} inputs changed in the claimed direction",
+            "remediation": "",
+        })
+    elif not any(changed.values()):
+        findings.append({
+            "id": "COST-04", "severity": "WARN", "file": after_path, "line": 0,
+            "message": f"saving of {saving_per_task:.2f} units per completed task cannot be attributed to cache, routing or filtering — no step's inputs changed",
             "evidence": f"cache share {before['cache_share']:.2%} -> {after['cache_share']:.2%}, avg input {before['avg_input']:.0f} -> {after['avg_input']:.0f}",
             "remediation": "do not claim a method caused the saving; check whether prices, models or the workload changed instead",
         })
@@ -351,7 +449,7 @@ def main(argv=None):
     parser.add_argument("--after", default=None, help="after log for a savings comparison")
     parser.add_argument("--method", choices=["cache", "routing", "filtering"], default=None,
                         help="the saving method being claimed; the script refuses the claim if its inputs did not change")
-    parser.add_argument("--self-test", action="store_true", help="recompute the skill's worked example and assert 1,950")
+    parser.add_argument("--self-test", action="store_true", help="recompute the skill's worked example and assert 1,680")
     parser.add_argument("--verbose", action="store_true", help="print the recomputation for each row")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
@@ -375,7 +473,11 @@ def main(argv=None):
             for f in findings:
                 print(f"{f['severity']}  {f['id']}  {f['message']}")
             print(f"\nFinal total: {detail['after_filtering']['computed']:.1f} units "
-                  f"(expected 1,950 — the skill's old 1,500 figure was wrong).")
+                  f"(expected 1,680 — the old 1,950 figure was wrong: it kept "
+                  f"charging input for calls moved to the free local model).")
+            print(f"Cost per completed task: {detail['baseline']['computed'] / 1000:.2f} "
+                  f"before -> {detail['after_filtering']['computed'] / 1000:.2f} after "
+                  f"(all 1,000 invocations complete).")
             print("A passing self-test means only that this arithmetic checks out.")
         return 1 if failed else 0
 
@@ -490,6 +592,10 @@ def main(argv=None):
     if savings is not None:
         print(f"\nSavings: before {savings['before_cost']:.2f} -> after {savings['after_cost']:.2f} "
               f"({savings['saving']:+.2f}, {savings['saving_pct']:+.1f}%)")
+        print(f"Cost per completed task: {savings['cost_per_completed_before']:.2f} -> "
+              f"{savings['cost_per_completed_after']:.2f} "
+              f"({savings['saving_per_completed_task']:+.2f} per task, "
+              f"{savings['before_completed']} -> {savings['after_completed']} completed tasks)")
         changed = [k for k, v in savings["changed"].items() if v]
         print("Steps whose inputs changed: " + (", ".join(changed) if changed else "none"))
     print(f"\nChecked {checked} rows ({skipped} skipped), total cost {total_cost:.2f}.")

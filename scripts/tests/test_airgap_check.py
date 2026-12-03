@@ -167,5 +167,83 @@ class TestOutput(unittest.TestCase):
         self.assertIn("does NOT mean this system is air-gapped", out)
 
 
+class TestRedaction(unittest.TestCase):
+    """A scanner that prints the credentials it finds is itself a leak.
+
+    Every test uses a dummy credential and asserts two things: the
+    finding still fires, and the dummy value appears nowhere in the
+    output — text mode and JSON mode alike.
+    """
+
+    DUMMY_GH = "ghp_DUMMY98765"
+    DUMMY_BEARER = "DUMMYTOKEN12345678901234"
+
+    def test_dummy_key_flagged_but_never_printed_text(self):
+        code, out = run_check({
+            "src/app.py": (
+                f'api_key = "{self.DUMMY_GH}"\n'
+                "import requests\n"
+                "r = requests.get('http://localhost:11434/api/tags')\n"
+            ),
+        })
+        self.assertIn("AIR-04", findings_of(out))
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_dummy_key_flagged_but_never_printed_json(self):
+        code, out = run_check({
+            "src/app.py": (
+                f'api_key = "{self.DUMMY_GH}"\n'
+                "import requests\n"
+                "r = requests.get('http://localhost:11434/api/tags')\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertTrue(any(f["id"] == "AIR-04" for f in data["findings"]))
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_bearer_token_in_call_line_is_redacted(self):
+        # The evidence for an outbound call is the whole source line, so
+        # a token in a header on that line must be masked too.
+        code, out = run_check({
+            "src/app.py": (
+                "import requests\n"
+                f"r = requests.get('https://api.example.com/data', headers={{'Authorization': 'Bearer {self.DUMMY_BEARER}'}})\n"
+            ),
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertNotIn(self.DUMMY_BEARER, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_bearer_token_in_call_line_is_redacted_json(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import requests\n"
+                f"r = requests.get('https://api.example.com/data', headers={{'Authorization': 'Bearer {self.DUMMY_BEARER}'}})\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertTrue(any(f["id"] == "AIR-02" for f in data["findings"]))
+        self.assertNotIn(self.DUMMY_BEARER, out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_redact_evidence_masks_values_but_keeps_hosts(self):
+        self.assertEqual(
+            airgap.redact_evidence(f'api_key = "{self.DUMMY_GH}"'),
+            'api_key = "[REDACTED]"',
+        )
+        # A call line keeps its URL; only the token is masked.
+        self.assertEqual(
+            airgap.redact_evidence(
+                f"r = requests.get('https://api.example.com/data', headers={{'Authorization': 'Bearer {self.DUMMY_BEARER}'}})"
+            ),
+            "r = requests.get('https://api.example.com/data', headers={'Authorization': '[REDACTED]'})",
+        )
+        # Idempotent: redacting twice changes nothing.
+        once = airgap.redact_evidence(f'api_key = "{self.DUMMY_GH}"')
+        self.assertEqual(airgap.redact_evidence(once), once)
+
+
 if __name__ == "__main__":
     unittest.main()

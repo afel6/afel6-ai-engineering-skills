@@ -21,7 +21,8 @@ Input format (one JSON object per line):
 The two files must cover the same items. Each row is one paired outcome:
 baseline correct or not, candidate correct or not. The script computes
 accuracy for each run, runs a McNemar test on the paired outcomes, and
-reports a Wilson-style confidence interval for the accuracy difference.
+reports a Newcombe (1998) method 10 confidence interval for the
+accuracy difference.
 
 Exit code 0 means no failing check; 1 means at least one check failed
 (bad data, or a significant regression). With --strict, warnings also fail.
@@ -35,12 +36,17 @@ Statistics, kept honest and simple:
   output says so. p = 1 - erf(sqrt(chi2 / 2)).
 - If b + c < 10 the test is underpowered: the p-value is reported but no
   significance is claimed, whatever it says.
-- The confidence interval for the accuracy difference is a Wilson score
-  interval on the share of discordant pairs favouring the candidate,
-  converted back to an accuracy difference. It conditions on the number
-  of discordant pairs: pairs where both runs agreed carry no information
-  about the difference, which is exactly right for a paired comparison.
-  When there are no discordant pairs the difference is exactly 0.
+- The confidence interval for the accuracy difference is Newcombe
+  (1998) method 10 for paired proportions: the Wilson score interval
+  of each marginal proportion, combined with the phi correction for
+  the correlation between the paired outcomes. Unlike an interval
+  that conditions on the discordant pairs, this one is non-degenerate
+  when there are no discordant pairs: agreement on every sampled case
+  still leaves a range of differences the sample cannot rule out, and
+  the width shrinks as the sample grows, which is exactly what a small
+  sample should say. The implementation was checked against the
+  published Armitage and Berry (1994) example reproduced by
+  StatsDirect: a=20, b=12, c=2, d=16 gives [0.0562, 0.3292].
 - Verdicts use the skill's own language. "Improvement" only when the
   difference is significant (p < 0.05, candidate better, test powered).
   p > 0.05 means "not enough evidence" — never "no difference". A
@@ -97,19 +103,58 @@ def wilson_interval(p_hat, n, z=Z_95):
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
-def paired_difference_ci(b, c, n, z=Z_95):
-    """Wilson-style 95% CI for the paired accuracy difference.
+def paired_difference_ci(a, b, c, d, z=Z_95):
+    """Newcombe (1998) method 10: 95% CI for the paired difference.
 
-    Conditions on the discordant pairs: among the m = b + c pairs where
-    the runs disagreed, the share favouring the candidate is b / m. A
-    Wilson interval on that share, converted back with
-    d = (2q - 1) * m / n, gives the interval for the difference.
+    Robert G. Newcombe, "Two-sided confidence intervals for the single
+    proportion: comparison of seven methods", Statistics in Medicine
+    17(8):857-872 (1998), method 10, as implemented for paired
+    proportions by StatsDirect and by statsmodels'
+    confint_proportions_paired (method "newcomb"), and recommended for
+    paired data by Fagerland, Lydersen and Laake, "The McNemar test for
+    binary matched-pairs data: mid-p and asymptotic are better than
+    exact conditional", BMC Medical Research Methodology 14:135 (2014).
+
+    a = both right, b = baseline wrong / candidate right,
+    c = baseline right / candidate wrong, d = both wrong, n = a+b+c+d.
+    p1 = (a+b)/n is the candidate's accuracy, p2 = (a+c)/n the
+    baseline's, and d = p1 - p2. Take the Wilson score intervals
+    (l1, u1) for p1 and (l2, u2) for p2, and the corrected phi
+    coefficient of the table (0 when any marginal count is zero; the
+    numerator a*d - b*c is reduced by n/2 when positive, which is
+    Newcombe's continuity correction). Then
+        lo = d - sqrt((p1-l1)^2 - 2*phi*(p1-l1)*(u2-p2) + (u2-p2)^2)
+        hi = d + sqrt((u1-p1)^2 - 2*phi*(u1-p1)*(p2-l2) + (p2-l2)^2)
+    The phi term is what makes this a paired interval: the two runs
+    judged the same items, so their outcomes are correlated, and the
+    interval is narrower than the independent-proportions version by
+    exactly that correlation. The interval always lies in [-1, 1] and
+    has positive width even when all pairs are concordant (b + c = 0):
+    with a=80, d=20 it is about [-0.029, +0.029], with a=8, d=2 about
+    [-0.236, +0.236] — the sample size, not the agreement, sets the
+    width. Checked against the published Armitage and Berry (1994,
+    p. 138) example (a=20, b=12, c=2, d=16): [0.0562, 0.3292].
     """
-    m = b + c
-    if m == 0:
+    n = a + b + c + d
+    if n == 0:
         return (0.0, 0.0)
-    lo_q, hi_q = wilson_interval(b / m, m, z)
-    return ((2.0 * lo_q - 1.0) * m / n, (2.0 * hi_q - 1.0) * m / n)
+    p1 = (a + b) / n
+    p2 = (a + c) / n
+    diff = p1 - p2
+    l1, u1 = wilson_interval(p1, n, z)
+    l2, u2 = wilson_interval(p2, n, z)
+    if (a + b) * (c + d) * (a + c) * (b + d) == 0:
+        phi = 0.0
+    else:
+        num = a * d - b * c
+        if num > 0:
+            num = max(num - n / 2.0, 0.0)
+        phi = num / math.sqrt((a + b) * (c + d) * (a + c) * (b + d))
+    dl1, du1 = p1 - l1, u1 - p1
+    dl2, du2 = p2 - l2, u2 - p2
+    lo = diff - math.sqrt(max(0.0, dl1 * dl1 - 2.0 * phi * dl1 * du2 + du2 * du2))
+    hi = diff + math.sqrt(max(0.0, du1 * du1 - 2.0 * phi * du1 * dl2 + dl2 * dl2))
+    return (max(-1.0, lo), min(1.0, hi))
 
 
 def mcnemar(b, c):
@@ -305,7 +350,7 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
     acc_cand = (a + b) / n
     diff = acc_cand - acc_base
     chi2, p, corrected = mcnemar(b, c)
-    ci_lo, ci_hi = paired_difference_ci(b, c, n)
+    ci_lo, ci_hi = paired_difference_ci(a, b, c, d)
 
     summary = {
         "n": n,
@@ -344,8 +389,8 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "file": "comparison",
             "line": 0,
             "message": f"identical outcomes on all {n} items — no change observed",
-            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}",
-            "remediation": "No action. Identical outcomes are a fact about these rows, not a statistical claim.",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}] — agreement on this sample does not rule out a difference that large",
+            "remediation": "No action. Identical outcomes are a fact about these rows, not a statistical claim — the interval says how much the sample still leaves open.",
         })
     elif b + c < 10:
         findings.append({
@@ -398,8 +443,9 @@ def self_test():
     0.875 with a McNemar p value of 0.289; for citation, 0.900 against
     0.825 with p 0.064; and for Recall at 5, 0.911 with the ticker filter
     against 0.868 without it, on 1782 questions. The skill does not state
-    the sample size for the numeric-match and citation comparisons, so
-    this test checks internal consistency, not exact reproduction:
+    the sample size or the paired counts (b, c) for the numeric-match
+    and citation comparisons, so this test checks internal consistency,
+    not exact reproduction:
     - the stated interpretations must follow from the stated p-values;
     - there must exist a feasible sample size for each p-value;
     - the recall figures must match integer counts on 1782 questions.
@@ -494,18 +540,23 @@ def self_test():
             "remediation": "Check the stated set size or the stated rates in the skill.",
         })
 
-    # EVAL-S6: the subset sizes are not stated. The feasible ranges above
-    # end at about 448 (numeric match) and about 612 (citation), both far
-    # below 1782 — so those two comparisons cannot have run on the full
-    # 1782-question set. That is a gap in the skill, not a contradiction.
+    # EVAL-S6: the subset sizes and the paired counts are not stated.
+    # The feasible ranges above end at about 448 (numeric match) and
+    # about 612 (citation), both far below 1782 — so those two
+    # comparisons cannot have run on the full 1782-question set. Worse,
+    # the paired counts (b and c) behind each p-value were never
+    # published at all, so neither p-value can be recomputed from the
+    # numbers on the page. That is a gap in the skill, not a
+    # contradiction — and the skill now requires b and c beside every
+    # p-value going forward.
     findings.append({
         "id": "EVAL-S6",
         "severity": "WARN",
         "file": "self-test",
         "line": 0,
-        "message": "the skill does not state the sample size for the numeric-match and citation comparisons, and the stated p-values imply they ran on at most about 448 and 612 items — not the full 1782-question set",
-        "evidence": "feasible ranges end at chi2/d^2 for each comparison",
-        "remediation": "Record the set size beside the numeric-match and citation numbers in the skill, as the skill itself requires.",
+        "message": "the skill does not state the sample size or the paired counts (b, c) for the numeric-match and citation comparisons — the p-values were reported without them — and the stated p-values imply they ran on at most about 448 and 612 items, not the full 1782-question set",
+        "evidence": "feasible ranges end at chi2/d^2 for each comparison; no b or c is published anywhere in the repo",
+        "remediation": "Publish the paired counts (b and c) and the set size beside the numeric-match and citation numbers in the skill, as the skill itself now requires. Until then the worked p-values are reported, not recomputable.",
     })
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
