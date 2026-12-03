@@ -37,6 +37,13 @@ Exit code 0 means no failing check; 1 means at least one check failed
 below a threshold you set with --min-recall5 / --min-mrr). With --strict,
 warnings also fail. Standard library only.
 
+A minimum score is a release gate, and a gate needs evidence: it needs
+at least one scored question. A run with zero scored questions and a
+threshold set fails the gate instead of passing silently, because no
+evidence cannot satisfy a minimum quality bar. The scored count is
+printed beside every verdict, so a reader can see how many questions
+the verdict rests on.
+
 What this script does NOT do: it does not judge whether an answer is
 correct, whether a citation supports the claim it is attached to, or
 whether a retrieved passage is truly relevant — it only has the doc ids
@@ -58,7 +65,7 @@ CHECKS = {
     "RAG-01": ("FAIL", "citation to a doc never retrieved"),
     "RAG-02": ("FAIL", "numeric claim without any citation"),
     "RAG-03": ("WARN", "retrieval misses (Recall@5 = 0)"),
-    "RAG-04": ("FAIL", "metric below threshold"),
+    "RAG-04": ("FAIL", "metric below threshold, or no questions scored"),
     "RAG-05": ("WARN", "rows with no relevant docs listed"),
     "RAG-06": ("WARN", "rows with nothing retrieved"),
     "RAG-07": ("PASS", "headline metrics"),
@@ -166,7 +173,9 @@ def evaluate(rows):
     """Run the metrics and checks over validated rows.
 
     Returns (findings, summary, worst_rows).
-    summary is None when no row is usable.
+    summary is always a dict: n_rows and n_scored are always present,
+    and the metric values are None when no row could be scored, so a
+    caller can always see how many questions a verdict rests on.
     worst_rows is a list of dicts, lowest Recall@5 first.
     """
     findings = []
@@ -190,7 +199,15 @@ def evaluate(rows):
         usable.append((line_no, obj))
 
     if not usable:
-        return findings, None, []
+        return findings, {
+            "n_rows": 0,
+            "n_scored": 0,
+            "recall5": None,
+            "recall10": None,
+            "mrr": None,
+            "precision5": None,
+            "mean_retrieved": None,
+        }, []
 
     # Per-row metrics and citation checks.
     per_row = []
@@ -238,17 +255,15 @@ def evaluate(rows):
 
     scored = [r for r in per_row if r["recall5"] is not None]
     n_scored = len(scored)
-    summary = None
-    if n_scored:
-        summary = {
-            "n_rows": len(usable),
-            "n_scored": n_scored,
-            "recall5": sum(r["recall5"] for r in scored) / n_scored,
-            "recall10": sum(r["recall10"] for r in scored) / n_scored,
-            "mrr": sum(r["mrr"] for r in scored) / n_scored,
-            "precision5": sum(r["precision5"] for r in scored) / n_scored,
-            "mean_retrieved": sum(len(r["retrieved"]) for r in per_row) / len(per_row),
-        }
+    summary = {
+        "n_rows": len(usable),
+        "n_scored": n_scored,
+        "recall5": sum(r["recall5"] for r in scored) / n_scored if n_scored else None,
+        "recall10": sum(r["recall10"] for r in scored) / n_scored if n_scored else None,
+        "mrr": sum(r["mrr"] for r in scored) / n_scored if n_scored else None,
+        "precision5": sum(r["precision5"] for r in scored) / n_scored if n_scored else None,
+        "mean_retrieved": sum(len(r["retrieved"]) for r in per_row) / len(per_row) if per_row else None,
+    }
 
     # RAG-03: retrieval misses, as one summary finding with the worst rows.
     misses = [r for r in per_row if r["recall5"] == 0]
@@ -295,7 +310,9 @@ def evaluate(rows):
         })
 
     # RAG-07: the headline metrics, so the JSON output carries them.
-    if summary is not None:
+    # Only when something was scored: with zero scored questions there
+    # are no metrics to report, and the gate verdict carries the count.
+    if summary["n_scored"]:
         findings.append({
             "id": "RAG-07",
             "severity": "PASS",
@@ -322,8 +339,27 @@ def evaluate(rows):
 
 
 def apply_thresholds(findings, summary, min_recall5, min_mrr):
-    """Add RAG-04 findings when a metric is below a user-set threshold."""
-    if summary is None:
+    """Add RAG-04 findings when a metric is below a user-set threshold.
+
+    A threshold is a release gate, and a gate needs evidence: with zero
+    scored questions no minimum score can be satisfied, so the gate
+    fails instead of passing silently. A diagnostic run with no
+    threshold set is unaffected — it reports its numbers honestly
+    without claiming a pass it never asked for.
+    """
+    if min_recall5 is None and min_mrr is None:
+        return
+    n_scored = summary["n_scored"] if summary is not None else 0
+    if n_scored == 0:
+        findings.append({
+            "id": "RAG-04",
+            "severity": "FAIL",
+            "file": "eval.jsonl",
+            "line": 0,
+            "message": "no questions were scored, so no minimum score can be satisfied",
+            "evidence": "scored on 0 rows",
+            "remediation": "Score at least one question: give the golden set rows with relevant docs listed, then re-run.",
+        })
         return
     for name, value, threshold in (
         ("Recall@5", summary["recall5"], min_recall5),
@@ -427,11 +463,17 @@ def print_text(findings, summary, worst_rows, scanned, unreadable):
         if f["evidence"]:
             print(f"        {f['evidence'][:200]}")
     if summary is not None:
-        print(
-            f"\nRecall@5 {summary['recall5']:.3f}, Recall@10 {summary['recall10']:.3f}, "
-            f"MRR {summary['mrr']:.3f}, Precision@5 {summary['precision5']:.3f} "
-            f"on {summary['n_scored']} scored rows of {summary['n_rows']}"
-        )
+        if summary["n_scored"]:
+            print(
+                f"\nRecall@5 {summary['recall5']:.3f}, Recall@10 {summary['recall10']:.3f}, "
+                f"MRR {summary['mrr']:.3f}, Precision@5 {summary['precision5']:.3f} "
+                f"on {summary['n_scored']} scored rows of {summary['n_rows']}"
+            )
+        else:
+            print(
+                f"\nNo questions were scored (0 scored rows of {summary['n_rows']}). "
+                "No metric can be reported, and no minimum score can be satisfied."
+            )
     if worst_rows:
         print("\nWorst rows by Recall@5 (lowest first):")
         for r in worst_rows:

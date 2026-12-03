@@ -44,11 +44,12 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Build a golden question and answer set before changing anything, with the expected answer, the expected source and the expected numbers for each question.
 - Commit the per row results of every evaluation run as files in the repo, so any later run can be recomputed from the same rows.
 - Measure Recall at k, precision, citation accuracy, faithfulness, numeric match and latency p50 and p95 on every run, and record the definitions in references/evaluation-metrics.md.
+- Report the scored count beside every metric, so a reader can see how many questions each number rests on — a recall of 0.911 over 40 scored questions is a different claim from the same number over 1782.
 - Test significance before claiming an improvement, using McNemar for paired yes or no outcomes, and report the p value beside the improvement.
 - A p value above 0.05 means the experiment did not provide enough evidence for an improvement — it does not prove there is no improvement. Say "not enough evidence", never "no difference".
 - Report the confidence interval for the difference alongside the p value, and plan the sample size before the test so it has the power to detect the improvement you care about. When you test several metrics, correct for multiple comparisons.
 - State the sample size (n) beside every p value — a p value without n cannot be checked. The same p value means different things at different sample sizes, and a comparison run on a subset must say so instead of letting the reader assume the full set.
-- Publish the paired counts b and c beside every McNemar p value, so the test can be recomputed from the numbers shown. The worked p values in this skill were published without them: the numeric match p value of 0.289 implies the comparison ran on at most about 448 items, and the citation p value of 0.064 on at most about 612, not the full 1782-question set. Treat them as reported, not recomputed, until the paired counts are published.
+- Publish the paired counts b and c beside every McNemar p value, so the test can be recomputed from the numbers shown. The worked p values in this skill were published without them: the numeric match p value of 0.289 implies the comparison ran on at most about 489 items, and the citation p value of 0.064 on at most about 648, not the full 1782-question set. Treat them as reported, not recomputed, until the paired counts are published.
 - In the SovereignFin-3M example the numeric match improvement from 0.875 to 0.925 has a McNemar p value of 0.289, so it is not significant and must not be presented as a win.
 - Write a verify script that recomputes the committed claims from the committed per row files and exits non-zero on any mismatch, following scripts/verify_claims.py.
 - Run the verify script in CI on every pull request, and treat a mismatch as a failed check.
@@ -58,6 +59,8 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 ## Gate regressions in CI
 
 - Set a threshold for each metric before the change lands, and write the thresholds in the repo where the team can see them.
+- A release gate with a minimum score requires at least one scored question: zero scored questions fail the gate, because a minimum score cannot be satisfied by no evidence at all. An empty evaluation file is a failed gate, not a pass. Acceptance test: run the checker on an empty evaluation file with a minimum score requested — it must fail, and its verdict must say that no questions were scored.
+- Print the scored count beside every verdict, so a reader can see how many questions the verdict rests on — "Recall@5 0.911 over 40 scored questions", not a bare number.
 - Block a merge when Recall at k, citation accuracy or faithfulness drops below its threshold on the golden set.
 - Block a merge when the verify script fails, when latency p95 rises above its threshold, or when any safety test fails.
 - Run the full gate on the pull request branch, not on main after the merge.

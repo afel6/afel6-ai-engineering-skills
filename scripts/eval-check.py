@@ -102,7 +102,10 @@ def chi2_to_p(chi2):
 
 
 def p_to_chi2(p, lo=0.0, hi=100.0):
-    """Inverse of chi2_to_p by bisection. Used only by --self-test."""
+    """Inverse of chi2_to_p by bisection. Used only by --self-test as the
+    labelled fallback when no exact inversion exists (see
+    feasible_n_range): the approximation is never used for a verdict,
+    only for a bound that is labelled approximate with its reason."""
     for _ in range(100):
         mid = (lo + hi) / 2.0
         if chi2_to_p(mid) > p:
@@ -197,6 +200,59 @@ def mcnemar(b, c):
     tail = sum(math.comb(m, i) for i in range(k + 1)) / 2 ** m
     p = min(1.0, 2.0 * tail)
     return (chi2, p, False)
+
+
+def feasible_n_range(acc_cand, acc_base, p_pub, n_cap=1782):
+    """Exact binomial inversion of a published McNemar figure.
+
+    The published accuracies and p-value are rounded to 3 decimals, so
+    each true value lies within 0.0005 of the stated one (and the
+    difference d within 0.001). A sample size n is feasible when some
+    integer paired counts (b, c) reproduce them: b - c = k with
+    |k/n - d| <= 0.001, b + c = m <= n, and the EXACT two-sided
+    binomial p-value for (b, c) within 0.0005 of the published p.
+    The search enumerates discordant totals m up to n_cap — the full
+    set size, since the comparisons ran on a subset of it — and for
+    each m computes the binomial distribution once, so every candidate
+    pair is scored by the exact test. No chi-square approximation is
+    used anywhere in the result. Returns (min_n, max_n, count) or
+    None when no sample size is feasible.
+    """
+    d = acc_cand - acc_base
+    feasible = set()
+    for m in range(0, n_cap + 1):
+        # Binomial(m, 0.5) probabilities by recurrence, then prefix
+        # sums, so P(X <= j) is O(1) for every j.
+        pmf = [0.0] * (m + 1)
+        pmf[0] = 0.5 ** m
+        for j in range(1, m + 1):
+            pmf[j] = pmf[j - 1] * (m - j + 1) / j
+        cum = []
+        s = 0.0
+        for v in pmf:
+            s += v
+            cum.append(s)
+        # k = b - c has the same parity as m, and p falls as k rises,
+        # so stop once p drops below the published value's rounding
+        # band — no later k can come back into it.
+        k = m % 2
+        while k <= m:
+            j = (m - k) // 2
+            p = min(1.0, 2.0 * cum[j])
+            if p < p_pub - 0.0005:
+                break
+            if abs(p - p_pub) <= 0.0005 and k > 0:
+                if d > 0.001:
+                    n_lo = max(m, math.ceil(k / (d + 0.001) - 1e-9))
+                    n_hi = math.floor(k / (d - 0.001) + 1e-9)
+                else:
+                    n_lo, n_hi = m, n_cap
+                for n in range(n_lo, min(n_hi, n_cap) + 1):
+                    feasible.add(n)
+            k += 2
+    if not feasible:
+        return None
+    return min(feasible), max(feasible), len(feasible)
 
 
 def read_jsonl(path):
@@ -536,7 +592,9 @@ def self_test():
     and citation comparisons, so this test checks internal consistency,
     not exact reproduction:
     - the stated interpretations must follow from the stated p-values;
-    - there must exist a feasible sample size for each p-value;
+    - there must exist a feasible sample size for each p-value, found
+      by exact binomial inversion (see feasible_n_range), not by
+      inverting a chi-square approximation;
     - the recall figures must match integer counts on 1782 questions.
     Returns (findings, failed, warned).
     """
@@ -566,35 +624,50 @@ def self_test():
             })
 
     # EVAL-S3/S4: a feasible sample size must exist for each p-value.
-    # With a difference d on n items, b - c = d*n and chi2 = (b-c)^2/(b+c),
-    # with b + c <= n. That gives a feasible range n in [chi2/d, chi2/d^2].
+    # The inversion is exact: feasible_n_range searches integer paired
+    # counts (b, c) and sample sizes n, scoring every candidate pair
+    # with the exact two-sided binomial p-value — the same exact test
+    # the comparer uses — and a sample size counts as feasible only
+    # when some (b, c) reproduces the stated accuracies and p-value
+    # within their 3-decimal rounding. No chi-square approximation is
+    # used anywhere in this verdict. If no exact inversion exists, the
+    # published p-value is consistent only with the chi-square
+    # approximation, so it was probably computed with one: the finding
+    # warns instead of failing, and the bound it reports is labelled
+    # APPROXIMATE, with the reason, rather than silently using the
+    # approximation.
+    maxima = {}
     for check_id, name, acc_cand, acc_base, p in (
         ("EVAL-S3", "numeric match", 0.925, 0.875, 0.289),
         ("EVAL-S4", "citation", 0.900, 0.825, 0.064),
     ):
         d = acc_cand - acc_base
-        chi2 = p_to_chi2(p)
-        lo_n = chi2 / d
-        hi_n = chi2 / (d * d)
-        if lo_n <= hi_n and hi_n >= 1:
+        result = feasible_n_range(acc_cand, acc_base, p)
+        if result is not None:
+            lo_n, hi_n, count = result
+            maxima[name] = hi_n
             findings.append({
                 "id": check_id,
                 "severity": "PASS",
                 "file": "self-test",
                 "line": 0,
-                "message": f"{name}: the stated accuracies and p-value are feasible on a sample of roughly {max(1, int(lo_n))} to {int(hi_n)} items",
-                "evidence": f"diff {d:.3f}, implied chi2 {chi2:.2f} from p={p}",
+                "message": f"{name}: the stated accuracies and p-value are feasible on a sample of roughly {lo_n} to {hi_n} items",
+                "evidence": f"diff {d:.3f}, exact two-sided binomial p={p} reproduced by integer paired counts; {count} sample sizes in that range work",
                 "remediation": "No action on the figures — but see EVAL-S6: the subset size should be recorded.",
             })
         else:
+            chi2 = p_to_chi2(p)
+            lo_n = chi2 / d
+            hi_n = chi2 / (d * d)
+            maxima[name] = int(hi_n)
             findings.append({
                 "id": check_id,
-                "severity": "FAIL",
+                "severity": "WARN",
                 "file": "self-test",
                 "line": 0,
-                "message": f"{name}: no sample size makes the stated accuracies and p-value consistent",
-                "evidence": f"diff {d:.3f}, implied chi2 {chi2:.2f} from p={p}",
-                "remediation": "Recompute the p-value from the committed per-row files and correct the skill.",
+                "message": f"{name}: no sample size reproduces the stated accuracies and p-value exactly — the published p-value is consistent only with the chi-square approximation, so it was probably computed with one. The bound below is APPROXIMATE, not exact: roughly {max(1, int(lo_n))} to {int(hi_n)} items",
+                "evidence": f"diff {d:.3f}, exact binomial inversion finds no (b, c) and n; chi2 {chi2:.2f} from p={p} by approximation",
+                "remediation": "Recompute the p-value from the committed per-row files with the exact test and publish b and c beside it.",
             })
 
     # EVAL-S5: the recall figures must match integer counts on 1782.
@@ -630,21 +703,20 @@ def self_test():
         })
 
     # EVAL-S6: the subset sizes and the paired counts are not stated.
-    # The feasible ranges above end at about 448 (numeric match) and
-    # about 612 (citation), both far below 1782 — so those two
-    # comparisons cannot have run on the full 1782-question set. Worse,
-    # the paired counts (b and c) behind each p-value were never
-    # published at all, so neither p-value can be recomputed from the
-    # numbers on the page. That is a gap in the skill, not a
-    # contradiction — and the skill now requires b and c beside every
-    # p-value going forward.
+    # The feasible ranges above end at about {maxima} — both far below
+    # 1782 — so those two comparisons cannot have run on the full
+    # 1782-question set. Worse, the paired counts (b and c) behind each
+    # p-value were never published at all, so neither p-value can be
+    # recomputed from the numbers on the page. That is a gap in the
+    # skill, not a contradiction — and the skill now requires b and c
+    # beside every p-value going forward.
     findings.append({
         "id": "EVAL-S6",
         "severity": "WARN",
         "file": "self-test",
         "line": 0,
-        "message": "the skill does not state the sample size or the paired counts (b, c) for the numeric-match and citation comparisons — the p-values were reported without them — and the stated p-values imply they ran on at most about 448 and 612 items, not the full 1782-question set",
-        "evidence": "feasible ranges end at chi2/d^2 for each comparison; no b or c is published anywhere in the repo",
+        "message": f"the skill does not state the sample size or the paired counts (b, c) for the numeric-match and citation comparisons — the p-values were reported without them — and the stated p-values imply they ran on at most {maxima['numeric match']} and {maxima['citation']} items, not the full 1782-question set",
+        "evidence": "feasible ranges end at the exact binomial inversion maxima above; no b or c is published anywhere in the repo",
         "remediation": "Publish the paired counts (b and c) and the set size beside the numeric-match and citation numbers in the skill, as the skill itself now requires. Until then the worked p-values are reported, not recomputable.",
     })
 

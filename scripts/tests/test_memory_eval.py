@@ -705,19 +705,27 @@ class TestAnswerValidity(unittest.TestCase):
         # "10" inside "100" is not the number 10.
         self.assertFalse(memory_eval.answer_matches("100", "10"))
         self.assertTrue(memory_eval.answer_matches("10", "10"))
-        self.assertTrue(
+        # Since v0.10.0 the unit is part of the number: the 10 in
+        # "the dose is 10 mg" carries the unit mg, so a bare
+        # expected "10" does not match it. Write the expected answer
+        # with its unit when the fact carries one.
+        self.assertFalse(
             memory_eval.answer_matches("the dose is 10 mg", "10")
         )
         # A "10" inside a thousands-separated number is not a match.
         self.assertFalse(
             memory_eval.answer_matches("the dose is 10,000 mg", "10")
         )
-        # Decimals agree within 1%: 10.5 matches, 10.7 does not.
+        # Decimals agree within 1%: 10.5 matches, 10.7 does not —
+        # with the same unit on both sides.
         self.assertTrue(
+            memory_eval.answer_matches("the dose is 10.5 mg", "10.5 mg")
+        )
+        self.assertFalse(
             memory_eval.answer_matches("the dose is 10.5 mg", "10.5")
         )
         self.assertFalse(
-            memory_eval.answer_matches("the dose is 10.7 mg", "10.5")
+            memory_eval.answer_matches("the dose is 10.7 mg", "10.5 mg")
         )
         # Units in the expected answer are fine; the number is what
         # must match.
@@ -917,6 +925,60 @@ def _six_failing_multi_doc():
             "split": "train",
         })
     return items
+
+
+class TestSignAndUnits(unittest.TestCase):
+    """Sign and unit are part of the number: +10 does not earn
+    credit for -10, and 10 g does not earn credit for 10 mg.
+    The rules apply identically to both arms — answer_matches is
+    the one shared rule, so a fix here tightens the baseline and
+    the memory model together."""
+
+    def test_sign_is_part_of_the_number(self):
+        # An expected negative matches only a negative.
+        self.assertFalse(memory_eval.answer_matches("10", "-10"))
+        self.assertFalse(memory_eval.answer_matches("+10", "-10"))
+        self.assertTrue(memory_eval.answer_matches("-10", "-10"))
+        # A bare expected number matches the same value with no
+        # sign or an explicit +, but never a negative.
+        self.assertTrue(memory_eval.answer_matches("+10", "10"))
+        self.assertTrue(memory_eval.answer_matches("10", "+10"))
+        self.assertFalse(memory_eval.answer_matches("-10", "10"))
+        self.assertFalse(memory_eval.answer_matches("-10", "+10"))
+
+    def test_unit_must_match_or_convert(self):
+        # Same dimension, wrong value: 10 g is not 10 mg.
+        self.assertFalse(memory_eval.answer_matches("10 g", "10 mg"))
+        self.assertFalse(memory_eval.answer_matches("10 mg", "10 g"))
+        # A defined conversion earns credit at the converted value.
+        self.assertTrue(memory_eval.answer_matches("10000 mg", "10 g"))
+        self.assertTrue(memory_eval.answer_matches("10 g", "10000 mg"))
+        # The wrong converted value does not.
+        self.assertFalse(memory_eval.answer_matches("1000 mg", "10 g"))
+        # Length converts too; a different dimension never does.
+        self.assertTrue(memory_eval.answer_matches("1 km", "1000 m"))
+        self.assertFalse(memory_eval.answer_matches("10 km", "10 m"))
+        # Decimals convert within the 1% tolerance.
+        self.assertTrue(memory_eval.answer_matches("500 ml", "0.5 l"))
+        # % and $ never convert and must match exactly.
+        self.assertFalse(memory_eval.answer_matches("10%", "10"))
+        self.assertTrue(memory_eval.answer_matches("10%", "10%"))
+        self.assertTrue(memory_eval.answer_matches("$10", "$10"))
+        self.assertFalse(memory_eval.answer_matches("10", "$10"))
+
+    def test_unit_expected_or_given_alone_fails(self):
+        # Unit expected, none given — and the reverse.
+        self.assertFalse(memory_eval.answer_matches("10 mg", "10"))
+        self.assertFalse(memory_eval.answer_matches("10", "10 mg"))
+        # An unknown word after the number is prose, not a unit:
+        # a count of 10 patients is still the number 10.
+        self.assertTrue(memory_eval.answer_matches("10 patients", "10"))
+        # But when the expected answer itself names the word, it
+        # is a literal unit and must match word for word.
+        self.assertTrue(
+            memory_eval.answer_matches("10 tablets", "10 tablets")
+        )
+        self.assertFalse(memory_eval.answer_matches("10", "10 tablets"))
 
 
 if __name__ == "__main__":

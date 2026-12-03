@@ -38,7 +38,7 @@ Use this skill whenever the user tests an app before shipping it, in any project
 
 - A web product used on phones still needs interruption coverage, even though it ships no phone app — a phone running a browser is a web platform, not a phone-app platform, so these cases run for web products too and are never skipped as phone checks.
 - Interrupt a save with an incoming call in the mobile browser, and confirm the save is either complete or cleanly rolled back on return, with no lost data.
-- Close the browser tab mid-checkout, reopen it, and confirm the payment provider's records show exactly one charge for the order — the same one-charge rule as the phone checkout, checked in the provider's records, not on the success screen.
+- Close the browser tab after payment submission — after the user has submitted the payment, not before — reopen it, and confirm the payment provider's records show exactly one charge for the order — the same one-charge rule as the phone checkout, checked in the provider's records, not on the success screen. Close it after submission on purpose: an interruption before submission can correctly yield zero charges, so a tab closed earlier proves nothing about the charge.
 - Drop the network on mobile data during a task, and confirm the task either completes when the connection returns or fails with a clear message and no lost or half-written data.
 
 - Run the full flow on a real phone before shipping, and treat emulator only results as untested.

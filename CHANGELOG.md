@@ -5,6 +5,57 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.10.0 — 2026-12-03
+
+The seventh "make it 10" round: the grader's remaining fixes from the
+95.4/100 review (439/460 across all 23 skills, up from 94.1/100).
+
+The highest-priority item in this round is the empty-evaluation release
+gate in rag-quality: when a minimum recall or ranking score is requested,
+the release checker requires at least one scored question — zero scored
+questions cannot satisfy a minimum quality threshold — and prints the
+scored count beside the verdict.
+
+Crash recovery in deterministic-agent-harness now has one outcome: under
+the skill's stated roll-forward policy, a durable reservation with the
+base version still live finishes the approved commit, and the crash test
+crashes immediately after reservation, restarts twice, and verifies one
+live change, one snapshot, and one history entry.
+
+The memory scorer now respects signs and units: the expected sign and
+unit are preserved, permitted conversions are defined, and both valid
+equivalents and wrong answers are tested — +10 no longer earns credit
+for -10, and 10 g no longer earns credit for 10 mg.
+
+Checker output now carries the evidence its verdict depends on: hook
+enforcement reads the recorded decision value, so denied=false does not
+count as a blocked action; cost per success prints measured and assumed
+completions separately; and the RAG comparison attaches the paired
+outcomes and run identifier, or labels the figures illustrative.
+
+The eval-check self-test now inverts published figures with the exact
+binomial computation instead of the chi-square approximation: for a
+published p-value it searches integer paired counts (b, c) and sample
+sizes, computing the exact two-sided binomial p-value for each candidate
+pair. The SovereignFin-3M bounds move to 79–489 items (numeric match)
+and 119–648 items (citation), from the approximation's 22–450 and
+46–610. Where no exact inversion exists, the self-test labels the bound
+approximate and says why, instead of silently using the approximation.
+
+Nine more skill fixes: the spending ceiling reserves the next call's
+maximum possible cost, and the run stops before a call the remaining
+budget cannot cover at its maximum; passwordless products skip the
+password-specific checklist items with the skip stated in writing;
+the loop's rerun size and promotion threshold are set before the
+round's scores are seen; the mcp-code-mode template now includes the
+authorization comparison as its eighth step; the "nothing else changed"
+claim needs at least three unchanged controls across different triples;
+the replay's original outcome comes from the release record through the
+authorised channel for reviewers; the interrupted-checkout example closes
+the browser tab after payment submission, not before; and the IDOR
+console test now demonstrates write and delete with their own evidence,
+so the text no longer claims coverage the example never shows.
+
 ## 0.9.0 — 2026-12-03
 
 The sixth "make it 10" round: the grader's remaining fixes from the

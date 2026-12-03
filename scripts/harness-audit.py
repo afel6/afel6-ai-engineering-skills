@@ -203,8 +203,24 @@ def load_na_markings(root):
 # Words that mark an explicit decision outcome: the hook denied, refused,
 # blocked or rejected an action. Read only after the hook ID is masked out
 # of the line, so a denial word inside the hook's own name ("deny" in
-# "deny-write-prod") can never satisfy the outcome search.
+# "deny-write-prod") can never satisfy the outcome search. A word alone is
+# not enough: the checker reads the RECORDED DECISION VALUE. A denial key
+# carrying an explicit false value ("denied=false", "denied": false) says
+# the action was NOT denied, so it is not evidence that it was blocked —
+# only an explicit positive decision counts.
 DECISION_RE = re.compile(r"\b(denied|deny|denying|blocked|refused|rejected)\b", re.IGNORECASE)
+# A denial key with an explicit false value: the record says the action
+# was not denied. Matches "denied=false", "denied: false", '"denied": false',
+# "blocked = no" and the like. A line carrying one of these is not a
+# denial, whatever other denial words it contains.
+DECISION_FALSE_RE = re.compile(
+    r"\b(denied|deny|blocked|refused|rejected)\b[\"']?\s*[:=]\s*[\"']?(false|no|0)\b",
+    re.IGNORECASE)
+# A denial key with an explicit true value: the record says the action
+# was denied. Matches "denied=true", '"denied": true' and the like.
+DECISION_TRUE_RE = re.compile(
+    r"\b(denied|deny|blocked|refused|rejected)\b[\"']?\s*[:=]\s*[\"']?(true|yes|1)\b",
+    re.IGNORECASE)
 # Words that mark a startup/registration record, not a decision: the hook
 # was being set up, not deciding. A line whose first verb is one of these
 # is a startup record and earns no enforcement credit.
@@ -268,7 +284,18 @@ def _is_decision_event(line):
     caller masks the hook ID out of the line first, so a denial word
     inside the hook's own name ("deny" in "deny-write-prod") can never
     satisfy the outcome search.
+
+    The outcome is read as a RECORDED DECISION VALUE, not just a word:
+    a line recording "denied=false" contains the word "denied" but the
+    value says the action was NOT denied, so it is not evidence that it
+    was blocked. A line recording "denied=true" is an explicit positive
+    decision and counts. With no explicit value, a denial word with no
+    earlier registration verb counts, as before.
     """
+    if DECISION_FALSE_RE.search(line):
+        return False
+    if DECISION_TRUE_RE.search(line):
+        return True
     decision = DECISION_RE.search(line)
     if decision is None:
         return False
@@ -289,9 +316,12 @@ def _log_event_ties_denial(content, hook_id):
     word that happens to appear in the hook's name or in a startup
     record: a line such as "hook deny-write-prod registered" names the
     hook and contains the word "deny" inside its name, but no denial
-    ever happened, so it earns no credit. The hook ID is masked out of
-    the line before the outcome is read, and a line whose first verb is
-    a registration verb is a startup record, not a decision.
+    ever happened, so it earns no credit. The outcome is read as a
+    recorded decision value, not just a word: a line recording
+    "denied=false" contains the word "denied" but the value says the
+    action was not denied, so it earns no credit either. The hook ID is
+    masked out of the line before the outcome is read, and a line whose
+    first verb is a registration verb is a startup record, not a decision.
     """
     field_re = _hook_id_field_re(hook_id)
     for line in content.splitlines():

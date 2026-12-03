@@ -53,7 +53,7 @@ from the repo root with `python3 -m unittest discover -s scripts/tests
 
 - `test_audit_vibecode.py` — 16 tests for `audit-vibecode.py`.
 - `test_memory_eval.py` — 3 tests for `memory-eval.py`.
-- `test_rag_eval.py` — 11 tests for `rag-eval.py`.
+- `test_rag_eval.py` — 17 tests for `rag-eval.py`.
 - `test_eval_check.py` — 13 tests for `eval-check.py`.
 - `test_harness_audit.py` — 11 tests for `harness-audit.py`.
 - `test_airgap_check.py` — 13 tests for `airgap-check.py`.

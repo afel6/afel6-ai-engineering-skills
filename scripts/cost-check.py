@@ -294,11 +294,14 @@ def aggregate(rows, prices, free_models):
     Only a boolean true counts: null, the string "false", or a number is
     invalid and the row is skipped before it reaches this count (see
     recompute), so the denominator can never be inflated by rows whose
-    completion status is not actually recorded.
-    Cost per completed task divides the total cost of EVERY row — a
-    failed invocation still cost money — by the number of completed
-    rows. That is the number a saving is judged on: a cheaper total
-    that completes fewer tasks is not a saving.
+    completion status is not actually recorded. The count is split so
+    the report can show it honestly: "completed_measured" counts rows
+    with an explicit boolean true, "completed_assumed" counts rows with
+    the field missing, counted as successes only by the
+    backwards-compatibility rule. Cost per completed task divides the
+    total cost of EVERY row — a failed invocation still cost money — by
+    the number of completed rows. That is the number a saving is judged
+    on: a cheaper total that completes fewer tasks is not a saving.
 
     Totals here are RECOMPUTED costs, not the costs the log reports:
     total_cost sums what each row should have cost from its token
@@ -311,6 +314,8 @@ def aggregate(rows, prices, free_models):
     total_in = total_cached = total_out = 0.0
     rows_ok = 0
     completed = 0
+    completed_measured = 0
+    completed_assumed = 0
     for row in rows:
         expected, problems = recompute(row, prices, free_models)
         if expected is None:
@@ -318,6 +323,10 @@ def aggregate(rows, prices, free_models):
         rows_ok += 1
         if row.get("completed", True) is True:
             completed += 1
+            if "completed" in row:
+                completed_measured += 1
+            else:
+                completed_assumed += 1
         total_cost += expected
         total_in += float(row["input_tokens"])
         total_cached += float(row.get("cached_input_tokens") or 0)
@@ -327,6 +336,8 @@ def aggregate(rows, prices, free_models):
     return {
         "rows": rows_ok,
         "completed": completed,
+        "completed_measured": completed_measured,
+        "completed_assumed": completed_assumed,
         "cost": total_cost,
         "cost_per_completed": (total_cost / completed) if completed else None,
         "input_tokens": total_in,
@@ -427,6 +438,10 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
         "saving": saving,
         "saving_pct": (saving / before["cost"] * 100.0) if before["cost"] else 0.0,
         "before_completed": before["completed"], "after_completed": after["completed"],
+        "before_completed_measured": before["completed_measured"],
+        "before_completed_assumed": before["completed_assumed"],
+        "after_completed_measured": after["completed_measured"],
+        "after_completed_assumed": after["completed_assumed"],
         "cost_per_completed_before": cpc_before,
         "cost_per_completed_after": cpc_after,
         "saving_per_completed_task": saving_per_task,
@@ -650,6 +665,13 @@ def main(argv=None):
                                    args.method, args.before, args.after)
         findings.extend(f)
 
+    # Totals for the single-log scan, so the cost-per-success figure
+    # carries its denominator: measured completions (explicit boolean
+    # true) and assumed completions (field missing, counted as successes
+    # only by the backwards-compatibility rule) are printed separately,
+    # never folded into one number.
+    totals = aggregate(all_rows, prices, free_models) if all_rows else None
+
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
     total_cost = sum(v["cost"] for v in by_task.values())
@@ -661,6 +683,10 @@ def main(argv=None):
             "rows_checked": checked,
             "rows_skipped": skipped,
             "total_cost": total_cost,
+            "completed": totals["completed"] if totals else 0,
+            "completed_measured": totals["completed_measured"] if totals else 0,
+            "completed_assumed": totals["completed_assumed"] if totals else 0,
+            "cost_per_completed": totals["cost_per_completed"] if totals else None,
             "by_task": by_task,
             "by_model": by_model,
             "top_drivers": [{"task": k, **v} for k, v in top_drivers],
@@ -693,8 +719,18 @@ def main(argv=None):
               f"{savings['cost_per_completed_after']:.2f} "
               f"({savings['saving_per_completed_task']:+.2f} per task, "
               f"{savings['before_completed']} -> {savings['after_completed']} completed tasks)")
+        print(f"Completed tasks: before {savings['before_completed_measured']} measured + "
+              f"{savings['before_completed_assumed']} assumed, after "
+              f"{savings['after_completed_measured']} measured + "
+              f"{savings['after_completed_assumed']} assumed (missing field)")
         changed = [k for k, v in savings["changed"].items() if v]
         print("Steps whose inputs changed: " + (", ".join(changed) if changed else "none"))
+    if totals is not None:
+        cpc = totals["cost_per_completed"]
+        cpc_text = f"{cpc:.2f}" if cpc is not None else "cannot be computed (no completed tasks)"
+        print(f"Cost per completed task: {cpc_text} "
+              f"(completed: {totals['completed_measured']} measured + "
+              f"{totals['completed_assumed']} assumed (missing field))")
     print(f"\nChecked {checked} rows ({skipped} skipped), total cost {total_cost:.2f}.")
     print(f"{failed} failed, {warned} warnings.")
     print("A passing run means only that the arithmetic in these logs checks out")

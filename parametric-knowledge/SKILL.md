@@ -71,6 +71,14 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
   query latency as before. A second question about an unchanged triple,
   "Where is Clinic B?", still returns "Rovaniemi", which is the check
   that the update did not disturb what it should not have touched.
+- One unchanged control is not enough for the claim that nothing else
+  changed: check at least three unchanged answers, each about a
+  different triple and covering a different part of the graph — the
+  location of a clinic, the doctor's workplace, what a drug treats —
+  so a single lucky answer cannot carry the claim. The fixture test's
+  one control ("Where is Clinic B?") is a smoke check, not the full
+  claim; run the full set of controls before you claim nothing else
+  changed.
 - Run the trial yourself from the reproducible fixture: parametric-knowledge/trial-fixture.json holds the eight triples and the update, and scripts/tests/test_parametric_fixture.py applies the update and asserts seven triples unchanged, one replaced, and the new triple present. Run it with `python3 -m unittest discover -s scripts/tests` from the repo root. If the fixture and the skill ever disagree, the fixture is the record — fix the skill, not the fixture.
 - The fixture test goes further than the graph edit: it encodes the snapshot with a stub encoder, answers "Which clinic stocks Cardionex?" before the update (Clinic B) and after it (Clinic C), and confirms "Where is Clinic B?" still returns "Rovaniemi". The encoder in the test is a stand-in — a dictionary lookup standing in for a real encoder — because the test is about the pipeline (update, encode, answer), not about a real model. What it proves is the update workflow: the update changes what the system answers, and nothing else. It does not prove a real encoder behaves this way, and it does not prove adoption: adoption still requires the same trial run with the intended encoder, and the adoption claim is only proven when that trial is repeated with the intended encoder and the answer changes. Run the same trial with your intended encoder before you commit, because a stub that answers from a dictionary cannot tell you whether a real encoder adopts the update.
 - Report encoding resources separately from query resources, because

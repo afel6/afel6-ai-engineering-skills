@@ -122,7 +122,9 @@ From Walaa's video about apps leaking other people's data. This is a detection t
 
 - Log in as User A, open DevTools, and paste this in the console, asking the AI for a snippet for your own endpoint: `fetch('/api/invoices/2').then(async r => console.log(r.status, await r.json()))`
 - If it returns 200 with another user's data, the app leaks. In her demo the console returned `200` with another user's invoice, requested by user-a.
-- The manual test — changing /api/invoices/1 to /api/invoices/2 in the address bar — is not enough. It only covers GET, and you have to change the ID by hand every time. The console test also reaches POST and DELETE.
+- Test a write the same way: `fetch('/api/invoices', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tenant: 'tenant-b', amount: 1})}).then(async r => console.log(r.status, await r.json()))` — if it returns 201 with an invoice created under another tenant, the app leaks writes, and the evidence is the created record, not just the status.
+- Test a delete the same way: `fetch('/api/invoices/2', {method: 'DELETE'}).then(async r => console.log(r.status))` and then read the invoice back — if the delete succeeds and the invoice is gone, the app leaks deletes, and the evidence is the missing record on the read-back, not just the delete status.
+- The manual test — changing /api/invoices/1 to /api/invoices/2 in the address bar — is not enough. It only covers GET, and you have to change the ID by hand every time. The console test reaches POST and DELETE too, through the two tests above, each with its own evidence.
 - Take a screenshot and ask the AI for a "Browser Console Test" to test the leak across users, and test the process manually too.
 
 ## How to run the audit

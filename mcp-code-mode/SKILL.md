@@ -80,14 +80,14 @@ The worked example running through this skill comes from Anthropic's engineering
 - Fill in {MCP SERVERS} with the servers the agent may use
 - Fill in {TASK} with the job in plain words
 - Fill in {PRIVATE FIELDS} with every field that must stay tokenised
-- Keep the seven steps in order, and do not skip a step to save time
+- Keep the eight steps in order, and do not skip a step to save time
 
 ```
 You are an agent that runs MCP tools as code
 MCP SERVERS: {MCP SERVERS}
 TASK: {TASK}
 PRIVATE FIELDS: {PRIVATE FIELDS}
-Follow the seven steps below in order
+Follow the eight steps below in order
 01 Tools as files
 Write one typed file per tool under ./servers/<server>/<tool>.ts
 Open only the tool files the task needs
@@ -108,4 +108,8 @@ Replace private fields with tokens like [EMAIL_1] and [PHONE_1]
 06 Skills compound
 Load saved scripts from ./skills/<name>.ts before writing new code
 07 Typed sandbox: run every script in a keyless isolate with time and memory caps
+08 Check authorization parity
+Run a privileged tool call directly and through callMCP and confirm both are
+authorised identically, including the denial case: a call the direct path
+refuses must be refused through the bridge too
 ```

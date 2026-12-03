@@ -10,6 +10,7 @@ not claim — a test that cannot tell a real improvement from noise cannot
 be trusted as a CI gate.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -19,6 +20,15 @@ import unittest
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "eval-check.py")
 SCRIPT = os.path.normpath(SCRIPT)
+
+
+def load_script_module():
+    """Load eval-check.py as a module, so the inversion and the test
+    can be checked directly instead of only through the CLI."""
+    spec = importlib.util.spec_from_file_location("eval_check", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def make_run(a, b, c, d):
@@ -249,6 +259,40 @@ class TestSelfTest(unittest.TestCase):
         code, out, _ = run_self_test(args=["--strict"])
         self.assertEqual(code, 1, out)
         self.assertIn("EVAL-S6", out)
+
+    def test_self_test_bounds_come_from_exact_inversion(self):
+        # The S3/S4 bounds must be the exact binomial inversion, not
+        # the old chi-square approximation (which gave roughly 22 to
+        # 450 and 46 to 610). The exact ranges are narrower at the
+        # bottom and wider at the top.
+        code, out, _ = run_self_test()
+        self.assertEqual(code, 0, out)
+        self.assertIn("79 to 489", out)
+        self.assertIn("119 to 648", out)
+        self.assertIn("exact two-sided binomial", out)
+
+    def test_exact_inversion_ranges(self):
+        # Direct check of the inversion the self-test uses: the
+        # published figures are feasible, with these exact ranges.
+        mod = load_script_module()
+        self.assertEqual(mod.feasible_n_range(0.925, 0.875, 0.289), (79, 489, 95))
+        self.assertEqual(mod.feasible_n_range(0.900, 0.825, 0.064), (119, 648, 313))
+
+    def test_exact_inversion_no_solution(self):
+        # A difference of 0.30 with p=0.289 has no exact inversion:
+        # no integer paired counts reproduce both numbers.
+        mod = load_script_module()
+        self.assertIsNone(mod.feasible_n_range(0.65, 0.35, 0.289))
+
+    def test_balanced_case_exact_not_approximation(self):
+        # The case where the two disagree: one gain and one loss.
+        # The continuity-corrected chi-square approximation gives
+        # about 0.48; the exact two-sided test gives 1.0. The checker
+        # must use the exact value.
+        mod = load_script_module()
+        self.assertAlmostEqual(mod.chi2_to_p(0.5), 0.4795, places=3)
+        _, p, _ = mod.mcnemar(1, 1)
+        self.assertEqual(p, 1.0)
 
 
 class TestStrictlyWorse(unittest.TestCase):

@@ -97,6 +97,59 @@ class TestRowVerification(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class TestCompletionSplit(unittest.TestCase):
+    """The cost-per-success figure must carry its denominator: measured
+    completions (explicit boolean true) and assumed completions (field
+    missing) are printed separately, in text and JSON, never folded
+    into one unexplained number."""
+
+    def _rows(self):
+        base = {"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        measured = [dict(base, completed=True), dict(base, completed=True)]
+        assumed = [dict(base)]  # no completed field
+        return measured + assumed
+
+    def test_text_report_prints_measured_and_assumed_separately(self):
+        code, out = run_cost({"costs.json": self._rows()}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("completed: 2 measured + 1 assumed (missing field)", out)
+        self.assertIn("Cost per completed task: 3.50", out)
+
+    def test_json_report_carries_measured_and_assumed_under_own_keys(self):
+        code, out = run_cost({"costs.json": self._rows()},
+                             args=["costs.json", "--json"])
+        data = json.loads(out)
+        self.assertEqual(data["completed_measured"], 2)
+        self.assertEqual(data["completed_assumed"], 1)
+        self.assertEqual(data["completed"], 3)
+        self.assertAlmostEqual(data["cost_per_completed"], 3.5)
+
+    def test_no_missing_field_rows_still_prints_assumed_zero(self):
+        rows = [dict(r, completed=True) for r in self._rows()[:2]]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("completed: 2 measured + 0 assumed (missing field)", out)
+        code, out = run_cost({"costs.json": rows}, args=["costs.json", "--json"])
+        data = json.loads(out)
+        self.assertEqual(data["completed_assumed"], 0)
+        self.assertEqual(data["completed_measured"], 2)
+
+    def test_savings_summary_carries_the_split_for_both_logs(self):
+        # Before: 2 measured + 1 assumed. After: same rows, same
+        # prices, so no saving — but the split must still be reported.
+        code, out = run_cost(
+            {"before.json": self._rows(), "after.json": self._rows()},
+            args=["--before", "before.json", "--after", "after.json", "--json"],
+        )
+        data = json.loads(out)
+        savings = data["savings"]
+        self.assertEqual(savings["before_completed_measured"], 2)
+        self.assertEqual(savings["before_completed_assumed"], 1)
+        self.assertEqual(savings["after_completed_measured"], 2)
+        self.assertEqual(savings["after_completed_assumed"], 1)
+
+
 class TestSelfTest(unittest.TestCase):
     def test_self_test_asserts_1680(self):
         # The worked example used to assert 1,950. That figure was

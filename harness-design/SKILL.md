@@ -47,7 +47,7 @@ The worked example running through this skill comes from the November 2026 harne
 ## Run the loop to the end
 
 - Repeat fail, fix, and retest until the sprint passes its contract, or until the three-attempt cap is hit and the sprint goes to a blocked handoff
-- Set a whole-run spending ceiling before the run starts, in the harness inputs beside the quality bar, for teams working under a fixed budget. Check the spend against it before each sprint starts: if the next sprint would take the run past the ceiling, stop the run there and hand off with what was spent, what remains unspent, and which features were not built — the run does not start a sprint it cannot afford to finish. Check it again during a sprint, when the sprint's spend crosses a threshold such as halfway through the sprint's budget: if the ceiling would be exceeded mid-sprint, stop the run there and hand off the same way, instead of letting the sprint run to the end and discovering the overrun afterwards.
+- Set a whole-run spending ceiling before the run starts, in the harness inputs beside the quality bar, for teams working under a fixed budget. Check the spend against it before each sprint starts: if the next sprint would take the run past the ceiling, stop the run there and hand off with what was spent, what remains unspent, and which features were not built — the run does not start a sprint it cannot afford to finish. Check it again during a sprint, when the sprint's spend crosses a threshold such as halfway through the sprint's budget: if the ceiling would be exceeded mid-sprint, stop the run there and hand off the same way, instead of letting the sprint run to the end and discovering the overrun afterwards. Reserve the next call's possible cost as well, whenever you check the ceiling: subtract the next call's maximum possible cost, not its expected cost, from the remaining budget — if the ceiling minus the spend so far is smaller than the next call's possible cost, stop before making that call and hand off, because the call itself could take the run past the ceiling.
 - Update progress.md after every sprint, with what passed and what is left
 - Report cost and time at the end of the run
 - Note the cost the note reports for harness v2, $124.70 and 3 hr 14 min, and treat it as an example, not as a budget
@@ -97,5 +97,7 @@ the sprint back to a human with the evaluator's objections, the attempts
 spent and the last failing evidence. Never lower the bar to pass a sprint.
 Set a whole-run spending ceiling before the run starts and check it before
 each sprint and again mid-sprint when the sprint's spend crosses a threshold;
-stop and hand off when the ceiling would be exceeded.
+stop and hand off when the ceiling would be exceeded. Reserve the next call's
+maximum possible cost when you check, and stop before a call the remaining
+budget cannot cover at its maximum.
 ```

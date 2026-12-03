@@ -296,6 +296,32 @@ class TestHookEvidence(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
 
+    def test_log_recording_denied_false_not_credited(self):
+        # A log line recording denied=false contains the word "denied"
+        # but the recorded value says the action was NOT denied, so it
+        # is not evidence that the action was blocked.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = DENY_WRITE_PROD_SETTINGS
+        files[".claude/hooks.log"] = (
+            '2026-12-03T10:00:00Z hook deny-write-prod {"denied": false, "action": "write"}\n'
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_log_recording_denied_true_credited(self):
+        # The same shape, but the recorded value says the action was
+        # denied: an explicit positive decision counts.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = DENY_WRITE_PROD_SETTINGS
+        files[".claude/hooks.log"] = (
+            '2026-12-03T10:00:00Z hook deny-write-prod {"denied": true, "action": "write"}\n'
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
     def test_result_with_test_id_and_hook_id_from_different_cases_not_credited(self):
         # The test ID and the hook ID come from different cases: the deny
         # test passed but only mentions the hook being loaded, and the

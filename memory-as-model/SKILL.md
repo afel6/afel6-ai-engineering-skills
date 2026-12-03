@@ -101,12 +101,35 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   no memory, and it does not pretend otherwise.
 - Score numbers as numbers, not substrings, because the shared rule
   applies to both arms and a loose rule flatters both systems equally
-  badly. An expected answer of "10" fails against an output of "100"
-  and passes against "the dose is 10 mg": a number inside a longer
-  number is not a match, and a "10" inside "10,000" is not a match
-  either. Integers must be exactly equal; decimals agree within 1%.
-  The substring rule stays for names and places, where verbatim
-  containment is the right test.
+  badly. An expected answer of "10" fails against an output of "100":
+  a number inside a longer number is not a match, and a "10" inside
+  "10,000" is not a match either. Integers must be exactly equal;
+  decimals agree within 1%. The substring rule stays for names and
+  places, where verbatim containment is the right test.
+- The sign is part of the number. An expected answer of "-10" matches
+  only a negative number: "+10" does not earn credit for "-10", and a
+  bare "10" never matches "-10". A bare expected number matches the
+  same value with no sign or an explicit "+".
+- The unit is part of the number. The output's number must carry the
+  same unit, or an equivalent under a defined conversion. The closed
+  conversion list is: mass in mg, g, kg; length in mm, cm, m, km;
+  volume in ml, l — each converting by the stated factors (1000
+  within mass and volume; 10, 100, and 1000 within length). "%" and
+  "$" never convert and must match exactly, and a unit outside the
+  list must match word for word. So "10 g" does not earn credit for
+  "10 mg" and "10 mg" does not earn credit for "10 g" — a thousandfold
+  error is a wrong answer, not a match. But "10,000 mg" does earn
+  credit for "10 g", because the conversion is defined. A number with
+  no unit matches only a number with no recognised unit: "10" fails
+  against "the dose is 10 mg". An unknown word after a number is
+  prose, not a unit — "10 patients" still matches "10". The scorer
+  does not understand numbers written as words ("ten"), compound
+  units ("mg/dL"), or units outside the list.
+- Write the expected answer with its unit when the fact carries one.
+  If the fact says "the dose is 10 mg", the expected answer must be
+  "10 mg", not "10" — a bare expected answer cannot match a number
+  that carries a unit, so the question would score 0 by construction
+  no matter what either system retrieves.
 - Score a negated answer as wrong, even when the expected text appears
   in it. "not 10" fails for an expected answer of "10", and "it is not
   Cardionex" fails for "Cardionex": the scorer looks for not, no,
@@ -123,8 +146,8 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   split, with the language model frozen. Score it on the same frozen
   questions with the same three results, defined exactly as for the
   baseline: answer correctness is the shared rule applied to the
-  model's answer (numbers match as numbers, a negated answer does not
-  match); source coverage is every supporting document named
+  model's answer (numbers match as numbers with their sign and unit,
+  a negated answer does not match); source coverage is every supporting document named
   by the question cited with the answer; joint success is both
   together. A verbatim match alone is NOT evidence that both sources
   support the answer: a model can repeat a composite answer it

@@ -12,6 +12,8 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Put CAPTCHA on signup, not just on login — only if the product has public signup. Public signup means anyone on the internet can create an account; accounts created only by an admin or by invitation do not need CAPTCHA, because there is no public form for a bot to flood.
 
+- Skip the password-specific items for a passwordless product. A product with no passwords at all — magic links, single sign-on only, or passkeys only — skips the leaked-password check and the minimum password length, and its launch-night session test uses the logout variant only, not the password-change variant. State which items were skipped and why beside the checklist, so a passwordless product is not marked down for having no password reset flow. Skipping is not waiving: it needs no approver, only the reason written down.
+
 - Log users out automatically after a set number of days — only if the product has user sessions.
 
 ## Abuse and fraud
@@ -72,7 +74,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Tick every item, or record a written reason and an approver for each waiver.
 
-- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has public signup. Accounts created only by an admin or by invitation skip the CAPTCHA part of this check, because there is no public signup form to test — but they still need the session tests: login, logout, session expiry, and presenting an old session after logout or a password change and confirming it is refused. Skipping CAPTCHA is not skipping session tests.
+- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has public signup. Accounts created only by an admin or by invitation skip the CAPTCHA part of this check, because there is no public signup form to test — but they still need the session tests: login, logout, session expiry, and presenting an old session after logout or a password change and confirming it is refused. Skipping CAPTCHA is not skipping session tests. A passwordless product tests the logout variant only, since it has no password to change.
 
 - Test a payment end to end with the fraud checks on, and confirm a bad card is refused — only if the product takes payments.
 

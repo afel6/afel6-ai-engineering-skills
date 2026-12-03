@@ -30,8 +30,8 @@ alphanumeric words, stopwords dropped), and take the top-k facts. The
 baseline's output is those top-k facts joined together. One shared rule
 scores the final answer for both systems (see answer_matches): the
 expected answer, normalised, appears verbatim in the output — with
-numbers matched as numbers, not substrings, and negated answers
-scored as wrong. Top-1 accuracy scores the same rule against the top
+numbers matched as numbers with their sign and unit, not substrings,
+and negated answers scored as wrong. Top-1 accuracy scores the same rule against the top
 fact alone, so a multi-document question fails at top-1 by construction.
 
 One scoring rule, three results, for BOTH systems. Every question,
@@ -118,32 +118,85 @@ def normalize(text):
 # 10, and "100" is the number 100, not a "10" with a spare digit. A
 # comma followed by a space is prose punctuation, not a separator:
 # "10, not 20" still contains the number 10.
-NUMBER_RE = re.compile(r"(?<![\d,])-?\d+(?:\.\d+)?(?!\d)(?!,[\d])")
-# A numeric expected answer: one number with optional unit words after
-# it — "10", "10 mg", "10.5". Two numbers, a range, or a sentence is
-# not numeric, and the substring rule applies to it instead.
+#
+# A number carries a sign and a unit. The sign is an explicit + or -
+# before the number (a bare number has no sign). The unit is a $ before
+# the number, or the word after it — "10 mg", "10%", "$10". Only the
+# units in the closed lists below are recognised as units: a word the
+# scorer does not know ("patients", "tablets") is prose, not a unit,
+# so a number followed by it is a bare number — except when the
+# expected answer itself names that word, when it must match
+# literally (see _number_matches).
+UNIT_FACTORS = {
+    # dimension: {unit: value of one unit in the dimension's base unit}
+    "mass": {"mg": 0.001, "g": 1.0, "kg": 1000.0},
+    "length": {"mm": 0.001, "cm": 0.01, "m": 1.0, "km": 1000.0},
+    "volume": {"ml": 0.001, "l": 1.0},
+}
+UNIT_TO_DIMENSION = {
+    unit: dimension
+    for dimension, units in UNIT_FACTORS.items()
+    for unit in units
+}
+# Units the scorer recognises but never converts: a value must match
+# in the same unit, and $ never converts to anything else.
+UNCONVERTIBLE_UNITS = {"%", "$"}
+KNOWN_UNITS = set(UNIT_TO_DIMENSION) | UNCONVERTIBLE_UNITS
+# A number in output text: optional $ prefix, optional sign, the
+# number itself, and the word after it (its candidate unit).
+OUTPUT_NUMBER_RE = re.compile(
+    r"(?<![\d,])([$])?\s*([+-]?)\s*(\d+(?:\.\d+)?)(?!\d)(?!,[\d])(?:\s*([a-z%]+))?",
+    re.IGNORECASE,
+)
+# A numeric expected answer: one number with an optional $ prefix,
+# an optional sign, and an optional unit after it — "10", "-10",
+# "+10", "10 mg", "10.5", "$10", "10%". Two numbers, a range, or a
+# sentence is not numeric, and the substring rule applies to it
+# instead.
 NUMERIC_ANSWER_RE = re.compile(
-    r"^\s*[+-]?(\d+(?:\.\d+)?)(?:\s*[a-z%]+)?\s*$", re.IGNORECASE
+    r"^\s*([$])?\s*([+-])?\s*(\d+(?:\.\d+)?)\s*([a-z%]+)?\s*$",
+    re.IGNORECASE,
 )
 NEGATION_WORDS = {"not", "no", "never"}
 CLAUSE_SPLIT_RE = re.compile(r"[.!?;,\n:]+")
 
 
-def _numeric_value(text):
-    """The number an answer is, or None.
+def _parse_expected_number(text):
+    """(value, sign, unit) for a numeric expected answer, or None.
 
-    An answer is numeric when it is one number with optional unit
-    words after it. Thousands separators are not understood: "10,000"
-    is neither the number 10 nor the number 10000 here, and an answer
-    written out as words ("ten") is not numeric either.
+    "10" is (10.0, None, None); "-10" is (10.0, "-", None);
+    "+10" is (10.0, "+", None); "10 mg" is (10.0, None, "mg");
+    "$10" is (10.0, None, "$"). Thousands separators are not
+    understood: "10,000" is neither the number 10 nor the number
+    10000 here, and an answer written out as words ("ten") is not
+    numeric either. A trailing word the scorer does not know
+    ("tablets") is kept as a literal unit: it must match exactly,
+    it never converts. A $ prefix is the unit; a word after a $
+    number is ignored.
     """
     match = NUMERIC_ANSWER_RE.match(text)
-    return float(match.group(1)) if match else None
+    if not match:
+        return None
+    prefix, sign, digits, word = match.groups()
+    unit = prefix or (word.lower() if word else None)
+    return {"value": float(digits), "sign": sign or None, "unit": unit}
 
 
 def _extract_numbers(text):
-    """Every number in the text, as floats."""
-    return [float(m.group(0)) for m in NUMBER_RE.finditer(text)]
+    """Every number in the text, as (value, sign, unit) dicts.
+
+    Sign is "-", "+", or None; unit is the $ prefix, the word after
+    the number, or None. A word the scorer does not know is still
+    returned as the unit — _number_matches decides whether it counts.
+    """
+    found = []
+    for match in OUTPUT_NUMBER_RE.finditer(text):
+        prefix, sign, digits, word = match.groups()
+        unit = prefix or (word.lower() if word else None)
+        found.append(
+            {"value": float(digits), "sign": sign or None, "unit": unit}
+        )
+    return found
 
 
 def _numbers_equal(found, expected):
@@ -158,6 +211,54 @@ def _numbers_equal(found, expected):
     return abs(found - expected) <= 0.01 * abs(expected)
 
 
+def _number_matches(found, expected):
+    """True when one output number matches the expected number.
+
+    Sign first: an expected negative matches only a negative number;
+    an expected positive or bare number never matches a negative one.
+    A bare expected number matches the same value with no sign or an
+    explicit +.
+
+    Then the unit. A bare expected number matches only a number
+    carrying no recognised unit — an unknown word after the number
+    is prose, not a unit, so "10 patients" still matches "10".
+    A unit the scorer knows converts only inside its own dimension:
+    "10000 mg" matches "10 g", "10 g" does not match "10 mg".
+    "%" and "$" never convert and must match exactly. A unit the
+    scorer does not know must match word for word. The value is
+    compared by _numbers_equal after any conversion (rounded to 9
+    decimals first, so float noise from the conversion cannot fail
+    an exact integer).
+    """
+    if expected["sign"] == "-":
+        if found["sign"] != "-":
+            return False
+    elif found["sign"] == "-":
+        return False
+    expected_unit = expected["unit"]
+    found_unit = found["unit"]
+    if expected_unit is None:
+        if found_unit in KNOWN_UNITS:
+            return False
+        return _numbers_equal(found["value"], expected["value"])
+    if found_unit is None:
+        return False
+    expected_dim = UNIT_TO_DIMENSION.get(expected_unit)
+    found_dim = UNIT_TO_DIMENSION.get(found_unit)
+    if expected_dim is not None and found_dim is not None:
+        if expected_dim != found_dim:
+            return False
+        converted = (
+            found["value"]
+            * UNIT_FACTORS[found_dim][found_unit]
+            / UNIT_FACTORS[expected_dim][expected_unit]
+        )
+        return _numbers_equal(round(converted, 9), expected["value"])
+    if expected_unit != found_unit:
+        return False
+    return _numbers_equal(found["value"], expected["value"])
+
+
 def _clause_is_negated(clause, words, check_contraction):
     """True when the clause contains a negation word as a whole
     token, or a contraction ending in n't."""
@@ -167,17 +268,18 @@ def _clause_is_negated(clause, words, check_contraction):
     return bool(words & set(TOKEN_RE.findall(text)))
 
 
-def _match_clauses(output, expected_answer, expected_num):
+def _match_clauses(output, expected_answer, expected):
     """The clauses of the output that contain the match: a number
-    equal to the expected one (numeric rule) or the expected answer
-    verbatim (substring rule). Empty when the match spans a clause
-    boundary, as a two-part answer split by a comma does."""
+    matching the expected one (sign, unit, and value — see
+    _number_matches) or the expected answer verbatim (substring
+    rule). Empty when the match spans a clause boundary, as a
+    two-part answer split by a comma does."""
     clauses = CLAUSE_SPLIT_RE.split(output)
     matched = []
-    if expected_num is not None:
+    if expected is not None:
         for clause in clauses:
             if any(
-                _numbers_equal(n, expected_num)
+                _number_matches(n, expected)
                 for n in _extract_numbers(clause)
             ):
                 matched.append(clause)
@@ -189,7 +291,7 @@ def _match_clauses(output, expected_answer, expected_num):
     return matched
 
 
-def _is_negated(output, expected_answer, expected_num):
+def _is_negated(output, expected_answer, expected):
     """True when the match is negated: every clause containing it
     carries a negation word (not, no, never, n't). A match in a clean
     clause passes even when another clause negates the same words —
@@ -204,7 +306,7 @@ def _is_negated(output, expected_answer, expected_num):
     negation belongs to the 20, not the 10."""
     words = NEGATION_WORDS - set(TOKEN_RE.findall(expected_answer.lower()))
     check_contraction = "n't" not in expected_answer.lower()
-    clauses = _match_clauses(output, expected_answer, expected_num)
+    clauses = _match_clauses(output, expected_answer, expected)
     if not clauses:
         return _clause_is_negated(output, words, check_contraction)
     return all(
@@ -222,18 +324,36 @@ def jaccard(a, b):
 def answer_matches(output, expected_answer):
     """The shared final-answer rule for BOTH systems in the comparison.
 
-    Two tightenings on the old verbatim rule, applied identically to
+    Three tightenings on the old verbatim rule, applied identically to
     both arms — the memory model is never scored by a looser rule
     than the baseline, and the baseline is never scored by a looser
     rule than the memory model:
 
     - Numbers match as numbers, not substrings. When the expected
-      answer is one number with optional units ("10", "10 mg"), the
-      output must contain a number equal to it: integers exactly,
-      decimals within 1%. An output of "100" does not match an
-      expected "10", and a "10" inside "10,000" is not a match at
-      all. Non-numeric answers keep the substring rule: the expected
-      answer, normalised, appears verbatim in the output.
+      answer is one number with optional sign and unit ("10",
+      "-10", "10 mg", "$10", "10%"), the output must contain a
+      number equal to it: integers exactly, decimals within 1%.
+      An output of "100" does not match an expected "10", and a
+      "10" inside "10,000" is not a match at all. Non-numeric
+      answers keep the substring rule: the expected answer,
+      normalised, appears verbatim in the output.
+    - The sign is part of the number. An expected "-10" matches
+      only a negative number; "+10" does not earn credit for "-10",
+      and a bare "10" never matches "-10". A bare expected number
+      matches the same value with no sign or an explicit "+".
+    - The unit is part of the number. The output's number must
+      carry the same unit, or an equivalent under a defined
+      conversion. The closed conversion list is: mass in mg, g, kg;
+      length in mm, cm, m, km; volume in ml, l — each converting
+      by the factors in UNIT_FACTORS (1000 within mass and volume;
+      10, 100, and 1000 within length). "%" and "$" never convert
+      and must match exactly. A unit outside that list must match
+      word for word, and a number with no unit matches only a
+      number with no recognised unit: "10 g" does not match
+      "10 mg", "10 mg" does not match "10 g", and "10" does not
+      match "10 mg". The scorer does not understand numbers
+      written as words ("ten"), compound units ("mg/dL"), or units
+      outside the list.
     - A negated answer is not a match. When every clause containing
       the match carries a negation word (not, no, never, n't), the
       answer is incorrect even though the expected text appears:
@@ -245,16 +365,16 @@ def answer_matches(output, expected_answer):
     this function says only whether the answer matches, never
     whether the sources were shown.
     """
-    expected_num = _numeric_value(expected_answer)
-    if expected_num is not None:
+    expected = _parse_expected_number(expected_answer)
+    if expected is not None:
         matched = any(
-            _numbers_equal(n, expected_num) for n in _extract_numbers(output)
+            _number_matches(n, expected) for n in _extract_numbers(output)
         )
     else:
         matched = normalize(expected_answer) in normalize(output)
     if not matched:
         return False
-    return not _is_negated(output, expected_answer, expected_num)
+    return not _is_negated(output, expected_answer, expected)
 
 
 def score_generated_answer(answer, item, docs_cited):
@@ -271,7 +391,7 @@ def score_generated_answer(answer, item, docs_cited):
     definitions, as the baseline's per-question scoring in
     run_baseline. answer_correct uses answer_matches — the same
     shared rule the baseline's joined output is scored by: numbers
-    as numbers, negated answers as wrong.
+    as numbers with sign and unit, negated answers as wrong.
     source_covered is True only when every supporting document named
     by the item is among docs_cited (both documents for a
     multi-document question, the one document for a single-document

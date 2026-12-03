@@ -146,6 +146,63 @@ class TestDiagnosis(unittest.TestCase):
                 self.assertIn(key, finding)
 
 
+class TestEmptyEvaluation(unittest.TestCase):
+    def test_empty_file_with_minimum_fails(self):
+        # The gate case: zero scored questions cannot satisfy a minimum.
+        code, out, _ = run_rag_file("", args=["--min-recall5", "0.8"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("RAG-04", out)
+        self.assertIn("no questions were scored", out)
+        self.assertIn("0 scored rows", out)
+
+    def test_empty_file_with_minimum_fails_json(self):
+        code, out, _ = run_rag_file("", args=["--min-recall5", "0.8", "--json"])
+        self.assertEqual(code, 1, out)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["n_scored"], 0)
+        self.assertTrue(any(
+            f["id"] == "RAG-04" and f["severity"] == "FAIL"
+            for f in data["findings"]
+        ))
+
+    def test_all_rows_unscored_with_minimum_fails(self):
+        # Non-empty file, but every row lists no relevant docs, so
+        # nothing is scored — the gate must still fail.
+        rows = "\n".join([
+            json.dumps({"query": "q1", "retrieved": ["A"], "relevant": [], "answer": "Yes.", "cited": []}),
+            json.dumps({"query": "q2", "retrieved": ["B"], "relevant": [], "answer": "Yes.", "cited": []}),
+        ]) + "\n"
+        code, out, _ = run_rag_file(rows, args=["--min-recall5", "0.8", "--json"])
+        self.assertEqual(code, 1, out)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["n_scored"], 0)
+        self.assertTrue(any(f["id"] == "RAG-04" for f in data["findings"]))
+
+    def test_empty_file_without_threshold_reports_zero(self):
+        # Diagnostic run: no gate requested, so no gate fails — but the
+        # count is still reported honestly and no pass is claimed.
+        code, out, _ = run_rag_file("", args=["--json"])
+        self.assertEqual(code, 0, out)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["n_scored"], 0)
+        self.assertEqual(data["summary"]["n_rows"], 0)
+        self.assertFalse(any(f["id"] == "RAG-04" for f in data["findings"]))
+
+    def test_passing_run_carries_scored_count(self):
+        code, out, _ = run_rag_file(KNOWN_ROWS, args=["--min-recall5", "0.4"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("3 scored rows", out)
+
+    def test_failing_run_carries_scored_count(self):
+        code, out, _ = run_rag_file(KNOWN_ROWS, args=["--min-recall5", "0.9", "--json"])
+        self.assertEqual(code, 1, out)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["n_scored"], 3)
+        self.assertTrue(any(f["id"] == "RAG-04" for f in data["findings"]))
+        code2, out2, _ = run_rag_file(KNOWN_ROWS, args=["--min-recall5", "0.9"])
+        self.assertIn("3 scored rows", out2)
+
+
 class TestSelfTest(unittest.TestCase):
     def test_self_test_passes(self):
         code, out, _ = run_self_test()
