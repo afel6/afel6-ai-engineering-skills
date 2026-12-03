@@ -1,0 +1,5 @@
+name: "deterministic-agent-harness"
+title: "Deterministic Agent Harness"
+description: "Let a model change live structured state safely: RFC 6902 patches with predicates and arithmetic, Zod validation with self-correction, reversible staging, human approval, immutable version history, live steps and telemetry, and the evals that prove it."
+category: "Work and knowledge"
+include_in_prompt: true

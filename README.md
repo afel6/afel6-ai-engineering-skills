@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.sh)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.sh)
 
-22 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
+23 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -24,6 +24,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `token-economics-and-caching` | The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real. | Intermediate |
 | `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. | Production Critical |
 | `agent-control` | Control what an agent may and may not do: the 8-pillar harness audit, the three-file harness, prompt-as-code, and staying malleable as the frontier moves. | Advanced |
+| `deterministic-agent-harness` | Let a model change live structured state safely: RFC 6902 patches with predicates and arithmetic, Zod validation with self-correction, reversible staging, human approval, immutable version history, live steps and telemetry, and the evals that prove it. | Production Critical |
 | `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. | Intermediate |
 | `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. | Intermediate |
 | `harness-anatomy` | Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold. | Advanced |

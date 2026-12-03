@@ -5,6 +5,29 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.6.0 — 2026-12-03
+
+New skill, the 23rd: `deterministic-agent-harness`, built from the public
+repo ahmedharib/khadoom-agent-harness (commit bfbefdb) — a TypeScript
+store-agent harness for the Mtajir platform. The skill teaches the
+pattern the repo proves in code: the model proposes RFC 6902 patches
+(predicates, arithmetic clamped at zero, wildcards) and never writes
+anything itself; the harness validates the whole store against a Zod
+schema on a clone, self-corrects up to 3 times with exact issue paths
+fed back, stages under optimistic concurrency, shows semantic diffs and
+a no-op guard, and holds everything for human Accept/Reject/Modify;
+accepted commits write immutable snapshots numbered from a high-water
+mark, so a commit after a rollback to v1 becomes v3. Also covered:
+live SSE steps with per-turn telemetry, the bilingual hybrid RAG in
+brief (pointing to rag-patterns and rag-quality for depth), the
+commercial-vs-local provider router, and the eval harness (18 agent
+tasks, 18 RAG queries, RAGAS, 45 integration tests — all verified by
+counting in the source). Honest limits stated in the skill: the source
+repo has no licence, no CI, and commits no eval results, so the skill
+states no performance numbers for Khadoom; the multi-tenant cloud
+design is a README diagram, not code — the code serves one store from
+JSON files.
+
 ## 0.5.0 — 2026-12-03
 
 The third "make it 10" round: the grader's remaining fixes from the
