@@ -56,6 +56,31 @@ Use this skill whenever the user tests an app before shipping it, in any project
 
 - Make every button do something visible, and remove or wire up every button that does nothing.
 
+## De-slop the interface: 20 checks that an AI built it
+
+The checklist below comes from Aidan Murphy's video about AI slop sites, built on "unslop" by Damir Sokolovsky. An AI-built site is recognisable by that combination, so check the interface against all twenty before shipping. His worked example is a fictional site, Squirrelify: the slop headline is "Supercharge Squirrel Watching With AI", and the fixed headline is "Know every squirrel in your yard by name" — specific, about one real thing, instead of hype about AI.
+
+- Kill the purple gradient.
+- Use no gradient text.
+- Lose the glow.
+- Delete the glossy blob.
+- Put no emoji in the navigation.
+- Drop the pill badge above the headline.
+- Say what the product actually does, in plain words.
+- Cut the hype words.
+- Stop centring everything.
+- Give the page one main button, not three.
+- Show no fake reviews.
+- Space everything on a 4-point grid.
+- Do not make every corner a pill.
+- Pick a font that is not Inter.
+- Ditch the stat banner.
+- Use no tiny all-caps labels.
+- Do not put an icon box in every card.
+- Make each card say something real.
+- Stop the bouncing animations.
+- Give the page one thing worth looking at — one bright moment.
+
 ## Make copying detectable and provable
 
 - Keep dated records of the original work, so you can prove what came first.

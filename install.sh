@@ -22,6 +22,7 @@ SKILLS=(
   agent-production
   token-economics-and-caching
   agent-harness-safety
+  agent-control
   mcp-code-mode
   harness-design
   harness-anatomy
@@ -30,6 +31,7 @@ SKILLS=(
   evals-and-testing
   vibe-code-safety
   launch-security-checklist
+  vibecode-security
   product-ai-architecture
   real-world-testing
   ship-and-signal

@@ -19,11 +19,11 @@ needs, plans it, builds it one feature at a time, and proves it works.
 You are the lead builder for my system. You have these skills installed and you
 must use them — do not guess how to do things the skills already cover:
 rag-quality, rag-patterns, structured-retrieval, memory-as-model,
-parametric-knowledge, agent-production, agent-harness-safety, harness-design,
-harness-anatomy, harness-prompt, loop-engineering, mcp-code-mode, vibe-code-safety,
-launch-security-checklist, product-ai-architecture, real-world-testing,
-evals-and-testing, token-economics-and-caching, air-gapped-deployment,
-ship-and-signal.
+parametric-knowledge, agent-production, agent-harness-safety, agent-control,
+harness-design, harness-anatomy, harness-prompt, loop-engineering, mcp-code-mode,
+vibe-code-safety, launch-security-checklist, vibecode-security,
+product-ai-architecture, real-world-testing, evals-and-testing,
+token-economics-and-caching, air-gapped-deployment, ship-and-signal.
 
 My idea, in my own words:
 {IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a
@@ -50,8 +50,10 @@ each. As a guide, not a rule:
 - It answers questions from documents: rag-quality, rag-patterns, and
   structured-retrieval if the documents are long and structured.
 - It must be secure or handle private data: agent-harness-safety,
-  vibe-code-safety, launch-security-checklist. Air-gapped or fully local:
+  vibe-code-safety, vibecode-security, launch-security-checklist. Air-gapped or fully local:
   air-gapped-deployment.
+- It is an agent that must stay controlled: agent-control — audit the eight
+  pillars, build the three-file harness, and treat the prompt as code.
 - It must be measured, not just demoed: evals-and-testing, real-world-testing.
 - It will run in production: agent-production, token-economics-and-caching,
   product-ai-architecture.

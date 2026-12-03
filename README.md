@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.sh)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.sh)
 
-20 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
+22 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -23,6 +23,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. |
 | `token-economics-and-caching` | The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real. |
 | `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. |
+| `agent-control` | Control what an agent may and may not do: the 8-pillar harness audit, the three-file harness, prompt-as-code, and staying malleable as the frontier moves. |
 | `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. |
 | `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. |
 | `harness-anatomy` | Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold. |
@@ -31,6 +32,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `evals-and-testing` | Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis. |
 | `vibe-code-safety` | Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project. |
 | `launch-security-checklist` | Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing. |
+| `vibecode-security` | Audit an AI-built app before shipping: the 20 ways in, the 20 pen-test attacks, the 10 lawsuit risks, the 8 senior-dev rules, auth, database checks and a one-line leak test. |
 | `product-ai-architecture` | Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability. |
 | `real-world-testing` | Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass. |
 | `ship-and-signal` | Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof. |
@@ -81,7 +83,7 @@ Copy the skill folder into the project, and point the agent at its `SKILL.md`. T
 
 **Use only what you need**
 
-Each skill stands alone. Start with `vibe-code-safety` before you build anything with an AI assistant, add `rag-quality` or `rag-patterns` when you build retrieval, and run `launch-security-checklist` before every launch.
+Each skill stands alone. Start with `vibe-code-safety` before you build anything with an AI assistant, add `rag-quality` or `rag-patterns` when you build retrieval, and run `vibecode-security` and `launch-security-checklist` before every launch.
 
 ## Example: before and after
 
@@ -93,7 +95,7 @@ These skills are checklists and playbooks, not guarantees. The numbers inside th
 
 ## Credits
 
-Ideas in these skills are grounded in the author's own projects (SovereignFin-3M, AegisMed-4M, folio-ocr, section-team) and in public advice from Bashiri Smith, Ryan Naghib, Matt Murphy, Mohamed Nabil, Shirin Jam, Jake Van Clief, NextWork, and Hayden Smith. Each skill names its sources where they apply.
+Ideas in these skills are grounded in the author's own projects (SovereignFin-3M, AegisMed-4M, folio-ocr, section-team) and in public advice from Bashiri Smith, Ryan Naghib, Matt Murphy, Mohamed Nabil, Shirin Jam, Jake Van Clief, NextWork, Hayden Smith, Aidan Murphy, and Walaa. Each skill names its sources where they apply.
 
 ## Contributing
 

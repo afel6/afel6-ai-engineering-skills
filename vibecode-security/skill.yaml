@@ -1,0 +1,5 @@
+name: "vibecode-security"
+title: "Vibecode Security"
+description: "Audit an AI-built app before shipping: the 20 ways in, the 20 pen-test attacks, the 10 lawsuit risks, the 8 senior-dev rules, auth, database checks and a one-line leak test."
+category: "Work and knowledge"
+include_in_prompt: true
