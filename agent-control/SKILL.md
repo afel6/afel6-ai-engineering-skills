@@ -25,6 +25,20 @@ What keeps it in check:
 - Settings — are the settings set: permissions, model, timeouts, and what the agent may do without asking? Default permission prompts stay on; bypass mode runs only inside a container or a virtual machine.
 - Hooks — are hooks in place that run before and after actions? A hook that blocks a forbidden action is a control; a sentence in a prompt is not. See agent-harness-safety for deny hooks.
 
+## Unify the two maps: 8 pillars vs 7 subsystems
+
+This repo has two maps of the same thing, and reading both without a bridge is confusing. harness-anatomy maps a harness by its architecture — seven subsystems, from the Inclusive Brains paper. This skill maps it by control — eight pillars, from Aidan Murphy's videos. Use the seven when you audit what a harness is made of; use the eight when you audit what you control day to day. They line up like this:
+
+- Loop — the turn cycle, and when it stops. No single pillar owns it. The goal file sets the target, the progress file carries state between turns, and the check script decides when the work is done. If the loop is the problem, look at those three files first.
+- Language model integration — how the harness calls the model. That is Settings: the model, the timeouts, and what the agent may do without asking.
+- Tools — every tool, and what each one can read or change. That is Commands and MCP servers.
+- Context management — what the harness keeps and drops. That is CLAUDE.md, Skills, and the progress file.
+- Orchestration — planning, splitting work, and coordinating steps or sub-agents. That is Subagents.
+- Safety — what stops a bad action before it runs, and what records it after. That is Hooks and Rules. See agent-harness-safety for deny hooks, per-agent identities, human approval and the audit log.
+- Extensions — how a new skill, command or integration plugs in without changing the core. That is Skills, Commands and MCP servers.
+
+When a pillar is missing, fix it in the subsystem it lives in — do not patch the prompt. A missing hook is a safety gap, not a wording problem.
+
 ## The minimal harness: three files
 
 From Aidan Murphy's video about big builds. His harness is three files — no file names, formats or contents are given in the video, so pick names that fit the project and write them in CLAUDE.md so every session finds them.

@@ -8,7 +8,7 @@ The lists below come from Aidan Murphy's videos and Walaa's videos. The videos l
 
 These eight close most of the gap between a vibecoder and a senior dev, from Aidan Murphy's "vibecoder vs senior dev, ep. 1: security". They are rules, not copy-and-paste prompts — only the last one is a literal command.
 
-- Put API keys in a server-side environment variable, with the .env file gitignored. Keys in frontend code or frontend env vars are public — the Vite docs say so, as cited in the video.
+- Put API keys in a server-side environment variable, with the .env file gitignored. Keys in frontend code or frontend env vars are public — the Vite docs say so, as cited in the video. Never prefix a server secret with NEXT_PUBLIC_ or VITE_ — that prefix bakes the variable into the frontend build, which is exactly how AI agents leak server secrets to the browser.
 - Check every package on npm before you install it. The AI invents package names — about 6 percent of them, 6.1 percent as shown on screen, citing an arXiv 2026 study — and a hallucinated name can be a malicious package.
 - Keep the default permission prompts on, and use bypass mode only inside a container or a virtual machine. That is what the Claude Code docs say, as cited in the video.
 - Put row-level security on every table, and test it from a second account. Testing as yourself proves nothing — you are the owner.
@@ -24,7 +24,8 @@ From Walaa's video about AI-built login systems.
 - If you see `localStorage.getItem` in AI-written login code, stop. That is the dangerous-code signal.
 - The token is the key that proves a user is logged in. Local storage is readable by any JavaScript on the page, so any flaw in the site lets malicious JavaScript read the token and steal it, very easily. The danger is to your users' data, not just to you.
 - The fix is a server-set HttpOnly cookie: the server sends the token inside the cookie at login, and the browser then sends it on its own, automatically, with every request, completely isolated from JavaScript.
-- Set the cookie with all three attributes: `Set-Cookie: token=...; HttpOnly; Secure; SameSite=Strict;` HttpOnly means JavaScript cannot read it. Secure means it is only sent over an encrypted connection. SameSite=Strict means no outside site can use it in your user's name.
+- Set the cookie with all three attributes: `Set-Cookie: token=...; HttpOnly; Secure; SameSite=Lax;` HttpOnly means JavaScript cannot read it. Secure means it is only sent over an encrypted connection. Lax is the default for a normal web app: the cookie is sent on top-level navigation, so a user who clicks a link from an email stays logged in. Strict blocks the cookie on that first navigation and forces a re-login — use it only when the app never needs a login to survive an external link.
+- HttpOnly stops token theft, but it does not stop forgery: a cookie is sent automatically with every request, so a malicious site can trigger requests in the user's name. Moving to cookies means you must add anti-CSRF tokens — a per-session token the server checks on every state-changing request — or the cookie is worse than the token was.
 - She covers nothing else in that video — no password hashing, no brute-force limits, no token expiry, no multi-factor auth — so treat this as one check, not a complete auth review. Pair it with the rule above: never roll your own auth.
 
 ## The 20 ways someone gets into a vibecoded app
@@ -104,6 +105,14 @@ From Walaa's video "AI will not protect your site unless you give it these comma
 - Transaction plus idempotency key — so a payment happens once, even if the server faults, the network drops, or the payment gateway hangs or sends its notification twice. Either all the steps run, or none of them: `BEGIN; INSERT INTO payments (idempotency_key, ...) -- column is UNIQUE; UPDATE orders SET status = 'paid' ...; COMMIT;`
 - Indexes — indexes reduce the load on the database. Without one it scans every row; with one it returns what was asked for directly. Ask the AI to apply composite indexes and partial indexes, with an index linked to tenant_id, for example: `CREATE INDEX ON bookings (tenant_id, created_at);`
 - The biggest beginner mistake she names is empty columns: a table full of extra_1, extra_2, extra_3, extra_4 columns that are mostly NULL increases the load. Use one JSONB column instead, so the same table serves any tenant: `custom_fields` holding `{"blood_type": "O+"}` for one clinic, `{"hair_color": "brown"}` for a salon, `{"membership": "VIP"}` for a gym.
+
+## Queries: never build SQL from strings
+
+The videos do not cover this, and AI agents do it constantly when asked to build a complex search filter.
+
+- Never build a query by joining user input into a SQL string. Use parameterised queries, or the ORM's typed query builder.
+- Prisma's $queryRaw is the trap: it takes a template string, and interpolating user input into it is an injection. Use Prisma.sql with parameters, or stay on the typed client.
+- Check every raw query in the codebase the way you check the twenty ways in: search for $queryRaw, raw SQL strings, and string-built WHERE clauses, and rewrite each one.
 
 ## Prove it leaks: the one-line console test
 
