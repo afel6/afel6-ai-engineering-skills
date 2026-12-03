@@ -11,6 +11,7 @@ Usage:
     python3 audit-vibecode.py /path/to/your/app
     python3 audit-vibecode.py /path/to/your/app --strict   # warnings also fail
     python3 audit-vibecode.py /path/to/your/app --json     # machine-readable output
+    python3 audit-vibecode.py /path/to/your/app --waivers scripts/waivers.json
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
@@ -20,6 +21,16 @@ you fix or waive it. To record a justified exception, put an ignore comment
 on the flagged line, for example:
     # audit-vibecode: ignore VIB-02
     // audit-vibecode: ignore VIB-03
+For a longer-lived exception, use a waiver file instead (see
+scripts/waivers.example.json):
+    {"waivers": [{"id": "VIB-02", "file": "src/config.js",
+                  "reason": "Firebase web key, public by design",
+                  "owner": "Raouf", "expires": "2027-01-31"}]}
+A finding is waived when its check id matches and the waiver's file string
+appears in the finding's file path, and today is on or before the expiry
+date. A waived finding is reported as WAIVED and does not fail the run. An
+expired waiver is reported normally, with a note that it expired — renew
+the waiver with a new expiry date or fix the finding.
 A passing audit means only that the implemented checks passed. It is not
 proof of security.
 
@@ -46,6 +57,7 @@ import json
 import os
 import re
 import sys
+from datetime import date
 
 CODE_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".sql"}
 SKIP_DIRS = {
@@ -340,6 +352,67 @@ def artifact_checks(root):
     return findings
 
 
+def load_waivers(path):
+    """Load a waiver file. Returns a list of waiver dicts.
+
+    Format: {"waivers": [{"id", "file", "reason", "owner", "expires"}]}.
+    A waiver without a parseable expiry date is invalid and skipped with
+    a warning on stderr — an exception with no expiry is not an exception.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"cannot read waivers file {path}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    waivers = []
+    for w in data.get("waivers", []):
+        try:
+            w["expires_date"] = date.fromisoformat(w["expires"])
+        except (KeyError, ValueError, TypeError):
+            print(
+                f"warning: skipping waiver without a valid expiry date: {w}",
+                file=sys.stderr,
+            )
+            continue
+        if "id" not in w or "file" not in w:
+            print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
+            continue
+        waivers.append(w)
+    return waivers
+
+
+def apply_waivers(found, waivers):
+    """Split findings into active, waived and expired-waiver notes.
+
+    A finding is waived when a waiver's id matches and its file string
+    appears in the finding's file path, and today is on or before the
+    waiver's expiry date. An expired match is reported normally, with a
+    note. Returns (active, waived, expired) where active has the same
+    shape as found, waived is a list of (cid, rel, line, msg, snippet,
+    waiver) and expired is a list of (cid, rel, line, waiver).
+    """
+    today = date.today()
+    active = {cid: [] for cid in found}
+    waived = []
+    expired = []
+    for cid, items in found.items():
+        for rel, line_no, msg, snippet in items:
+            match = None
+            for w in waivers:
+                if w["id"] == cid and w["file"] in rel:
+                    match = w
+                    break
+            if match is None:
+                active[cid].append((rel, line_no, msg, snippet))
+            elif today <= match["expires_date"]:
+                waived.append((cid, rel, line_no, msg, snippet, match))
+            else:
+                expired.append((cid, rel, line_no, match))
+                active[cid].append((rel, line_no, msg, snippet))
+    return active, waived, expired
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Audit a codebase against the greppable checks in the vibecode-security skill."
@@ -347,6 +420,7 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", default=".", help="directory to audit (default: current directory)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--waivers", metavar="FILE", default=None, help="JSON waiver file (see scripts/waivers.example.json)")
     args = parser.parse_args(argv)
 
     root = os.path.abspath(args.path)
@@ -373,28 +447,62 @@ def main(argv=None):
         for line_no, msg, snippet in items:
             found[cid].append((snippet if snippet else root, line_no, msg, ""))
 
+    waivers = load_waivers(args.waivers) if args.waivers else []
+    found, waived, expired = apply_waivers(found, waivers)
+    expired_keys = {(cid, rel, line_no): w for cid, rel, line_no, w in expired}
+
     failed = sum(len(found[cid]) for cid, (sev, _) in CHECKS.items() if sev == "FAIL")
     warned = sum(len(found[cid]) for cid, (sev, _) in CHECKS.items() if sev == "WARN")
 
     if args.json:
+        findings = []
+        for cid in sorted(CHECKS):
+            for rel, line_no, msg, snippet in found[cid]:
+                message, _, remediation = msg.partition(" — ")
+                entry = {
+                    "id": cid,
+                    "severity": CHECKS[cid][0],
+                    "file": rel,
+                    "line": line_no,
+                    "message": message,
+                    "evidence": snippet,
+                    "remediation": remediation,
+                }
+                w = expired_keys.get((cid, rel, line_no))
+                if w is not None:
+                    entry["waiver"] = {
+                        "status": "expired",
+                        "expires": w["expires"],
+                        "owner": w.get("owner", ""),
+                        "reason": w.get("reason", ""),
+                    }
+                findings.append(entry)
+        for cid, rel, line_no, msg, snippet, w in waived:
+            message, _, remediation = msg.partition(" — ")
+            findings.append({
+                "id": cid,
+                "severity": "WAIVED",
+                "file": rel,
+                "line": line_no,
+                "message": message,
+                "evidence": snippet,
+                "remediation": remediation,
+                "waiver": {
+                    "status": "waived",
+                    "expires": w["expires"],
+                    "owner": w.get("owner", ""),
+                    "reason": w.get("reason", ""),
+                },
+            })
         out = {
             "root": root,
             "scanned_files": scanned,
             "unreadable_files": unreadable,
             "failed": failed,
             "warnings": warned,
-            "findings": [
-                {
-                    "id": cid,
-                    "severity": CHECKS[cid][0],
-                    "file": rel,
-                    "line": line_no,
-                    "message": msg,
-                    "evidence": snippet,
-                }
-                for cid in sorted(CHECKS)
-                for rel, line_no, msg, snippet in found[cid]
-            ],
+            "waived": len(waived),
+            "expired_waivers": len(expired),
+            "findings": findings,
         }
         print(json.dumps(out, indent=2))
         return 1 if failed or (args.strict and warned) else 0
@@ -411,9 +519,21 @@ def main(argv=None):
             print(f"{severity}  {cid}  {loc}  {msg}")
             if snippet:
                 print(f"        {snippet[:160]}")
+            w = expired_keys.get((cid, rel, line_no))
+            if w is not None:
+                print(f"        waiver expired {w['expires']} (owner: {w.get('owner', '')}) — renew it or fix the finding")
+
+    if waived:
+        print("\nWaived findings:")
+        for cid, rel, line_no, msg, snippet, w in waived:
+            loc = f"{rel}:{line_no}" if line_no else rel
+            print(f"WAIVED  {cid}  {loc}  {msg} (waived until {w['expires']}, owner: {w.get('owner', '')})")
 
     print(f"\nScanned {scanned} files ({unreadable} could not be read).")
-    print(f"{failed} failed, {warned} warnings.")
+    summary = f"{failed} failed, {warned} warnings"
+    if waived:
+        summary += f", {len(waived)} waived"
+    print(summary + ".")
     if unreadable:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
     print("Not checked here (needs a human): IDOR console test, prompt injection,")

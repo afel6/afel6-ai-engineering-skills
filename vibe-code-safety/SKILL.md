@@ -1,6 +1,6 @@
 # Vibe Code Safety
 
-Use this skill whenever you build, change, review or ship software with an AI coding assistant, in any project and any domain. It keeps secrets out of shipped code, keeps dev servers off the network, keeps dependencies patched on a schedule, and keeps access tied to one login per person. The secrets rules come from Ryan Naghib, and the network exposure and patch gap rules come from Matt Murphy.
+Use this skill whenever you build, change, review or ship software with an AI coding assistant, in any project and any domain. It keeps secrets out of shipped code, keeps dev servers off the network, keeps dependencies patched on a schedule, and keeps access tied to one login per person. The secrets rules come from Ryan Naghib, and the network exposure and patch gap rules come from Matt Murphy. The session, data protection and logging rules below are standard practice from OWASP and the framework docs, not video claims.
 
 ## Keep secrets out of shipped code
 
@@ -19,6 +19,26 @@ Use this skill whenever you build, change, review or ship software with an AI co
 - Run secret scanning on the repo, so a key that slips into a commit is caught before it spreads.
 
 - Keep one list of every key and where it lives, and update the list whenever a key is added, moved or removed.
+
+- Rotate every key on a schedule, and immediately after any leak or suspected leak, because a key that never rotates stays useful to whoever finds it.
+
+- Give each key the least privilege it needs: read-only where read is enough, one service per key, never one master key for everything.
+
+- Use separate keys for development, staging and production, so a key leaked from a laptop cannot spend production money.
+
+- Keep a revocation runbook: revoke the key, rotate it, then check the logs for any use of the old key after the leak was found.
+
+## Manage sessions so a stolen one dies fast
+
+- Set a short expiry on sessions and refresh tokens, and do not let a session live forever because the user is still clicking.
+
+- Rotate the session token on login and on any privilege change, so a token stolen before login cannot be reused after it.
+
+- Revoke all sessions when the password changes, and offer logout from all devices, so a stolen session dies with the password.
+
+- Store only a random session id in the cookie, never user data, and keep the session record server-side where you can delete it.
+
+- Invalidate the session server-side on logout, not just by deleting the client cookie, because a deleted cookie does not kill the server record.
 
 ## Keep dev servers off the network
 
@@ -49,6 +69,32 @@ Use this skill whenever you build, change, review or ship software with an AI co
 - Pin packages by hash, so a later download cannot silently change what you installed.
 
 - Turn on alerts for outdated packages, and treat each alert as a task with a deadline.
+
+- Commit the lockfile, because the lockfile is the record of what actually shipped, and a build without it can silently install something else.
+
+- Audit dependencies on install, with npm audit, pip-audit or the equivalent, and fail the build on high-severity issues instead of letting them pile up.
+
+- Remove dependencies you no longer use, because every package you keep is an attack surface you maintain.
+
+## Protect data at rest and in backups
+
+- Encrypt sensitive data at rest, in the database and in backups, and keep the encryption keys separate from the data they protect.
+
+- Use TLS everywhere, and never serve anything authenticated over plain HTTP.
+
+- Collect only the personal data the feature needs, and delete what you no longer need, because data you do not hold cannot leak.
+
+- Back up on a schedule, keep backups encrypted and access-controlled, and test the restore, because a backup you have never restored is a hope, not a backup.
+
+## Log what happened, never the secret
+
+- Log who did what and when: logins, logouts, access to sensitive data, permission changes and errors, with enough detail to reconstruct an incident.
+
+- Never log a secret, a token, a password, a full API key or full personal data. Redact them before the log line is written, because logs are read by more people and kept for longer than you expect.
+
+- Alert on failed-login spikes and unusual admin actions the same day they happen, instead of finding them in a log weeks later.
+
+- Keep logs for a defined retention period, and protect them like data, because a log full of user activity is personal data too.
 
 ## Protect the branch and the team
 

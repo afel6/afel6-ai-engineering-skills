@@ -1,0 +1,525 @@
+#!/usr/bin/env python3
+"""Evaluate retrieval and citation mechanics the way rag-quality says to.
+
+This is the executable half of the rag-quality skill: the skill tells you
+to measure Recall at k, precision and citation accuracy on every run, and
+to check that each citation actually supports the claim it is attached to.
+This script computes the retrieval metrics and checks the citation
+mechanics — whether citations point at documents that were actually
+retrieved, and whether numeric claims carry a citation at all.
+
+Usage:
+    python3 rag-eval.py /path/to/eval.jsonl
+    python3 rag-eval.py /path/to/eval.jsonl --min-recall5 0.85 --min-mrr 0.7
+    python3 rag-eval.py --self-test
+        # checks the skill's own SovereignFin-3M example figures.
+
+Input format (one JSON object per line):
+    {"query": "...",
+     "retrieved": ["doc-1", "doc-2", ...],   # doc ids in rank order
+     "relevant": ["doc-1", ...],             # relevant doc ids
+     "answer": "...",
+     "cited": ["doc-1", ...]}                # doc ids cited in the answer
+
+Metrics (definitions are printed with every run, so two runs of the same
+name always mean the same thing, as the skill requires):
+- Recall@k: share of relevant docs appearing in the top k retrieved.
+- MRR: mean of 1 / rank of the first relevant retrieved doc (0 if none).
+- Precision@5: share of the top 5 retrieved docs that are relevant.
+  The denominator is 5 even when fewer than 5 docs were retrieved,
+  because a short list is itself a retrieval failure.
+Rows with no relevant docs listed are skipped from the metric means and
+reported separately — a golden set with no expected answer cannot be
+scored, and silently scoring it as 0 would be dishonest.
+
+Exit code 0 means no failing check; 1 means at least one check failed
+(an ungrounded citation, a numeric claim without a citation, or a metric
+below a threshold you set with --min-recall5 / --min-mrr). With --strict,
+warnings also fail. Standard library only.
+
+What this script does NOT do: it does not judge whether an answer is
+correct, whether a citation supports the claim it is attached to, or
+whether a retrieved passage is truly relevant — it only has the doc ids
+you gave it. A passing run means only that the implemented checks passed.
+Citation accuracy in the skill's full sense still needs a human to read
+the answer against the cited passage.
+"""
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+
+NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
+
+CHECKS = {
+    "RAG-01": ("FAIL", "citation to a doc never retrieved"),
+    "RAG-02": ("FAIL", "numeric claim without any citation"),
+    "RAG-03": ("WARN", "retrieval misses (Recall@5 = 0)"),
+    "RAG-04": ("FAIL", "metric below threshold"),
+    "RAG-05": ("WARN", "rows with no relevant docs listed"),
+    "RAG-06": ("WARN", "rows with nothing retrieved"),
+    "RAG-07": ("PASS", "headline metrics"),
+}
+
+
+def read_jsonl(path):
+    """Read a JSONL file. Returns (rows, problems).
+
+    rows: list of (line_no, obj). problems: list of (line_no, message).
+    """
+    rows = []
+    problems = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError as exc:
+        return [], [(0, f"cannot read file: {exc}")]
+    for i, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as exc:
+            problems.append((i, f"not valid JSON: {exc}"))
+            continue
+        if not isinstance(obj, dict):
+            problems.append((i, "row is not a JSON object"))
+            continue
+        rows.append((i, obj))
+    return rows, problems
+
+
+def validate_row(obj):
+    """Check a row has the fields rag-eval needs. Returns a list of problems."""
+    problems = []
+    for field in ("query", "retrieved", "relevant", "answer", "cited"):
+        if field not in obj:
+            problems.append(f"row has no '{field}' field")
+    for field in ("retrieved", "relevant", "cited"):
+        if field in obj and not isinstance(obj[field], list):
+            problems.append(f"'{field}' is not a list")
+    for field in ("query", "answer"):
+        if field in obj and not isinstance(obj[field], str):
+            problems.append(f"'{field}' is not a string")
+    return problems
+
+
+def recall_at_k(retrieved, relevant, k):
+    if not relevant:
+        return None
+    top = set(retrieved[:k])
+    return len(set(relevant) & top) / len(set(relevant))
+
+
+def reciprocal_rank(retrieved, relevant):
+    if not relevant:
+        return None
+    rel = set(relevant)
+    for i, doc in enumerate(retrieved, 1):
+        if doc in rel:
+            return 1.0 / i
+    return 0.0
+
+
+def precision_at_k(retrieved, relevant, k):
+    if not relevant:
+        return None
+    top = retrieved[:k]
+    return len(set(relevant) & set(top)) / k
+
+
+def numeric_claims(answer, query):
+    """Numbers in the answer that do not also appear in the query.
+
+    A number echoed from the question (for example the year the question
+    asks about) is not a claim the answer has to source. Any other number
+    is a numeric claim, and the skill says numbers must come from the
+    retrieved snippets, so it needs a citation.
+    """
+    found = []
+    for m in NUMBER_RE.finditer(answer or ""):
+        token = m.group(0)
+        if token not in (query or ""):
+            found.append(token)
+    return found
+
+
+def diagnose_row(recall5, retrieved, relevant):
+    """Name the failing stage for a row with low Recall@5."""
+    if not relevant:
+        return "golden-set gap (no relevant docs listed)"
+    if not retrieved:
+        return "retrieval miss (nothing retrieved)"
+    if recall5 == 1:
+        return "full recall"
+    if not set(relevant) & set(retrieved):
+        return "retrieval miss (no relevant doc retrieved at all)"
+    if recall5 == 0:
+        return "ranking error (relevant doc retrieved, but below rank 5)"
+    return "partial recall"
+
+
+def evaluate(rows):
+    """Run the metrics and checks over validated rows.
+
+    Returns (findings, summary, worst_rows).
+    summary is None when no row is usable.
+    worst_rows is a list of dicts, lowest Recall@5 first.
+    """
+    findings = []
+    usable = []  # (line_no, obj) rows with lists present and no validation problems
+    skipped = 0
+    for line_no, obj in rows:
+        problems = validate_row(obj)
+        if problems:
+            for msg in problems:
+                findings.append({
+                    "id": "RAG-01",
+                    "severity": "FAIL",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": f"malformed row: {msg}",
+                    "evidence": "",
+                    "remediation": "Fix the row so it has query, retrieved, relevant, answer and cited, with lists where the format requires them.",
+                })
+            skipped += 1
+            continue
+        usable.append((line_no, obj))
+
+    if not usable:
+        return findings, None, []
+
+    # Per-row metrics and citation checks.
+    per_row = []
+    for line_no, obj in usable:
+        retrieved = obj["retrieved"]
+        relevant = obj["relevant"]
+        answer = obj["answer"]
+        cited = obj["cited"]
+        query = obj["query"]
+        r5 = recall_at_k(retrieved, relevant, 5)
+        r10 = recall_at_k(retrieved, relevant, 10)
+        rr = reciprocal_rank(retrieved, relevant)
+        p5 = precision_at_k(retrieved, relevant, 5)
+        per_row.append({
+            "line": line_no, "query": query, "retrieved": retrieved,
+            "relevant": relevant, "answer": answer, "cited": cited,
+            "recall5": r5, "recall10": r10, "mrr": rr, "precision5": p5,
+        })
+
+        # RAG-01: every cited doc must have been retrieved in this row.
+        retrieved_set = set(retrieved)
+        for doc in cited:
+            if doc not in retrieved_set:
+                findings.append({
+                    "id": "RAG-01",
+                    "severity": "FAIL",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": f"citation to doc {doc!r}, which was never retrieved for this query",
+                    "evidence": f"query: {query[:100]}",
+                    "remediation": "Cite only retrieved snippets, and refuse to answer from memory when the snippets do not contain it.",
+                })
+        # RAG-02: a numeric claim with no citation at all.
+        claims = numeric_claims(answer, query)
+        if claims and not cited:
+            findings.append({
+                "id": "RAG-02",
+                "severity": "FAIL",
+                "file": "eval.jsonl",
+                "line": line_no,
+                "message": f"numeric claim without any citation: {claims[:3]}",
+                "evidence": f"answer: {answer[:160]}",
+                "remediation": "Quote numbers exactly as they appear in a retrieved snippet, with a citation to that snippet.",
+            })
+
+    scored = [r for r in per_row if r["recall5"] is not None]
+    n_scored = len(scored)
+    summary = None
+    if n_scored:
+        summary = {
+            "n_rows": len(usable),
+            "n_scored": n_scored,
+            "recall5": sum(r["recall5"] for r in scored) / n_scored,
+            "recall10": sum(r["recall10"] for r in scored) / n_scored,
+            "mrr": sum(r["mrr"] for r in scored) / n_scored,
+            "precision5": sum(r["precision5"] for r in scored) / n_scored,
+            "mean_retrieved": sum(len(r["retrieved"]) for r in per_row) / len(per_row),
+        }
+
+    # RAG-03: retrieval misses, as one summary finding with the worst rows.
+    misses = [r for r in per_row if r["recall5"] == 0]
+    if misses:
+        worst = sorted(misses, key=lambda r: (len(r["retrieved"]), r["line"]))[:5]
+        evidence = "; ".join(
+            f"line {r['line']}: {diagnose_row(r['recall5'], r['retrieved'], r['relevant'])} — {r['query'][:80]}"
+            for r in worst
+        )
+        findings.append({
+            "id": "RAG-03",
+            "severity": "WARN",
+            "file": "eval.jsonl",
+            "line": 0,
+            "message": f"{len(misses)} of {len(per_row)} rows had Recall@5 = 0",
+            "evidence": evidence,
+            "remediation": "Fix the stage that failed: check retrieval first, then ranking — do not tune generation to cover a retrieval miss.",
+        })
+
+    # RAG-05: rows with no relevant docs listed (golden-set gap).
+    no_relevant = [r for r in per_row if not r["relevant"]]
+    if no_relevant:
+        findings.append({
+            "id": "RAG-05",
+            "severity": "WARN",
+            "file": "eval.jsonl",
+            "line": 0,
+            "message": f"{len(no_relevant)} rows list no relevant docs, so they were skipped from the metric means",
+            "evidence": f"lines: {[r['line'] for r in no_relevant[:5]]}",
+            "remediation": "Give every golden question an expected source, as the skill requires, or remove the row.",
+        })
+
+    # RAG-06: rows with nothing retrieved at all.
+    no_retrieved = [r for r in per_row if not r["retrieved"]]
+    if no_retrieved:
+        findings.append({
+            "id": "RAG-06",
+            "severity": "WARN",
+            "file": "eval.jsonl",
+            "line": 0,
+            "message": f"{len(no_retrieved)} rows retrieved nothing at all",
+            "evidence": f"lines: {[r['line'] for r in no_retrieved[:5]]}",
+            "remediation": "Check the retrieval path for these queries: index, filters and top-k.",
+        })
+
+    # RAG-07: the headline metrics, so the JSON output carries them.
+    if summary is not None:
+        findings.append({
+            "id": "RAG-07",
+            "severity": "PASS",
+            "file": "eval.jsonl",
+            "line": 0,
+            "message": f"Recall@5 {summary['recall5']:.3f}, Recall@10 {summary['recall10']:.3f}, MRR {summary['mrr']:.3f}, Precision@5 {summary['precision5']:.3f} on {summary['n_scored']} scored rows",
+            "evidence": f"mean retrieved per query: {summary['mean_retrieved']:.1f}",
+            "remediation": "No action. Compare against the previous run on the same golden set before claiming an improvement.",
+        })
+
+    # Worst rows: lowest Recall@5 first, so the user sees which stage failed.
+    worst_rows = []
+    for r in sorted(per_row, key=lambda r: (r["recall5"] if r["recall5"] is not None else 1.0, r["line"]))[:5]:
+        worst_rows.append({
+            "line": r["line"],
+            "query": r["query"],
+            "recall5": r["recall5"],
+            "retrieved": len(r["retrieved"]),
+            "relevant": len(r["relevant"]),
+            "diagnosis": diagnose_row(r["recall5"], r["retrieved"], r["relevant"]),
+        })
+
+    return findings, summary, worst_rows
+
+
+def apply_thresholds(findings, summary, min_recall5, min_mrr):
+    """Add RAG-04 findings when a metric is below a user-set threshold."""
+    if summary is None:
+        return
+    for name, value, threshold in (
+        ("Recall@5", summary["recall5"], min_recall5),
+        ("MRR", summary["mrr"], min_mrr),
+    ):
+        if threshold is not None and value < threshold:
+            findings.append({
+                "id": "RAG-04",
+                "severity": "FAIL",
+                "file": "eval.jsonl",
+                "line": 0,
+                "message": f"{name} {value:.3f} is below the threshold {threshold:.3f}",
+                "evidence": f"scored on {summary['n_scored']} rows",
+                "remediation": "Do not merge. Fix the failing stage and re-run on the same golden set.",
+            })
+
+
+def self_test():
+    """Check the skill's own SovereignFin-3M example figures.
+
+    The skill states Recall at 5 of 0.911 with the ticker filter and
+    0.868 without it, on the 1782 questions that name the company. This
+    test builds synthetic rows consistent with those figures — 1623 of
+    1782 questions with the relevant doc at rank 1, and 1547 of 1782
+    without the filter — and checks that the metric code reproduces
+    0.911 and 0.868. It verifies the arithmetic, not that the real
+    system scored this: the numbers are the skill's illustrative
+    example, and this test only proves the script computes Recall@5
+    the way the skill defines it.
+    Returns (findings, failed, warned).
+    """
+    findings = []
+
+    def synthetic_rows(n_hit, n_total):
+        rows = []
+        for i in range(n_total):
+            if i < n_hit:
+                rows.append((i + 1, {
+                    "query": f"q{i}", "retrieved": ["doc-A", "doc-B"],
+                    "relevant": ["doc-A"], "answer": "No numbers here.",
+                    "cited": ["doc-A"],
+                }))
+            else:
+                rows.append((i + 1, {
+                    "query": f"q{i}", "retrieved": ["doc-B", "doc-C"],
+                    "relevant": ["doc-A"], "answer": "No numbers here.",
+                    "cited": [],
+                }))
+        return rows
+
+    cases = (
+        ("RAG-S1", "with ticker filter", 1623, 0.911),
+        ("RAG-S2", "without ticker filter", 1547, 0.868),
+    )
+    for check_id, name, n_hit, expected in cases:
+        rows = synthetic_rows(n_hit, 1782)
+        _, summary, _ = evaluate(rows)
+        got = summary["recall5"] if summary else None
+        if got is not None and round(got, 3) == expected:
+            findings.append({
+                "id": check_id,
+                "severity": "PASS",
+                "file": "self-test",
+                "line": 0,
+                "message": f"Recall@5 {name} reproduces the skill's figure: {got:.3f} rounds to {expected}",
+                "evidence": f"{n_hit}/1782 questions with the relevant doc at rank 1",
+                "remediation": "No action.",
+            })
+        else:
+            findings.append({
+                "id": check_id,
+                "severity": "FAIL",
+                "file": "self-test",
+                "line": 0,
+                "message": f"Recall@5 {name} does not reproduce the skill's figure: got {got}, expected {expected}",
+                "evidence": "",
+                "remediation": "Fix the Recall@5 computation in this script.",
+            })
+
+    # RAG-S3: the improvement is 76 more questions with the filter.
+    findings.append({
+        "id": "RAG-S3",
+        "severity": "PASS",
+        "file": "self-test",
+        "line": 0,
+        "message": "the ticker filter's gain is 1623 - 1547 = 76 questions out of 1782 (0.911 - 0.868 = 0.043)",
+        "evidence": "integer counts 1623/1782 = 0.911 and 1547/1782 = 0.868",
+        "remediation": "No action. Note the skill gives no significance test for this recall gain — a paired test on the per-row outcomes would be needed before calling it a win.",
+    })
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    return findings, failed, warned
+
+
+def print_text(findings, summary, worst_rows, scanned, unreadable):
+    order = {"FAIL": 0, "WARN": 1, "PASS": 2}
+    for f in sorted(findings, key=lambda x: (order[x["severity"]], x["id"], x["line"])):
+        loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
+        print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
+        if f["evidence"]:
+            print(f"        {f['evidence'][:200]}")
+    if summary is not None:
+        print(
+            f"\nRecall@5 {summary['recall5']:.3f}, Recall@10 {summary['recall10']:.3f}, "
+            f"MRR {summary['mrr']:.3f}, Precision@5 {summary['precision5']:.3f} "
+            f"on {summary['n_scored']} scored rows of {summary['n_rows']}"
+        )
+    if worst_rows:
+        print("\nWorst rows by Recall@5 (lowest first):")
+        for r in worst_rows:
+            r5 = "n/a" if r["recall5"] is None else f"{r['recall5']:.2f}"
+            print(f"  line {r['line']}: Recall@5 {r5} — {r['diagnosis']} — {r['query'][:100]}")
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    print(f"\nScanned {scanned} files ({unreadable} could not be read).")
+    print(f"{failed} failed, {warned} warnings.")
+    print("Still needs a human: whether each citation actually supports the claim")
+    print("it is attached to, whether the answers are correct, and whether the")
+    print("relevant-doc lists in the golden set are complete — see rag-quality/SKILL.md.")
+    print("A passing run means only that the implemented checks passed. It is not")
+    print("proof the system is grounded or correct.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Evaluate retrieval metrics and citation mechanics for a RAG run."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="JSONL evaluation file, or a directory containing one .jsonl file (default: current directory)")
+    parser.add_argument("--min-recall5", type=float, default=None, help="fail if Recall@5 is below this threshold")
+    parser.add_argument("--min-mrr", type=float, default=None, help="fail if MRR is below this threshold")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's own SovereignFin-3M example figures")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        findings, failed, warned = self_test()
+        if args.json:
+            print(json.dumps({"findings": findings, "failed": failed, "warnings": warned}, indent=2))
+        else:
+            print_text(findings, None, [], 0, 0)
+        return 1 if failed or (args.strict and warned) else 0
+
+    path = os.path.abspath(args.path)
+    if os.path.isdir(path):
+        candidates = sorted(f for f in os.listdir(path) if f.endswith(".jsonl"))
+        if len(candidates) != 1:
+            print(f"expected exactly one .jsonl file in {path}, found {len(candidates)}", file=sys.stderr)
+            return 2
+        eval_path = os.path.join(path, candidates[0])
+    else:
+        eval_path = path
+    if not os.path.exists(eval_path):
+        print(f"no such file: {eval_path}", file=sys.stderr)
+        return 2
+
+    rows, read_problems = read_jsonl(eval_path)
+    findings = [
+        {
+            "id": "RAG-01",
+            "severity": "FAIL",
+            "file": os.path.basename(eval_path),
+            "line": line_no,
+            "message": msg,
+            "evidence": "",
+            "remediation": "Fix the malformed row in the evaluation file.",
+        }
+        for line_no, msg in read_problems
+    ]
+    scanned = 1
+    unreadable = sum(1 for _, msg in read_problems if msg.startswith("cannot read file"))
+
+    more, summary, worst_rows = evaluate(rows)
+    findings += more
+    apply_thresholds(findings, summary, args.min_recall5, args.min_mrr)
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+
+    if args.json:
+        print(json.dumps({
+            "root": eval_path,
+            "scanned_files": scanned,
+            "unreadable_files": unreadable,
+            "failed": failed,
+            "warnings": warned,
+            "summary": summary,
+            "worst_rows": worst_rows,
+            "findings": findings,
+        }, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print_text(findings, summary, worst_rows, scanned, unreadable)
+    return 1 if failed or (args.strict and warned) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

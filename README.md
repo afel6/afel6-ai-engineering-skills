@@ -12,30 +12,32 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 
 ## The skills
 
-| Skill | What it does |
-| --- | --- |
-| `rag-quality` | Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis. |
-| `rag-patterns` | Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal. |
-| `structured-retrieval` | Retrieve whole sections from a document's own structure instead of flat vector chunks, and measure whether the change actually helps. |
-| `memory-as-model` | Encode new knowledge into a dedicated memory model while keeping the language model frozen, for cross-document questions, noisy retrieval and closed models. |
-| `parametric-knowledge` | Integrate a large knowledge graph into a language model with tight memory and latency budgets, and know when retrieval is still the right call. |
-| `air-gapped-deployment` | Run an AI system fully offline: trust boundary, hardware sizing by measurement, quantized models, local stack, verified transfers, privacy hygiene and maintenance. |
-| `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. |
-| `token-economics-and-caching` | The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real. |
-| `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. |
-| `agent-control` | Control what an agent may and may not do: the 8-pillar harness audit, the three-file harness, prompt-as-code, and staying malleable as the frontier moves. |
-| `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. |
-| `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. |
-| `harness-anatomy` | Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold. |
-| `loop-engineering` | Improve a harness with a self-grading loop: write the scoring set first, let a small editor propose edits, score each one, and keep only the winner. |
-| `harness-prompt` | Run a multi-step task inside a harness of plan, context, tools, checks and rules, ending with a verified result and an updated CLAUDE.md. |
-| `evals-and-testing` | Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis. |
-| `vibe-code-safety` | Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project. |
-| `launch-security-checklist` | Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing. |
-| `vibecode-security` | Audit an AI-built app before shipping: the 20 ways in, the 20 pen-test attacks, the 10 lawsuit risks, the 8 senior-dev rules, auth, database checks and a one-line leak test. |
-| `product-ai-architecture` | Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability. |
-| `real-world-testing` | Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass. |
-| `ship-and-signal` | Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof. |
+| Skill | What it does | Level |
+| --- | --- | --- |
+| `rag-quality` | Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis. | Production Critical |
+| `rag-patterns` | Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal. | Intermediate |
+| `structured-retrieval` | Retrieve whole sections from a document's own structure instead of flat vector chunks, and measure whether the change actually helps. | Advanced |
+| `memory-as-model` | Encode new knowledge into a dedicated memory model while keeping the language model frozen, for cross-document questions, noisy retrieval and closed models. | Research |
+| `parametric-knowledge` | Integrate a large knowledge graph into a language model with tight memory and latency budgets, and know when retrieval is still the right call. | Research |
+| `air-gapped-deployment` | Run an AI system fully offline: trust boundary, hardware sizing by measurement, quantized models, local stack, verified transfers, privacy hygiene and maintenance. | Advanced |
+| `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. | Production Critical |
+| `token-economics-and-caching` | The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real. | Intermediate |
+| `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. | Production Critical |
+| `agent-control` | Control what an agent may and may not do: the 8-pillar harness audit, the three-file harness, prompt-as-code, and staying malleable as the frontier moves. | Advanced |
+| `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. | Intermediate |
+| `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. | Intermediate |
+| `harness-anatomy` | Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold. | Advanced |
+| `loop-engineering` | Improve a harness with a self-grading loop: write the scoring set first, let a small editor propose edits, score each one, and keep only the winner. | Research |
+| `harness-prompt` | Run a multi-step task inside a harness of plan, context, tools, checks and rules, ending with a verified result and an updated CLAUDE.md. | Intermediate |
+| `evals-and-testing` | Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis. | Production Critical |
+| `vibe-code-safety` | Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project. | Foundation |
+| `launch-security-checklist` | Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing. | Production Critical |
+| `vibecode-security` | Audit an AI-built app before shipping: the 20 ways in, the 20 pen-test attacks, the 10 lawsuit risks, the 8 senior-dev rules, auth, database checks and a one-line leak test. | Production Critical |
+| `product-ai-architecture` | Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability. | Advanced |
+| `real-world-testing` | Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass. | Intermediate |
+| `ship-and-signal` | Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof. | Foundation |
+
+Level is a maturity judgement: Foundation means start here, Intermediate and Advanced mean working knowledge you can apply today, Research means paper-based and experimental, and Production Critical means the skill gates a launch or a release.
 
 ## Start from an idea
 

@@ -1,0 +1,171 @@
+"""Regression tests for scripts/airgap-check.py.
+
+Each test builds a small throwaway app in a temp dir, runs the check, and
+checks the findings. Run from the repo root:
+
+    python3 -m unittest discover -s scripts/tests -v
+
+The suite proves what the scanner catches and what it deliberately does
+not catch — a scanner that cannot show its own false positives and false
+negatives cannot be trusted as a CI gate.
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "airgap-check.py")
+SCRIPT = os.path.normpath(SCRIPT)
+
+spec = importlib.util.spec_from_file_location("airgap_check", SCRIPT)
+airgap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(airgap)
+
+
+def run_check(files, args=None):
+    """Create an app from {relative path: content}, run the check, return (code, out)."""
+    with tempfile.TemporaryDirectory() as root:
+        for rel, content in files.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(content)
+        cmd = [sys.executable, SCRIPT, root] + (args or [])
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        return proc.returncode, proc.stdout
+
+
+def findings_of(out):
+    """Return the set of check IDs present as FAIL/WARN findings in text output."""
+    found = set()
+    for line in out.splitlines():
+        if not line.startswith(("FAIL", "WARN")):
+            continue
+        for cid in airgap.CHECKS:
+            if f"  {cid}  " in line:
+                found.add(cid)
+    return found
+
+
+class TestHostedCalls(unittest.TestCase):
+    def test_hosted_model_call_is_flagged(self):
+        code, out = run_check({
+            "src/app.py": "import requests\nr = requests.get('https://api.openai.com/v1/models')\n",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-01", findings_of(out))
+
+    def test_allow_host_waives_the_hosted_call(self):
+        code, out = run_check({
+            "src/app.py": "import requests\nr = requests.get('https://api.openai.com/v1/models')\n",
+        }, args=["--allow-host", "api.openai.com"])
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertEqual(code, 0, out)  # only the AIR-05 no-local-runtime warning remains
+
+    def test_localhost_only_app_passes(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import requests\n"
+                "r = requests.post('http://localhost:11434/api/generate', json={'model': 'llama3'})\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+        self.assertIn("AIR-03", out)  # the local call is listed, not hidden
+
+    def test_fetch_to_external_host_is_warned(self):
+        code, out = run_check({
+            "src/app.js": "const r = await fetch('https://example.com/api/status');\n",
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+
+    def test_dynamic_url_is_warned_not_failed(self):
+        code, out = run_check({
+            "src/app.py": "import requests\nr = requests.get(url)\n",
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertEqual(code, 0, out)
+
+    def test_relative_url_is_not_an_outbound_call(self):
+        code, out = run_check({
+            "src/app.js": "const r = await fetch('/api/status');\n",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+
+
+class TestKeysAndFallback(unittest.TestCase):
+    def test_hardcoded_key_is_flagged(self):
+        code, out = run_check({
+            "src/app.py": "API_KEY = \"sk-live-abcdefgh12345678\"\nimport requests\nr = requests.get('http://localhost:11434/api/tags')\n",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-04", findings_of(out))
+
+    def test_key_in_env_file_is_not_flagged(self):
+        # .env files are the correct home for keys.
+        code, out = run_check({
+            ".env": "OPENAI_API_KEY=sk-live-abcdefgh12345678\n",
+            "src/app.py": "print('hello')\n",
+        })
+        self.assertNotIn("AIR-04", findings_of(out))
+
+    def test_hosted_call_without_optin_fails_when_ollama_configured(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import requests\n"
+                "r = requests.post('http://localhost:11434/api/generate', json={})\n"
+                "r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertIn("AIR-01", findings_of(out))
+        self.assertIn("AIR-05", findings_of(out))
+
+    def test_explicit_optin_suppresses_the_default_path_failure(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import os, requests\n"
+                "r = requests.post('http://localhost:11434/api/generate', json={})\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertIn("AIR-01", findings_of(out))  # the host still needs --allow-host
+        self.assertNotIn("AIR-05", findings_of(out))
+
+
+class TestOutput(unittest.TestCase):
+    def test_json_output_has_shared_format(self):
+        code, out = run_check({
+            "src/app.py": "import requests\nr = requests.get('https://api.openai.com/v1/models')\n",
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(data["failed"], 1)
+        finding = [f for f in data["findings"] if f["id"] == "AIR-01"][0]
+        for key in ("id", "severity", "file", "line", "message", "evidence", "remediation"):
+            self.assertIn(key, finding)
+        self.assertEqual(code, 1)
+
+    def test_ignore_comment_suppresses_finding(self):
+        code, out = run_check({
+            "src/app.py": "import requests\nr = requests.get('https://example.com/api')  # airgap-check: ignore AIR-02\n",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_clean_app_reports_scanned_files(self):
+        code, out = run_check({"src/app.py": "print('hello')\n"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("Scanned 1 files", out)
+        self.assertIn("does NOT mean this system is air-gapped", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -47,6 +47,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Test significance before claiming an improvement, using McNemar for paired yes or no outcomes, and report the p value beside the improvement.
 - A p value above 0.05 means the experiment did not provide enough evidence for an improvement — it does not prove there is no improvement. Say "not enough evidence", never "no difference".
 - Report the confidence interval for the difference alongside the p value, and plan the sample size before the test so it has the power to detect the improvement you care about. When you test several metrics, correct for multiple comparisons.
+- State the sample size (n) beside every p value — a p value without n cannot be checked. The same p value means different things at different sample sizes, and a comparison run on a subset must say so instead of letting the reader assume the full set.
 - In the SovereignFin-3M example the numeric match improvement from 0.875 to 0.925 has a McNemar p value of 0.289, so it is not significant and must not be presented as a win.
 - Write a verify script that recomputes the committed claims from the committed per row files and exits non-zero on any mismatch, following scripts/verify_claims.py.
 - Run the verify script in CI on every pull request, and treat a mismatch as a failed check.

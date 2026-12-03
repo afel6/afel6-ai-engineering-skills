@@ -1,0 +1,190 @@
+# Sources
+
+Every source the skills cite, in one place. If you quote a figure from a
+skill, check here first: the entry says whether the skill gives a link or an
+identifier, and whether that identifier was verified.
+
+Verification statuses mean:
+
+- **verified** — the identifier is given in the skill exactly as written
+  here, and it is well-formed (for example a well-formed arXiv ID or CVE ID).
+  That confirms the reference exists in that form, not that every number
+  taken from it was checked.
+- **as cited in the skill — not independently verified** — the skill names
+  the source but gives no link or identifier to check, or the claim comes
+  from a video caption or on-screen card that was not independently checked.
+- **no link given in the skill** — the skill names the source but gives no
+  URL or identifier at all.
+
+No URL in this file was invented. Where a skill gives no link, none is shown.
+
+## Papers
+
+- **MEMo: Memory as a Model** — Ryan Wei Heng Quek and colleagues, NUS,
+  University of Tokyo, Liquid AI, MIT CSAIL, AI Singapore, A*STAR, SMART.
+  The source for the memory-model method and its claims (cross-document
+  synthesis, robustness to retrieval noise, no access to language-model
+  weights or logits, retrieval cost independent of corpus size; reported
+  strong performance on BrowseComp-Plus, NarrativeQA and MuSiQue).
+  Cited in: `memory-as-model`. Status: **no link given in the skill** —
+  no arXiv ID or URL is quoted, so the identifier could not be verified.
+- **AtlasKV: Augmenting LLMs with Billion-Scale Knowledge Graphs in 20GB
+  VRAM** — Haoyu Huang and colleagues, HKUST and Huawei Theory Lab. The
+  source for the parametric-knowledge method and its scale and performance
+  claims (1B triples in 20GB VRAM, as attributed in the skill).
+  Cited in: `parametric-knowledge`. Status: **no link given in the skill**.
+- **Harness Engineering: Anatomy, Architecture, and Evolution of Coding
+  Agents** — Paul Barbaste, Tristan Darrigol, Germain Vu, Tom Wiltberger,
+  Inclusive Brains and Wavestone AI Lab, July 2026, arXiv:2609.00006v1.
+  The source for the seven subsystems and the study of eleven production
+  coding harnesses. Cited in: `harness-anatomy`. Status: **verified** —
+  arXiv ID quoted in the skill.
+- **Harness Engineering for Agentic AI Coding Tools** — Galster et al.,
+  arXiv:2602.14690. The 2,853-repo study cited for the eight-pillar audit
+  (context files the top mechanism at 90.6 percent, others under 20
+  percent). Cited in: `agent-control`, as cited in the video.
+  Status: **verified** — arXiv ID quoted in the skill.
+- **STAIR** — a generative retrieval system from IBM Research, described in
+  a write-up the author saved. The source for the structured-retrieval
+  figures (under 0.05 percent hallucination, 82.6 percent Recall@1, as
+  attributed in the skill). Cited in: `structured-retrieval`.
+  Status: **as cited in the skill — not independently verified** — the
+  figures come from screenshots, not from a checked copy of the write-up.
+- **PageIndex** — a vectorless reasoning-based retrieval engine, described
+  on its site, in its GitHub repo and in a Medium article by Vishal Mysore.
+  The source for the structured-retrieval figures (98.7 percent on
+  FinanceBench, as attributed in the skill). Cited in:
+  `structured-retrieval`. Status: **as cited in the skill — not
+  independently verified** — the figure comes from a screenshot.
+- **Loop-engineering paper** — a paper by a team of Chinese researchers,
+  known to the repo only through reading notes from 2026. The source for
+  the self-grading harness loop (small editor model, held-out scoring set,
+  only the best edit survives). Cited in: `loop-engineering`.
+  Status: **no link given in the skill** — no title or identifier is quoted.
+- **Terminal-Bench 2.0, GPT-5.2-CODEX, 52.8 percent to 66.5 percent** —
+  reported in LangChain, "Improving Deep Agents with harness engineering",
+  February 2026, as cited in the video. The source for the claim that a
+  harness upgrade alone solved 26 percent more tasks. Cited in:
+  `agent-control`. Status: **as cited in the skill — not independently
+  verified**.
+
+## Creator videos, posts and notes
+
+- **Aidan Murphy (murphmaxxing)** — videos: the 20 ways into a vibecoded
+  app; the 20 pen-test attacks that hit real companies; the 10 ways an app
+  gets sued; vibecoder vs senior dev ep. 1 (security, the 8 senior-dev
+  rules); the AI-slop video (20 de-slop checks, built on "unslop"); the
+  harness videos (8 pillars, three-file harness). Cited in:
+  `vibecode-security`, `agent-control`, `real-world-testing`.
+  Status: **as cited in the skill — not independently verified** — the
+  videos list the holes; their fixes are gated behind the creator's guides
+  and were not obtained, so each fix in the skill is the standard
+  mitigation, not the creator's fix. Lawsuit cases and amounts are as shown
+  on the video's cards, not independently verified.
+- **Walaa (code aether)** — videos: AI-built login systems (auth token in
+  localStorage); five database commands; the one-line IDOR leak test.
+  Cited in: `vibecode-security`. Status: **as cited in the skill — not
+  independently verified**.
+- **Mohamed Nabil (mnabilai66)** — videos and writing on AI products: the 8
+  layers of a company AI assistant (parcelco / Nova example) and the
+  Friday-edit lesson (a struck-through word in the system prompt undoes a
+  rule while all checks stay green). Cited in: `product-ai-architecture`,
+  `agent-control`. Status: **as cited in the skill — not independently
+  verified**.
+- **Ryan Naghib** — the 18 pre-launch security settings; the secrets rules;
+  the vibe-coding video (Closetloop shopping app, vintage denim chore
+  jacket, 64 dollars). Cited in: `launch-security-checklist`,
+  `vibe-code-safety`, `real-world-testing`. Status: **as cited in the
+  skill — not independently verified**.
+- **Matt Murphy (mattmurphyai)** — network exposure and patch-gap rules;
+  agent enforcement rules (deny hooks, identities, approval, audit log).
+  Cited in: `vibe-code-safety`, `agent-harness-safety`. Status: **as
+  cited in the skill — not independently verified**.
+- **Shirin Jam** — "All the RAG in 45 seconds", the seven RAG patterns.
+  Cited in: `rag-patterns`. Status: **as cited in the skill — not
+  independently verified**.
+- **Damir Sokolovsky (@heydamir on X)** — "unslop", the basis of the
+  20 de-slop checks. Cited in: `real-world-testing`, via Aidan Murphy's
+  video. Status: **as cited in the skill — not independently verified**.
+- **Valentin, November 2026 notes on X** — the three-agent harness (planner,
+  generator, evaluator), describing work by Anthropic's Labs team; solo one
+  sentence prompt gave a broken game in 20 minutes for $9, the harness ran
+  6 hours for $200 and the game was playable. Cited in: `harness-design`.
+  Status: **as cited in the skill — not independently verified**.
+- **Anthropic engineering post on MCP tools run as code** — the worked
+  example where context shrank from 150,000 to 2,000 tokens (98.7 percent
+  less, as reported in the note). Cited in: `mcp-code-mode`.
+  Status: **no link given in the skill**.
+- **Research Note — "Cherny-inspired harness prompt — Opus 5.5"** — a
+  research note the author saved, adapted from Claude Code habits Boris
+  Cherny has shared publicly. Not written or endorsed by Boris Cherny.
+  Cited in: `harness-prompt`. Status: **no link given in the skill**.
+- **Google Artemis** — open-source tool for driving a real Android phone,
+  cited as the style to follow for real-device testing. Cited in:
+  `real-world-testing`. Status: **as cited in the skill — not
+  independently verified**.
+
+## Framework, standards and vendor documentation
+
+- **OWASP Top 10 for LLM Applications (2025)** — prompt injection listed
+  as LLM01; OWASP unvalidated redirects. Cited in: `vibecode-security`
+  (fixes are the standard mitigations from OWASP and the framework docs).
+  Status: **no link given in the skill**.
+- **PortSwigger Web Security Academy** — request smuggling (CL.TE) and path
+  traversal research, as cited on the video's cards. Cited in:
+  `vibecode-security`. Status: **no link given in the skill**.
+- **Apache CVE-2021-41773** — path traversal in Apache HTTP Server, cited
+  as critical on the video's on-screen card. Cited in:
+  `vibecode-security`. Status: **verified** — CVE ID quoted in the skill.
+- **Veracode** — the claim, as stated in a video caption, that AI-written
+  code had security flaws in 45 percent of Veracode's tests. Cited in:
+  `vibecode-security`. Status: **as cited in the skill — not
+  independently verified**.
+- **Prisma documentation** — `$queryRaw` tagged-template parameterisation,
+  `$queryRawUnsafe`, `Prisma.raw`, `Prisma.sql`. Cited in:
+  `vibecode-security` (and checked by the audit script). Status: **no link
+  given in the skill**.
+- **Vite documentation** — keys in frontend code and frontend env vars are
+  public. Cited in: `vibecode-security`. Status: **no link given in the
+  skill**.
+- **Supabase, Clerk, Sentry documentation** — Supabase Auth / Clerk as
+  proven auth providers; Sentry for error and failed-login alerting; RLS
+  policies. Cited in: `vibecode-security`. Status: **no link given in the
+  skill**.
+- **Claude Code documentation** — default permission prompts on, bypass
+  mode only inside a container or virtual machine. Cited in:
+  `vibecode-security`, as cited in the video. Status: **no link given in
+  the skill**.
+- **GitLab 2017 backup incident** — five backup methods, none of them
+  worked. Cited in: `vibecode-security`, as cited in the video.
+  Status: **as cited in the skill — not independently verified**.
+- **Google Cloud, October 2023** — HTTP/2 Rapid Reset stopped at 398
+  million requests per second. Cited in: `vibecode-security`, as shown in
+  the video. Status: **as cited in the skill — not independently verified**.
+- **arXiv 2026 study on hallucinated package names** — about 6 percent of
+  AI-invented package names (6.1 percent as shown on screen). Cited in:
+  `vibecode-security`, as cited in the video. Status: **as cited in the
+  skill — not independently verified** — no arXiv ID is quoted.
+
+## Own-project evidence
+
+These are the author's own measured results, used as worked examples. Copy
+the method, not the numbers.
+
+- **SovereignFin-3M retrieval evaluation** — Recall@5 0.911 with ticker
+  filter (0.868 without), numeric match 0.925 vs 0.875 (McNemar p = 0.289,
+  not significant), citation 0.900 vs 0.825 (p = 0.064), latency p50/p95
+  4172/7388 ms; `verify.py` recomputes 72 committed claims, 72 of 72 pass.
+  Cited in: `rag-quality`, `evals-and-testing`. Status: measured in the
+  author's own project; the numbers are the example, not a target.
+- **SovereignFin-3M, AegisMed-4M, folio-ocr, section-team** — the author's
+  projects the skills are grounded in. Cited in: README, and across the
+  skills as worked examples. Status: the author's own work.
+
+## Creators credited in the README without a skill-level citation
+
+The README credits public advice from Bashiri Smith, Hayden Smith, Jake
+Van Clief and NextWork. No specific claim in any skill traces to them in
+this sweep — they are credited at the repo level, not cited for a
+particular rule or figure. If a skill later names one of them for a
+specific claim, add the entry here with the skill and the status.

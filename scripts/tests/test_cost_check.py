@@ -1,0 +1,188 @@
+"""Regression tests for scripts/cost-check.py.
+
+Each test builds small throwaway cost logs in a temp dir, runs the check,
+and checks the findings. Run from the repo root:
+
+    python3 -m unittest discover -s scripts/tests -v
+
+The suite proves what the verifier catches and what it deliberately does
+not claim: a passing run means the arithmetic checks out against the
+given prices, not that the system is cheap or the prices are right.
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "cost-check.py")
+SCRIPT = os.path.normpath(SCRIPT)
+
+spec = importlib.util.spec_from_file_location("cost_check", SCRIPT)
+cost = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cost)
+
+# Default prices: 1 per 1k input, 3 per 1k output, cached input free.
+# A row of 2,000 in / 500 out with no cache costs 2*1 + 0.5*3 = 3.5.
+GOOD_ROWS = [
+    {"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+     "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5},
+    {"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+     "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5},
+    {"task": "summarise", "model": "hosted-big", "input_tokens": 4000,
+     "output_tokens": 1000, "cached_input_tokens": 0, "cost": 7.0},
+]
+
+
+def run_cost(files, args=None):
+    """Create logs from {relative path: content}, run the check, return (code, out)."""
+    with tempfile.TemporaryDirectory() as root:
+        for rel, content in files.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(content if isinstance(content, str) else json.dumps(content))
+        cmd = [sys.executable, SCRIPT] + (args or [])
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=root)
+        return proc.returncode, proc.stdout
+
+
+def findings_of(out):
+    """Return the set of check IDs present as FAIL/WARN findings in text output."""
+    found = set()
+    for line in out.splitlines():
+        if not line.startswith(("FAIL", "WARN")):
+            continue
+        for cid in cost.CHECKS:
+            if f"  {cid}  " in line:
+                found.add(cid)
+    return found
+
+
+class TestRowVerification(unittest.TestCase):
+    def test_correct_log_passes(self):
+        code, out = run_cost({"costs.json": GOOD_ROWS}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-01", findings_of(out))
+
+    def test_wrong_stated_cost_is_caught(self):
+        rows = [dict(GOOD_ROWS[0], cost=2.0)]  # recomputation says 3.5
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+
+    def test_verbose_prints_the_recomputation(self):
+        code, out = run_cost({"costs.json": GOOD_ROWS}, args=["costs.json", "--verbose"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("expected 3.5000 (stated 3.5000", out)
+
+    def test_missing_field_row_is_warned_and_skipped(self):
+        rows = [dict(GOOD_ROWS[0]), {"task": "qa", "model": "hosted-big"}]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertIn("COST-05", findings_of(out))
+        self.assertIn("Checked 1 rows (1 skipped)", out)
+        self.assertEqual(code, 0, out)
+
+    def test_json_output_has_shared_format(self):
+        rows = [dict(GOOD_ROWS[0], cost=2.0)]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json", "--json"])
+        data = json.loads(out)
+        self.assertEqual(data["failed"], 1)
+        finding = [f for f in data["findings"] if f["id"] == "COST-01"][0]
+        for key in ("id", "severity", "file", "line", "message", "evidence", "remediation"):
+            self.assertIn(key, finding)
+        self.assertEqual(code, 1)
+
+
+class TestSelfTest(unittest.TestCase):
+    def test_self_test_asserts_1950(self):
+        code, out = run_cost({}, args=["--self-test"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("1950.0", out)
+        self.assertIn("after_filtering: computed 1950.0, expected 1950.0", out)
+
+    def test_self_test_steps_are_all_present(self):
+        code, out = run_cost({}, args=["--self-test"])
+        for step in ("baseline: computed 3500.0", "after_cache: computed 2700.0",
+                     "after_routing: computed 2250.0"):
+            self.assertIn(step, out)
+
+
+class TestBudgetAndDrivers(unittest.TestCase):
+    def test_task_over_budget_warns(self):
+        code, out = run_cost({"costs.json": GOOD_ROWS},
+                             args=["costs.json", "--budget", "5"])
+        self.assertIn("COST-03", findings_of(out))
+        self.assertIn("summarise", out)
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+
+    def test_task_over_budget_fails_with_strict(self):
+        code, out = run_cost({"costs.json": GOOD_ROWS},
+                             args=["costs.json", "--budget", "5", "--strict"])
+        self.assertEqual(code, 1, out)
+
+    def test_top_drivers_reported(self):
+        code, out = run_cost({"costs.json": GOOD_ROWS}, args=["costs.json"])
+        self.assertIn("Top cost drivers", out)
+        self.assertIn("summarise: 7.00", out)
+
+
+class TestSavings(unittest.TestCase):
+    BEFORE = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        for _ in range(10)
+    ]
+
+    def test_caching_claim_supported_when_cache_share_rises(self):
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("saving", out.lower())
+        self.assertNotIn("COST-04", findings_of(out))
+
+    def test_false_routing_claim_is_refused(self):
+        after = [dict(r) for r in self.BEFORE]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "routing"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-04", findings_of(out))
+
+    def test_unattributable_saving_is_warned(self):
+        # Fewer rows, same per-row inputs: the total falls, but no step changed.
+        after = [dict(r) for r in self.BEFORE[:5]]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertIn("COST-04", findings_of(out))
+        self.assertEqual(code, 0, out)
+
+    def test_routing_claim_supported_when_output_moves_to_local(self):
+        after = [
+            {"task": "summarise", "model": "ollama-local", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 0, "cost": 0.0}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "routing"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-04", findings_of(out))
+
+
+if __name__ == "__main__":
+    unittest.main()

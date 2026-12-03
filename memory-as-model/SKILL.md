@@ -42,6 +42,34 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
 - Check the paper's reported evidence, which is that the authors report strong performance on three benchmarks named BrowseComp-Plus, NarrativeQA and MuSiQue, compared with existing methods across diverse settings.
 - State the limits of that evidence in your own words, because strong performance on three benchmarks does not prove the method wins on your questions, your documents or your language model.
 
+## Run the comparison yourself
+
+- Build a fixed fact set first, and commit it beside the results, so the
+  comparison can be re-run by anyone. The set is one JSON object per line:
+  question, answer, facts, and an optional split of train or held_out.
+  Use at least 100 questions and at least 20 held out. Leave split out and
+  the script below holds out every fifth item instead, deterministically.
+- Make every question's answer appear verbatim in at least one of its
+  facts, and include distractor facts with the same entities and different
+  values, so keyword overlap alone is not trivially perfect.
+- Run the baseline before you build anything: `python3
+  scripts/memory-eval.py facts.jsonl`. It ranks every fact by keyword
+  overlap with the question, takes the top fact, and scores the question
+  correct when the expected answer appears verbatim in it. Record the
+  top-1 accuracy on the held-out split. The script measures the baseline
+  only — it has no model and no memory, and it does not pretend otherwise.
+- Run the memory-model variant on the same file and the same held-out
+  split, with the language model frozen. Score it with the same rule: a
+  question is correct when the expected answer, normalised to lowercase
+  with punctuation stripped, appears verbatim in the model's answer.
+- The bar is the baseline's top-1 accuracy on that held-out set. The
+  memory model must beat it. Report both numbers, the set size and the
+  commit, side by side. If it cannot beat a keyword baseline, it has not
+  earned its place — fix the memory model or drop it, and say which.
+- Run the two checks the baseline cannot run: feed the memory outdated or
+  incorrect knowledge and record what it returns, and time and cost a
+  memory update end to end against reindexing a retrieval store.
+
 ## Check before you ship
 
 - Confirm the cross-document accuracy was measured on your own questions, not only on the benchmarks the paper reports.

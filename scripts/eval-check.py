@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""Compare two paired evaluation runs the way evals-and-testing says to.
+
+This is the executable half of the evals-and-testing skill: the skill tells
+you to compare changes on the same golden set and test significance before
+claiming a win; this script does the comparison and the test, so a win is a
+number, not a feeling. It reads per-row results committed as JSONL files,
+the same format the skill asks you to commit in the repo.
+
+Usage:
+    python3 eval-check.py /path/to/eval-dir
+        # expects baseline.jsonl and candidate.jsonl in the directory,
+        # plus an optional golden.jsonl to check coverage against.
+    python3 eval-check.py /path/to/eval-dir --baseline b.jsonl --candidate c.jsonl
+    python3 eval-check.py --self-test
+        # checks the skill's own SovereignFin-3M example figures.
+
+Input format (one JSON object per line):
+    {"id": "q-001", "correct": true}
+
+The two files must cover the same items. Each row is one paired outcome:
+baseline correct or not, candidate correct or not. The script computes
+accuracy for each run, runs a McNemar test on the paired outcomes, and
+reports a Wilson-style confidence interval for the accuracy difference.
+
+Exit code 0 means no failing check; 1 means at least one check failed
+(bad data, or a significant regression). With --strict, warnings also fail.
+Standard library only.
+
+Statistics, kept honest and simple:
+- McNemar chi-square with 1 degree of freedom on the discordant pairs:
+  b = baseline wrong, candidate right; c = baseline right, candidate
+  wrong. chi2 = (b - c)^2 / (b + c). When b + c is small (under 25) the
+  continuity-corrected form (|b - c| - 1)^2 / (b + c) is used and the
+  output says so. p = 1 - erf(sqrt(chi2 / 2)).
+- If b + c < 10 the test is underpowered: the p-value is reported but no
+  significance is claimed, whatever it says.
+- The confidence interval for the accuracy difference is a Wilson score
+  interval on the share of discordant pairs favouring the candidate,
+  converted back to an accuracy difference. It conditions on the number
+  of discordant pairs: pairs where both runs agreed carry no information
+  about the difference, which is exactly right for a paired comparison.
+  When there are no discordant pairs the difference is exactly 0.
+- Verdicts use the skill's own language. "Improvement" only when the
+  difference is significant (p < 0.05, candidate better, test powered).
+  p > 0.05 means "not enough evidence" — never "no difference". A
+  significant difference in the wrong direction is a regression.
+
+A passing run means only that the implemented checks passed. It is not
+proof the system is good, and a non-significant result is not proof the
+two versions are equal.
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+
+Z_95 = 1.96
+ALPHA = 0.05
+
+CHECKS = {
+    "EVAL-01": ("FAIL", "ID coverage mismatch"),
+    "EVAL-02": ("WARN", "same IDs in a different order"),
+    "EVAL-03": ("FAIL", "malformed row"),
+    "EVAL-04": ("VARIES", "verdict"),  # PASS for improvement, WARN for not enough evidence, FAIL for regression
+    "EVAL-05": ("WARN", "McNemar test underpowered"),
+}
+
+
+def chi2_to_p(chi2):
+    """p-value for a chi-square statistic with 1 degree of freedom."""
+    if chi2 <= 0:
+        return 1.0
+    return 1.0 - math.erf(math.sqrt(chi2 / 2.0))
+
+
+def p_to_chi2(p, lo=0.0, hi=100.0):
+    """Inverse of chi2_to_p by bisection. Used only by --self-test."""
+    for _ in range(100):
+        mid = (lo + hi) / 2.0
+        if chi2_to_p(mid) > p:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2.0
+
+
+def wilson_interval(p_hat, n, z=Z_95):
+    """Wilson score interval for a proportion. Returns (lo, hi)."""
+    if n <= 0:
+        return (0.0, 0.0)
+    denom = 1.0 + z * z / n
+    centre = (p_hat + z * z / (2.0 * n)) / denom
+    half = z * math.sqrt(p_hat * (1.0 - p_hat) / n + z * z / (4.0 * n * n)) / denom
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def paired_difference_ci(b, c, n, z=Z_95):
+    """Wilson-style 95% CI for the paired accuracy difference.
+
+    Conditions on the discordant pairs: among the m = b + c pairs where
+    the runs disagreed, the share favouring the candidate is b / m. A
+    Wilson interval on that share, converted back with
+    d = (2q - 1) * m / n, gives the interval for the difference.
+    """
+    m = b + c
+    if m == 0:
+        return (0.0, 0.0)
+    lo_q, hi_q = wilson_interval(b / m, m, z)
+    return ((2.0 * lo_q - 1.0) * m / n, (2.0 * hi_q - 1.0) * m / n)
+
+
+def mcnemar(b, c):
+    """McNemar test on discordant counts. Returns (chi2, p, corrected).
+
+    The continuity correction is used when the discordant count is
+    small (under 25), and the caller reports that it was used.
+    """
+    m = b + c
+    if m == 0:
+        return (0.0, 1.0, False)
+    corrected = m < 25
+    if corrected:
+        chi2 = (abs(b - c) - 1.0) ** 2 / m
+    else:
+        chi2 = (b - c) ** 2 / m
+    return (chi2, chi2_to_p(chi2), corrected)
+
+
+def read_jsonl(path):
+    """Read a JSONL file. Returns (rows, problems).
+
+    rows: list of (line_no, obj). problems: list of (line_no, message)
+    for lines that are not valid JSON objects.
+    """
+    rows = []
+    problems = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError as exc:
+        return [], [(0, f"cannot read file: {exc}")]
+    for i, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as exc:
+            problems.append((i, f"not valid JSON: {exc}"))
+            continue
+        if not isinstance(obj, dict):
+            problems.append((i, "row is not a JSON object"))
+            continue
+        rows.append((i, obj))
+    return rows, problems
+
+
+def validate_rows(rows, filename):
+    """Check each row has an id and a boolean correct. Returns problems.
+
+    Each problem is (line_no, message). Also flags duplicate ids.
+    """
+    problems = []
+    seen = {}
+    for line_no, obj in rows:
+        rid = obj.get("id")
+        if rid is None or rid == "":
+            problems.append((line_no, "row has no id"))
+            continue
+        if rid in seen:
+            problems.append((line_no, f"duplicate id {rid!r} (first seen on line {seen[rid]})"))
+            continue
+        seen[rid] = line_no
+        if "correct" not in obj:
+            problems.append((line_no, f"row {rid!r} has no 'correct' field"))
+        elif not isinstance(obj["correct"], bool):
+            problems.append((line_no, f"row {rid!r} has a non-boolean 'correct' value: {obj['correct']!r}"))
+    return problems
+
+
+def load_run(path, label):
+    """Load one run file. Returns (outcomes, problems).
+
+    outcomes: dict id -> bool. problems: list of finding dicts.
+    """
+    rows, read_problems = read_jsonl(path)
+    problems = [
+        {
+            "id": "EVAL-03",
+            "severity": "FAIL",
+            "file": os.path.basename(path),
+            "line": line_no,
+            "message": msg,
+            "evidence": "",
+            "remediation": f"Fix the malformed row in {label} and re-run.",
+        }
+        for line_no, msg in read_problems
+    ]
+    problems += [
+        {
+            "id": "EVAL-03",
+            "severity": "FAIL",
+            "file": os.path.basename(path),
+            "line": line_no,
+            "message": msg,
+            "evidence": "",
+            "remediation": f"Fix the row in {label} so every row has an id and a boolean 'correct'.",
+        }
+        for line_no, msg in validate_rows(rows, path)
+    ]
+    outcomes = {}
+    for _, obj in rows:
+        if isinstance(obj.get("id"), str) and isinstance(obj.get("correct"), bool):
+            outcomes[obj["id"]] = obj["correct"]
+    return outcomes, problems
+
+
+def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
+    """Compare two runs. Returns (findings, summary or None).
+
+    findings: list of finding dicts. summary: dict of computed numbers,
+    or None when the data is too broken to compare.
+    """
+    findings = []
+
+    # EVAL-01: coverage. Against the golden set when one is given,
+    # otherwise the two files must cover each other exactly.
+    base_ids = set(baseline)
+    cand_ids = set(candidate)
+    if golden is not None:
+        gold_ids = set(golden)
+        for label, ids, name in (("baseline", base_ids, base_name), ("candidate", cand_ids, cand_name)):
+            missing = sorted(gold_ids - ids)
+            extra = sorted(ids - gold_ids)
+            if missing or extra:
+                detail = []
+                if missing:
+                    detail.append(f"missing {len(missing)} golden ids, e.g. {missing[:5]}")
+                if extra:
+                    detail.append(f"{len(extra)} ids not in the golden set, e.g. {extra[:5]}")
+                findings.append({
+                    "id": "EVAL-01",
+                    "severity": "FAIL",
+                    "file": name,
+                    "line": 0,
+                    "message": f"{label} does not cover exactly the golden ids: {'; '.join(detail)}",
+                    "evidence": f"golden has {len(gold_ids)} ids, {label} has {len(ids)}",
+                    "remediation": "Run both versions on the same frozen golden set, and commit the per-row files together.",
+                })
+    else:
+        missing = sorted(base_ids - cand_ids)
+        extra = sorted(cand_ids - base_ids)
+        if missing or extra:
+            detail = []
+            if missing:
+                detail.append(f"in baseline but not candidate, e.g. {missing[:5]}")
+            if extra:
+                detail.append(f"in candidate but not baseline, e.g. {extra[:5]}")
+            findings.append({
+                "id": "EVAL-01",
+                "severity": "FAIL",
+                "file": cand_name,
+                "line": 0,
+                "message": f"the two files do not cover the same ids: {'; '.join(detail)}",
+                "evidence": f"baseline has {len(base_ids)} ids, candidate has {len(cand_ids)} ids",
+                "remediation": "Run both versions on the same frozen golden set, and commit the per-row files together.",
+            })
+
+    if any(f["severity"] == "FAIL" for f in findings):
+        return findings, None
+
+    # EVAL-02: order. Comparison is by id, so a different order is a
+    # warning, not a failure — but the skill says same inputs, same order.
+    if list(baseline) != list(candidate):
+        findings.append({
+            "id": "EVAL-02",
+            "severity": "WARN",
+            "file": cand_name,
+            "line": 0,
+            "message": "same ids but in a different order — compared by id, not by position",
+            "evidence": "",
+            "remediation": "Write both files in the same order so a future reader can diff them line by line.",
+        })
+
+    ids = list(baseline)
+    n = len(ids)
+    if n == 0:
+        findings.append({
+            "id": "EVAL-01",
+            "severity": "FAIL",
+            "file": cand_name,
+            "line": 0,
+            "message": "no rows to compare — both files are empty",
+            "evidence": "",
+            "remediation": "Run the golden set on both versions and commit the per-row files.",
+        })
+        return findings, None
+    a = sum(1 for i in ids if baseline[i] and candidate[i])
+    b = sum(1 for i in ids if not baseline[i] and candidate[i])
+    c = sum(1 for i in ids if baseline[i] and not candidate[i])
+    d = sum(1 for i in ids if not baseline[i] and not candidate[i])
+    acc_base = (a + c) / n
+    acc_cand = (a + b) / n
+    diff = acc_cand - acc_base
+    chi2, p, corrected = mcnemar(b, c)
+    ci_lo, ci_hi = paired_difference_ci(b, c, n)
+
+    summary = {
+        "n": n,
+        "a_both_right": a,
+        "b_base_wrong_cand_right": b,
+        "c_base_right_cand_wrong": c,
+        "d_both_wrong": d,
+        "acc_baseline": acc_base,
+        "acc_candidate": acc_cand,
+        "diff": diff,
+        "chi2": chi2,
+        "p": p,
+        "corrected": corrected,
+        "ci_lo": ci_lo,
+        "ci_hi": ci_hi,
+    }
+
+    # EVAL-05: power. With fewer than 10 discordant pairs the test
+    # cannot say anything reliable, whatever the p-value says.
+    if b + c < 10:
+        findings.append({
+            "id": "EVAL-05",
+            "severity": "WARN",
+            "file": "comparison",
+            "line": 0,
+            "message": f"McNemar test underpowered: only {b + c} discordant pairs out of {n} items",
+            "evidence": f"b={b}, c={c}",
+            "remediation": "Grow the golden set before claiming anything — the skill says to treat a small set as weak evidence and say how many cases the claim rests on.",
+        })
+
+    # EVAL-04: the verdict, in the skill's own language.
+    if b + c == 0:
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "PASS",
+            "file": "comparison",
+            "line": 0,
+            "message": f"identical outcomes on all {n} items — no change observed",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}",
+            "remediation": "No action. Identical outcomes are a fact about these rows, not a statistical claim.",
+        })
+    elif b + c < 10:
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "WARN",
+            "file": "comparison",
+            "line": 0,
+            "message": "not enough evidence — the test is underpowered, so no improvement is claimed",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, p={p:.3f} on {b + c} discordant pairs",
+            "remediation": "Grow the golden set and re-run; do not present the difference as a win.",
+        })
+    elif p < ALPHA and diff > 0:
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "PASS",
+            "file": "comparison",
+            "line": 0,
+            "message": f"improvement: candidate is better and the difference is significant (p={p:.3f})",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
+            "remediation": "Record the before and after rates with the run date and the commit, and keep the losing version in the record.",
+        })
+    elif p < ALPHA and diff < 0:
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "FAIL",
+            "file": "comparison",
+            "line": 0,
+            "message": f"significant regression: candidate is worse and the difference is significant (p={p:.3f})",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
+            "remediation": "Do not merge. Diagnose the failing stage first — check retrieval before ranking, ranking before generation — and fix the stage that failed.",
+        })
+    else:
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "WARN",
+            "file": "comparison",
+            "line": 0,
+            "message": "not enough evidence — the difference is not significant, so no improvement is claimed",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, p={p:.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
+            "remediation": "Say 'not enough evidence', never 'no difference'. Grow the set or accept that this change is unproven.",
+        })
+
+    return findings, summary
+
+
+def self_test():
+    """Check the skill's own SovereignFin-3M example figures.
+
+    The skill states, for the numeric-match comparison, 0.925 against
+    0.875 with a McNemar p value of 0.289; for citation, 0.900 against
+    0.825 with p 0.064; and for Recall at 5, 0.911 with the ticker filter
+    against 0.868 without it, on 1782 questions. The skill does not state
+    the sample size for the numeric-match and citation comparisons, so
+    this test checks internal consistency, not exact reproduction:
+    - the stated interpretations must follow from the stated p-values;
+    - there must exist a feasible sample size for each p-value;
+    - the recall figures must match integer counts on 1782 questions.
+    Returns (findings, failed, warned).
+    """
+    findings = []
+
+    # EVAL-S1/S2: the interpretation follows from the p-value.
+    for check_id, name, p in (("EVAL-S1", "numeric match", 0.289), ("EVAL-S2", "citation", 0.064)):
+        if p > ALPHA:
+            findings.append({
+                "id": check_id,
+                "severity": "PASS",
+                "file": "self-test",
+                "line": 0,
+                "message": f"{name}: p={p} is above 0.05, so the skill is right not to present it as a win",
+                "evidence": "the skill says 'not significant and must not be presented as a win'",
+                "remediation": "No action.",
+            })
+        else:
+            findings.append({
+                "id": check_id,
+                "severity": "FAIL",
+                "file": "self-test",
+                "line": 0,
+                "message": f"{name}: p={p} is below 0.05, but the skill calls it not significant",
+                "evidence": "",
+                "remediation": "Correct the p-value or the interpretation in the skill.",
+            })
+
+    # EVAL-S3/S4: a feasible sample size must exist for each p-value.
+    # With a difference d on n items, b - c = d*n and chi2 = (b-c)^2/(b+c),
+    # with b + c <= n. That gives a feasible range n in [chi2/d, chi2/d^2].
+    for check_id, name, acc_cand, acc_base, p in (
+        ("EVAL-S3", "numeric match", 0.925, 0.875, 0.289),
+        ("EVAL-S4", "citation", 0.900, 0.825, 0.064),
+    ):
+        d = acc_cand - acc_base
+        chi2 = p_to_chi2(p)
+        lo_n = chi2 / d
+        hi_n = chi2 / (d * d)
+        if lo_n <= hi_n and hi_n >= 1:
+            findings.append({
+                "id": check_id,
+                "severity": "PASS",
+                "file": "self-test",
+                "line": 0,
+                "message": f"{name}: the stated accuracies and p-value are feasible on a sample of roughly {max(1, int(lo_n))} to {int(hi_n)} items",
+                "evidence": f"diff {d:.3f}, implied chi2 {chi2:.2f} from p={p}",
+                "remediation": "No action on the figures — but see EVAL-S6: the subset size should be recorded.",
+            })
+        else:
+            findings.append({
+                "id": check_id,
+                "severity": "FAIL",
+                "file": "self-test",
+                "line": 0,
+                "message": f"{name}: no sample size makes the stated accuracies and p-value consistent",
+                "evidence": f"diff {d:.3f}, implied chi2 {chi2:.2f} from p={p}",
+                "remediation": "Recompute the p-value from the committed per-row files and correct the skill.",
+            })
+
+    # EVAL-S5: the recall figures must match integer counts on 1782.
+    def count_for(value, n):
+        best = None
+        for k in range(n + 1):
+            if round(k / n, 3) == value:
+                if best is None or abs(k / n - value) < abs(best / n - value):
+                    best = k
+        return best
+
+    k_with = count_for(0.911, 1782)
+    k_without = count_for(0.868, 1782)
+    if k_with is not None and k_without is not None:
+        findings.append({
+            "id": "EVAL-S5",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "Recall at 5 figures match integer counts on 1782 questions",
+            "evidence": f"0.911 is {k_with}/1782, 0.868 is {k_without}/1782",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "EVAL-S5",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "Recall at 5 figures do not match any integer count on 1782 questions",
+            "evidence": "",
+            "remediation": "Check the stated set size or the stated rates in the skill.",
+        })
+
+    # EVAL-S6: the subset sizes are not stated. The feasible ranges above
+    # end at about 448 (numeric match) and about 612 (citation), both far
+    # below 1782 — so those two comparisons cannot have run on the full
+    # 1782-question set. That is a gap in the skill, not a contradiction.
+    findings.append({
+        "id": "EVAL-S6",
+        "severity": "WARN",
+        "file": "self-test",
+        "line": 0,
+        "message": "the skill does not state the sample size for the numeric-match and citation comparisons, and the stated p-values imply they ran on at most about 448 and 612 items — not the full 1782-question set",
+        "evidence": "feasible ranges end at chi2/d^2 for each comparison",
+        "remediation": "Record the set size beside the numeric-match and citation numbers in the skill, as the skill itself requires.",
+    })
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    return findings, failed, warned
+
+
+def print_text(findings, summary, scanned, unreadable):
+    order = {"FAIL": 0, "WARN": 1, "PASS": 2}
+    for f in sorted(findings, key=lambda x: (order[x["severity"]], x["id"])):
+        loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
+        print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
+        if f["evidence"]:
+            print(f"        {f['evidence'][:200]}")
+    if summary is not None:
+        print(
+            f"\nbaseline {summary['acc_baseline']:.3f}, candidate {summary['acc_candidate']:.3f}, "
+            f"diff {summary['diff']:+.3f} on n={summary['n']}"
+        )
+        print(
+            f"discordant pairs: b={summary['b_base_wrong_cand_right']} (baseline wrong, candidate right), "
+            f"c={summary['c_base_right_cand_wrong']} (baseline right, candidate wrong)"
+        )
+        corr = " (continuity-corrected)" if summary["corrected"] else ""
+        print(
+            f"McNemar chi2={summary['chi2']:.3f}{corr}, p={summary['p']:.3f}, "
+            f"95% CI for the difference [{summary['ci_lo']:+.3f}, {summary['ci_hi']:+.3f}]"
+        )
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    print(f"\nScanned {scanned} files ({unreadable} could not be read).")
+    print(f"{failed} failed, {warned} warnings.")
+    print("Still needs a human: whether the golden set itself is fair, whether")
+    print("the change under test is the only change, and whether a non-significant")
+    print("result is worth pursuing with a bigger set — see evals-and-testing/SKILL.md.")
+    print("A passing run means only that the implemented checks passed. It is not")
+    print("proof the system is good, and a non-significant result is not proof")
+    print("the two versions are equal.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Compare two paired evaluation runs on the same golden set."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="directory with baseline.jsonl and candidate.jsonl (default: current directory)")
+    parser.add_argument("--baseline", help="baseline run file (default: baseline.jsonl in path)")
+    parser.add_argument("--candidate", help="candidate run file (default: candidate.jsonl in path)")
+    parser.add_argument("--golden", help="golden set file (default: golden.jsonl in path, if present)")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's own SovereignFin-3M example figures")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        findings, failed, warned = self_test()
+        if args.json:
+            print(json.dumps({"findings": findings, "failed": failed, "warnings": warned}, indent=2))
+        else:
+            print_text(findings, None, 0, 0)
+        return 1 if failed or (args.strict and warned) else 0
+
+    root = os.path.abspath(args.path)
+    if not os.path.isdir(root):
+        print(f"not a directory: {root}", file=sys.stderr)
+        return 2
+    base_path = args.baseline or os.path.join(root, "baseline.jsonl")
+    cand_path = args.candidate or os.path.join(root, "candidate.jsonl")
+    gold_path = args.golden
+    if gold_path is None:
+        maybe = os.path.join(root, "golden.jsonl")
+        gold_path = maybe if os.path.exists(maybe) else None
+    for label, path in (("baseline", base_path), ("candidate", cand_path)):
+        if not os.path.exists(path):
+            print(f"missing {label} file: {path}", file=sys.stderr)
+            print("Expected baseline.jsonl and candidate.jsonl in the directory,", file=sys.stderr)
+            print("or pass --baseline and --candidate explicitly.", file=sys.stderr)
+            return 2
+
+    baseline, base_problems = load_run(base_path, "baseline")
+    candidate, cand_problems = load_run(cand_path, "candidate")
+    findings = base_problems + cand_problems
+    scanned = 2
+    unreadable = sum(1 for f in findings if f["message"].startswith("cannot read file"))
+    golden = None
+    if gold_path is not None:
+        gold_rows, gold_read = read_jsonl(gold_path)
+        scanned += 1
+        if gold_read:
+            findings.append({
+                "id": "EVAL-03",
+                "severity": "FAIL",
+                "file": os.path.basename(gold_path),
+                "line": gold_read[0][0],
+                "message": gold_read[0][1],
+                "evidence": "",
+                "remediation": "Fix the malformed row in the golden set.",
+            })
+        golden = {}
+        for _, obj in gold_rows:
+            if isinstance(obj.get("id"), str):
+                golden[obj["id"]] = obj
+
+    if not any(f["severity"] == "FAIL" for f in findings):
+        more, summary = compare(
+            baseline, candidate, golden,
+            os.path.basename(base_path), os.path.basename(cand_path),
+            os.path.basename(gold_path) if gold_path else "",
+        )
+        findings += more
+    else:
+        summary = None
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+
+    if args.json:
+        print(json.dumps({
+            "root": root,
+            "scanned_files": scanned,
+            "unreadable_files": unreadable,
+            "failed": failed,
+            "warnings": warned,
+            "summary": summary,
+            "findings": findings,
+        }, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print_text(findings, summary, scanned, unreadable)
+    return 1 if failed or (args.strict and warned) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

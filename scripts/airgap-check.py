@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Check what leaves the machine: a network-egress verifier.
+
+This is the executable half of the air-gapped-deployment skill. The skill
+says to run the model with a local runtime such as Ollama and no hosted
+model in the default path, to confirm the hosted fallback is off by default
+and only ever an explicit opt-in, and to search the code for any outbound
+request. This script does that search: it lists every outbound call site
+it can find by reading the code, and reports which host each one reaches.
+
+Usage:
+    python3 airgap-check.py /path/to/your/app
+    python3 airgap-check.py /path/to/your/app --allow-host api.openai.com
+    python3 airgap-check.py /path/to/your/app --allow-host api.openai.com --allow-host api.anthropic.com
+    python3 airgap-check.py /path/to/your/app --json
+    python3 airgap-check.py /path/to/your/app --strict   # warnings also fail
+
+Exit code 0 means no failing check; 1 means at least one check failed.
+With --strict, any warning also fails the run. Standard library only.
+
+Checks:
+    AIR-01  FAIL  outbound call to a known hosted-model/API host,
+                  unless that host was passed with --allow-host
+    AIR-02  WARN  outbound call to any other external host
+                  (it may be a legitimate local service — you decide)
+    AIR-03  PASS  outbound call to a local host (localhost, private IP,
+                  or a bare service name) — listed, not a problem
+    AIR-04  FAIL  hardcoded key in code that could leave the machine
+                  with the app's outbound calls
+    AIR-05  FAIL  hosted call on the default path with no explicit
+                  opt-in flag in the same file, when a local runtime
+                  is configured; WARN when hosted calls exist but no
+                  local runtime is configured at all
+
+A finding is a signal to look, not a verdict. A call the script cannot
+classify — a dynamic URL, a host built from variables — is reported as a
+warning, not silently passed. To record a justified exception, put an
+ignore comment on the flagged line, for example:
+    # airgap-check: ignore AIR-01
+    // airgap-check: ignore AIR-02
+
+A passing run means only that no outbound calls were found by these
+patterns. It does NOT mean the system is air-gapped: a call built at
+runtime, a dependency phoning home, or traffic the patterns miss will
+not show up here. Prove air-gapped the way the skill says — run the
+network-off test and read the egress logs.
+"""
+
+import argparse
+import ipaddress
+import json
+import os
+import re
+import sys
+
+CODE_EXTS = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".sh", ".bash"}
+CONFIG_EXTS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
+SKIP_DIRS = {
+    "node_modules", ".git", ".venv", "venv", "__pycache__",
+    ".tox", ".pytest_cache", "coverage", ".next",
+    "dist", "build", "out", "target", "vendor",
+}
+
+# Hosts of hosted model and AI API providers. A call to one of these is a
+# hosted call: the question, the snippets, or the key leaves the machine.
+HOSTED_EXACT = {
+    "api.openai.com",
+    "api.anthropic.com",
+    "generativelanguage.googleapis.com",
+    "aiplatform.googleapis.com",
+    "api.cohere.ai",
+    "api.cohere.com",
+    "api.groq.com",
+    "api.mistral.ai",
+    "api.deepseek.com",
+    "api.perplexity.ai",
+    "api.openrouter.ai",
+    "openrouter.ai",
+    "api.together.xyz",
+    "api.fireworks.ai",
+    "api.replicate.com",
+    "api-inference.huggingface.co",
+    "huggingface.co",
+    "api.stability.ai",
+    "api.assemblyai.com",
+    "api.elevenlabs.io",
+    "api.nvidia.com",
+    "api.nvcf.nvidia.com",
+    "api.runpod.ai",
+}
+# Any subdomain of these is also a hosted-model/API host.
+HOSTED_SUFFIXES = (
+    "openai.com",
+    "anthropic.com",
+    "cohere.ai",
+    "groq.com",
+    "mistral.ai",
+    "deepseek.com",
+    "perplexity.ai",
+    "openrouter.ai",
+    "together.xyz",
+    "fireworks.ai",
+    "replicate.com",
+    "huggingface.co",
+    "stability.ai",
+    "elevenlabs.io",
+    "nvidia.com",
+    "openai.azure.com",
+)
+
+# Words that mark an explicit opt-in to a hosted fallback, per the skill:
+# the fallback needs an explicit action, not a missing setting.
+OPT_IN_WORDS = (
+    "USE_HOSTED", "HOSTED_FALLBACK", "ENABLE_HOSTED", "ALLOW_HOSTED",
+    "FALLBACK_ENABLED", "USE_REMOTE", "ALLOW_REMOTE", "ENABLE_CLOUD",
+    "USE_CLOUD", "HOSTED_MODEL", "ALLOW_HOSTED_FALLBACK",
+)
+OPT_IN_RE = re.compile("|".join(OPT_IN_WORDS), re.IGNORECASE)
+
+# Patterns for outbound calls. A line matching one of these is a call site;
+# the host then comes from the URL literal on the same line, if any.
+CALL_PATTERNS = (
+    re.compile(r"\brequests\s*\.\s*(get|post|put|delete|patch|head|request)\s*\("),
+    re.compile(r"\bhttpx\s*\.\s*(get|post|put|delete|patch|head|request)\s*\("),
+    re.compile(r"\burllib\.request\s*\.\s*(urlopen|Request)\s*\("),
+    re.compile(r"\burlopen\s*\("),
+    re.compile(r"\bHTTPS?Connection\s*\("),
+    re.compile(r"\baiohttp\b"),
+    re.compile(r"\bopenai\s*\.\s*(ChatCompletion|Completion|Embedding|Audio|images|chat)\b"),
+    re.compile(r"\banthropic\s*\.\s*(messages|completions)\b"),
+    re.compile(r"\bfetch\s*\("),
+    re.compile(r"\baxios\s*\.\s*(get|post|put|delete|patch|request)\s*\("),
+    re.compile(r"\baxios\s*\("),
+    re.compile(r"\bhttps?\s*\.\s*(get|request)\s*\("),
+    re.compile(r"\bXMLHttpRequest\s*\("),
+    re.compile(r"\bgot\s*\("),
+    re.compile(r"\bhttp\s*\.\s*(Get|Post|PostForm|NewRequest)\s*\("),
+    re.compile(r"\bclient\s*\.\s*Do\s*\("),
+    re.compile(r"\breqwest\b"),
+    re.compile(r"\bureq\s*::"),
+    re.compile(r"\bcurl\s+"),
+    re.compile(r"\bwget\s+"),
+)
+
+URL_RE = re.compile(r"https?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
+WSS_RE = re.compile(r"wss?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
+HTTP_CONN_RE = re.compile(r"HTTPS?Connection\s*\(\s*['\"]([^'\"]+)['\"]")
+FIRST_STRING_RE = re.compile(r"""['"]([^'"]+)['"]""")
+
+CHECKS = {
+    "AIR-01": ("FAIL", "outbound call to a hosted-model/API host"),
+    "AIR-02": ("WARN", "outbound call to another external host"),
+    "AIR-03": ("PASS", "outbound call to a local host"),
+    "AIR-04": ("FAIL", "hardcoded key in code"),
+    "AIR-05": ("FAIL", "hosted fallback on the default path"),
+}
+
+
+def is_env_file(name):
+    return name == ".env" or name.startswith(".env.")
+
+
+def is_scanned_file(path):
+    _, ext = os.path.splitext(path)
+    return ext.lower() in CODE_EXTS or ext.lower() in CONFIG_EXTS or is_env_file(os.path.basename(path))
+
+
+def is_test_file(path):
+    parts = [p.lower() for p in os.path.relpath(path, os.getcwd()).split(os.sep)]
+    if any(p in ("test", "tests", "__tests__", "spec", "specs") for p in parts):
+        return True
+    name = os.path.basename(path).lower()
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or ".test." in name
+        or ".spec." in name
+    )
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def walk_files(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames:
+            if name.startswith("airgap-check") or name.startswith("test_airgap_check"):
+                continue
+            path = os.path.join(dirpath, name)
+            if is_scanned_file(path):
+                yield path
+
+
+def ignored(line, check_id):
+    return f"airgap-check: ignore {check_id}" in line
+
+
+def host_of(raw):
+    """Normalise a host string: lower-case, strip brackets and port."""
+    host = raw.strip().lower().strip("[]")
+    if ":" in host:
+        host = host.rsplit(":", 1)[0]
+    return host
+
+
+def is_local_host(host):
+    if not host:
+        return False
+    if host in ("localhost", "0.0.0.0", "::1"):
+        return True
+    if host.endswith(".local") or host.endswith(".localhost"):
+        return True
+    if "." not in host:
+        # A bare name such as ollama or qdrant is a container/service name.
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def is_hosted_host(host):
+    if not host:
+        return False
+    if host in HOSTED_EXACT:
+        return True
+    if "bedrock" in host and host.endswith(".amazonaws.com"):
+        return True
+    return any(host == s or host.endswith("." + s) for s in HOSTED_SUFFIXES)
+
+
+def extract_host(line):
+    """Return (host, kind) for an outbound call line.
+
+    kind is "literal" when the host came from a URL on the line,
+    "relative" for a same-origin path, "dynamic" when the target is a
+    variable and cannot be checked statically, or None when the line
+    carries no target at all.
+    """
+    m = URL_RE.search(line) or WSS_RE.search(line)
+    if m:
+        return host_of(m.group(1)), "literal"
+    m = HTTP_CONN_RE.search(line)
+    if m:
+        return host_of(m.group(1)), "literal"
+    m = FIRST_STRING_RE.search(line)
+    if m:
+        target = m.group(1)
+        if target.startswith("/") and not target.startswith("//"):
+            return "", "relative"
+        if target.startswith("http"):
+            return host_of(target.split("/")[2]) if len(target.split("/")) > 2 else "", "literal"
+    return "", "dynamic"
+
+
+def check_keys(path, text):
+    """AIR-04: hardcoded key-like values in code (not in .env files,
+    where keys belong, and not in tests)."""
+    findings = []
+    if is_env_file(os.path.basename(path)) or is_test_file(path):
+        return findings
+    if os.path.basename(path) == ".env.example":
+        return findings
+    pattern = re.compile(
+        r"(api[_-]?key|secret|password|passwd|pwd|private[_-]?key)\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{8,}['\"]",
+        re.IGNORECASE,
+    )
+    placeholders = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
+    for i, line in enumerate(text.splitlines(), 1):
+        if ignored(line, "AIR-04"):
+            continue
+        if pattern.search(line):
+            low = line.lower()
+            if any(p in low for p in ("process.env", "os.environ", "os.getenv", "getenv(", "environ[")):
+                continue
+            if any(p in low for p in placeholders):
+                continue
+            findings.append((i, "hardcoded key in code — it can leave the machine with the app's outbound calls; move it to a server-side environment variable", line.strip()))
+    return findings
+
+
+def scan(root, allow_hosts):
+    """Return (findings, stats). A finding is a dict with the shared keys."""
+    findings = []
+    scanned = 0
+    unreadable = 0
+    local_runtime = False
+    hosted_sites = []  # (rel path, line no, host) for AIR-05
+    files_text = {}
+
+    for path in walk_files(root):
+        text = read_text(path)
+        if text is None:
+            unreadable += 1
+            continue
+        scanned += 1
+        rel = os.path.relpath(path, root)
+        files_text[rel] = text
+        lines = text.splitlines()
+
+        low = text.lower()
+        if "ollama" in low or "ollama_host" in low or "local_model" in low:
+            local_runtime = True
+
+        for i, line in enumerate(lines, 1):
+            is_call = any(p.search(line) for p in CALL_PATTERNS)
+            has_url = bool(URL_RE.search(line) or WSS_RE.search(line))
+            if not is_call and not has_url:
+                continue
+            host, kind = extract_host(line)
+            if kind == "relative":
+                continue  # same-origin path, not an outbound call
+            if is_call and kind == "dynamic" and not has_url:
+                if not ignored(line, "AIR-02"):
+                    findings.append({
+                        "id": "AIR-02", "severity": "WARN", "file": rel, "line": i,
+                        "message": "outbound call with a dynamic URL — the target cannot be checked statically; confirm it is local",
+                        "evidence": line.strip()[:160],
+                        "remediation": "make the target explicit (a named constant or config value) so it can be audited, or waive it in writing",
+                    })
+                continue
+            if not host:
+                continue
+            if is_local_host(host):
+                if host in ("localhost", "127.0.0.1") and ":11434" in line:
+                    local_runtime = True
+                findings.append({
+                    "id": "AIR-03", "severity": "PASS", "file": rel, "line": i,
+                    "message": f"outbound call to local host {host}",
+                    "evidence": line.strip()[:160],
+                    "remediation": "",
+                })
+                continue
+            if is_hosted_host(host):
+                hosted_sites.append((rel, i, host))
+                if host in allow_hosts:
+                    findings.append({
+                        "id": "AIR-01", "severity": "PASS", "file": rel, "line": i,
+                        "message": f"outbound call to hosted host {host} — allowed with --allow-host",
+                        "evidence": line.strip()[:160],
+                        "remediation": "",
+                    })
+                elif not ignored(line, "AIR-01"):
+                    findings.append({
+                        "id": "AIR-01", "severity": "FAIL", "file": rel, "line": i,
+                        "message": f"outbound call to hosted-model/API host {host} — the question, the snippets or the key leaves the machine",
+                        "evidence": line.strip()[:160],
+                        "remediation": f"remove the call, point it at the local runtime, or pass --allow-host {host} only if the call is intended",
+                    })
+                continue
+            if not ignored(line, "AIR-02"):
+                findings.append({
+                    "id": "AIR-02", "severity": "WARN", "file": rel, "line": i,
+                    "message": f"outbound call to external host {host}",
+                    "evidence": line.strip()[:160],
+                    "remediation": "confirm the host is an intended service; if it is a model API, add it to the hosted list or allow it explicitly",
+                })
+
+        for line_no, msg, snippet in check_keys(path, text):
+            findings.append({
+                "id": "AIR-04", "severity": "FAIL", "file": rel, "line": line_no,
+                "message": msg, "evidence": snippet,
+                "remediation": "move the key to a server-side environment variable and rotate it",
+            })
+
+    # AIR-05: the hosted fallback must be off by default. A hosted call in
+    # a file with no explicit opt-in flag is on the default path.
+    if hosted_sites and local_runtime:
+        by_file = {}
+        for rel, line_no, host in hosted_sites:
+            by_file.setdefault(rel, []).append((line_no, host))
+        for rel, sites in by_file.items():
+            if OPT_IN_RE.search(files_text.get(rel, "")):
+                continue
+            for line_no, host in sites:
+                if ignored(files_text[rel].splitlines()[line_no - 1], "AIR-05"):
+                    continue
+                findings.append({
+                    "id": "AIR-05", "severity": "FAIL", "file": rel, "line": line_no,
+                    "message": f"hosted call to {host} on the default path — no explicit opt-in flag in this file; the skill requires the hosted fallback to be off by default",
+                    "evidence": files_text[rel].splitlines()[line_no - 1].strip()[:160],
+                    "remediation": "gate the call behind an explicit opt-in (for example a USE_HOSTED_FALLBACK env var) and keep it off by default",
+                })
+    elif hosted_sites and not local_runtime:
+        rel, line_no, host = hosted_sites[0]
+        findings.append({
+            "id": "AIR-05", "severity": "WARN", "file": rel, "line": line_no,
+            "message": "no local runtime (Ollama/localhost) configured — every model call leaves the machine; the skill says run the model with a local runtime and no hosted model in the default path",
+            "evidence": "",
+            "remediation": "configure a local runtime and make the hosted call an explicit opt-in fallback",
+        })
+
+    stats = {"scanned_files": scanned, "unreadable_files": unreadable, "allowlist": sorted(allow_hosts)}
+    return findings, stats
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Check what leaves the machine: list outbound call sites and flag hosted-model calls."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="directory to audit (default: current directory)")
+    parser.add_argument("--allow-host", action="append", default=[], help="hosted host to allow (repeatable)")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    args = parser.parse_args(argv)
+
+    root = os.path.abspath(args.path)
+    if not os.path.isdir(root):
+        print(f"not a directory: {root}", file=sys.stderr)
+        return 2
+
+    allow_hosts = {h.strip().lower() for h in args.allow_host}
+    findings, stats = scan(root, allow_hosts)
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+
+    if args.json:
+        out = {
+            "root": root,
+            "scanned_files": stats["scanned_files"],
+            "unreadable_files": stats["unreadable_files"],
+            "allowlist": stats["allowlist"],
+            "failed": failed,
+            "warnings": warned,
+            "findings": findings,
+        }
+        print(json.dumps(out, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print(f"airgap check — {root}")
+    if allow_hosts:
+        print(f"allowed hosts: {', '.join(sorted(allow_hosts))}")
+    print()
+    for f in sorted(findings, key=lambda x: (x["file"], x["line"])):
+        loc = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
+        print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
+        if f["evidence"]:
+            print(f"        {f['evidence'][:160]}")
+        if f["remediation"]:
+            print(f"        fix: {f['remediation']}")
+    if not findings:
+        print("No outbound call sites found.")
+    print(f"\nScanned {stats['scanned_files']} files ({stats['unreadable_files']} could not be read).")
+    print(f"{failed} failed, {warned} warnings.")
+    if stats["unreadable_files"]:
+        print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
+    print("A clean result means only that no outbound calls were found by these patterns.")
+    print("It does NOT mean this system is air-gapped — run the network-off test and")
+    print("read the egress logs, as the air-gapped-deployment skill says.")
+    if failed or (args.strict and warned):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

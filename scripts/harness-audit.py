@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""Audit a harness by presence: the 8 pillars, the three files, the prompt.
+
+This is the executable half of the agent-control skill, with the safety
+pillars from agent-harness-safety. The skill says a good harness has eight
+pillars that do three jobs — what the model knows, what it can do, and
+what keeps it in check — and that you should audit them before a build
+and after every change, building only the missing ones. This script does
+that audit: it reports each pillar PRESENT or MISSING, with the path it
+found or what to create.
+
+Usage:
+    python3 harness-audit.py /path/to/your/project
+    python3 harness-audit.py /path/to/your/project --json
+    python3 harness-audit.py /path/to/your/project --strict   # warnings also fail
+    python3 harness-audit.py --crosswalk   # print the 8-pillar to 7-subsystem map and exit
+
+Exit code 0 means no failing check; 1 means at least one check failed.
+With --strict, any warning also fails the run. Standard library only.
+
+Checks:
+    HAR-01  CLAUDE.md exists and is non-empty
+    HAR-02  Rules exist (AGENTS.md, .claude/rules, or rules in CLAUDE.md)
+    HAR-03  Skills present (a skills directory with SKILL.md files)
+    HAR-04  Commands present (.claude/commands or commands/)
+    HAR-05  Subagents configured (.claude/agents or agents/)
+    HAR-06  MCP servers configured (.mcp.json or an mcpServers key)
+    HAR-07  Settings present (a settings/permissions file)
+    HAR-08  Hooks present (a hooks config or hook scripts)
+    HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
+    HAR-10  Progress file present (PROGRESS.md, progress.md)
+    HAR-11  Check script present (check*.sh/.py, or a test/check command)
+    HAR-12  Prompt as code: a system prompt file is under version control
+
+Severity: the safety pillars are HAR-07 (settings/permissions) and
+HAR-08 (hooks) — missing either one FAILS the audit, because a prompt
+sentence is not a control. Every other missing pillar WARNS. HAR-12
+never fails: it reports git status for prompt files and warns only.
+
+This script audits PRESENCE, not quality. A CLAUDE.md that exists can
+still be wrong, a hook that exists can still be bypassed, and a skills
+directory can hold skills the agent never reads. A passing run means
+only that the pieces are present. Read them — presence is the floor,
+not the proof.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+CHECKS = {
+    "HAR-01": ("WARN", "CLAUDE.md exists and is non-empty"),
+    "HAR-02": ("WARN", "rules exist"),
+    "HAR-03": ("WARN", "skills present"),
+    "HAR-04": ("WARN", "commands present"),
+    "HAR-05": ("WARN", "subagents configured"),
+    "HAR-06": ("WARN", "MCP servers configured"),
+    "HAR-07": ("FAIL", "settings/permissions present"),
+    "HAR-08": ("FAIL", "hooks present"),
+    "HAR-09": ("WARN", "goal file present"),
+    "HAR-10": ("WARN", "progress file present"),
+    "HAR-11": ("WARN", "check script present"),
+    "HAR-12": ("WARN", "system prompt under version control"),
+}
+
+CROSSWALK = """8 pillars -> 7 subsystems (practical crosswalk, not an exact equivalence)
+From the agent-control skill: harness-anatomy maps a harness by its
+architecture (seven subsystems); agent-control maps it by control
+(eight pillars). Use the seven when you audit what a harness is made
+of; use the eight when you audit what you control day to day.
+
+  Loop                       no single pillar owns it; the goal file sets
+                             the target, the progress file carries state
+                             between turns, the check script decides when
+                             the work is done
+  Language model integration Settings
+  Tools                      Commands, MCP servers
+  Context management         CLAUDE.md, Skills, progress file
+  Orchestration              Subagents
+  Safety                     Hooks, Rules
+  Extensions                 Skills, Commands, MCP servers
+
+Caveats: language-model integration is broader than Settings,
+orchestration is more than subagents, safety includes permissions and
+identities as well as hooks and rules, and the loop is a cross-cutting
+concern that runs through all of them.
+"""
+
+PROMPT_NAMES = ("system_prompt.md", "system-prompt.md", "prompt.md", "prompts.md")
+
+
+def find_file(root, names, subdirs=("",)):
+    """Return the relative path of the first existing non-empty file, else None."""
+    for sub in subdirs:
+        for name in names:
+            path = os.path.join(root, sub, name)
+            if os.path.isfile(path) and os.path.getsize(path) > 0:
+                return os.path.relpath(path, root)
+    return None
+
+
+def find_dir_with(root, dirname, filename, max_depth=3):
+    """Return (dir rel path, [files]) for dirs named dirname holding filename."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = os.path.relpath(dirpath, root).count(os.sep)
+        if depth > max_depth:
+            dirnames[:] = []
+            continue
+        if os.path.basename(dirpath) == dirname and filename in filenames:
+            found.append((os.path.relpath(dirpath, root),
+                          [f for f in filenames if f == filename]))
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+        dirnames[:] = [d for d in dirnames if d not in ("node_modules", ".venv", "venv", "__pycache__")]
+    return found
+
+
+def find_md_files(root, dirname):
+    """Return list of .md files (rel paths) inside any dir named dirname."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        if os.path.basename(dirpath) == dirname:
+            for f in filenames:
+                if f.endswith(".md"):
+                    found.append(os.path.relpath(os.path.join(dirpath, f), root))
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
+    return found
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def read_json(path):
+    text = read_text(path)
+    if text is None:
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return False  # exists but not valid JSON
+
+
+def git_available(root):
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
+            capture_output=True, text=True, timeout=10,
+        )
+        return proc.returncode == 0 and proc.stdout.strip() == "true"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def git_status(root, rel):
+    """Return git status letters for a file, '' if clean, None if git unavailable."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "status", "--porcelain", "--", rel],
+            capture_output=True, text=True, timeout=10,
+        )
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def audit(root):
+    """Return a list of findings with the shared keys."""
+    findings = []
+
+    def add(cid, severity, path, message, remediation):
+        findings.append({
+            "id": cid, "severity": severity, "file": path or "",
+            "line": 0, "message": message, "evidence": path or "",
+            "remediation": remediation,
+        })
+
+    # HAR-01: CLAUDE.md
+    claude = find_file(root, ("CLAUDE.md", "claude.md"), ("", ".claude"))
+    if claude:
+        add("HAR-01", "PASS", claude, "CLAUDE.md exists and is non-empty",
+            "confirm the agent actually reads it every session")
+    else:
+        add("HAR-01", "WARN", "CLAUDE.md",
+            "no CLAUDE.md found — the agent has no project instructions to read every session",
+            "create CLAUDE.md at the project root with the goal, the rules that must hold, and the file names it must find")
+
+    # HAR-02: rules
+    rules = None
+    rules_evidence = ""
+    agents = find_file(root, ("AGENTS.md",), ("",))
+    rules_dirs = find_dir_with(root, "rules", "rules.md") or find_md_files(root, "rules")
+    if agents:
+        rules, rules_evidence = agents, "AGENTS.md"
+    elif rules_dirs:
+        first = rules_dirs[0]
+        rules = first[0] if isinstance(first, tuple) else first
+        rules_evidence = ".claude/rules or rules/ directory"
+    elif claude:
+        text = read_text(os.path.join(root, claude)) or ""
+        if re.search(r"^#{1,3}\s+.*[Rr]ules", text, re.MULTILINE):
+            rules, rules_evidence = claude, "rules section in CLAUDE.md"
+    if rules:
+        add("HAR-02", "PASS", rules, f"rules present ({rules_evidence})",
+            "write rules as checkable rules, not wishes — a rule the agent cannot test is a suggestion")
+    else:
+        add("HAR-02", "WARN", "AGENTS.md",
+            "no rules file found — no AGENTS.md, no .claude/rules, no rules section in CLAUDE.md",
+            "create AGENTS.md with checkable rules, or a .claude/rules directory")
+
+    # HAR-03: skills — count SKILL.md files anywhere under a skills directory
+    skill_files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = os.path.relpath(dirpath, root)
+        parts = [] if rel == "." else rel.split(os.sep)
+        if "skills" in parts:
+            skill_files.extend(
+                os.path.relpath(os.path.join(dirpath, f), root)
+                for f in filenames if f == "SKILL.md"
+            )
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
+    skill_count = len(skill_files)
+    if skill_count:
+        where = os.path.dirname(skill_files[0]) or "skills/"
+        add("HAR-03", "PASS", where,
+            f"skills present ({skill_count} SKILL.md file{'s' if skill_count != 1 else ''})",
+            "confirm the agent knows which skill applies to each task")
+    else:
+        add("HAR-03", "WARN", "skills/",
+            "no skills directory with SKILL.md files found",
+            "create a skills/ directory with a SKILL.md per skill, and point the agent at it")
+
+    # HAR-04: commands
+    commands = find_md_files(root, "commands")
+    if commands:
+        add("HAR-04", "PASS", commands[0],
+            f"commands present ({len(commands)} command file{'s' if len(commands) != 1 else ''})",
+            "record what each command is allowed to do — a command that can delete data is not one that can only read")
+    else:
+        add("HAR-04", "WARN", ".claude/commands/",
+            "no commands found — no .claude/commands or commands/ directory with .md files",
+            "create .claude/commands/ with one .md file per command")
+
+    # HAR-05: subagents
+    agents_files = find_md_files(root, "agents")
+    if agents_files:
+        add("HAR-05", "PASS", agents_files[0],
+            f"subagents configured ({len(agents_files)} agent file{'s' if len(agents_files) != 1 else ''})",
+            "give each subagent only the tools and files its job needs")
+    else:
+        add("HAR-05", "WARN", ".claude/agents/",
+            "no subagents configured — no .claude/agents or agents/ directory with .md files",
+            "create .claude/agents/ with one .md file per subagent")
+
+    # HAR-06: MCP servers
+    mcp = find_file(root, (".mcp.json", "mcp.json"), ("", ".claude"))
+    mcp_evidence = ""
+    if mcp:
+        data = read_json(os.path.join(root, mcp))
+        if isinstance(data, dict) and data.get("mcpServers"):
+            mcp_evidence = f"{len(data['mcpServers'])} server(s) in {mcp}"
+        elif data is False:
+            mcp = None
+            mcp_evidence = ""
+    if mcp and mcp_evidence:
+        add("HAR-06", "PASS", mcp, f"MCP servers configured ({mcp_evidence})",
+            "run MCP tools as code, and keep private data out of the prompt")
+    else:
+        # fall back: any settings file with an mcpServers key
+        found_key = None
+        for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
+            p = os.path.join(root, name)
+            data = read_json(p) if os.path.isfile(p) else None
+            if isinstance(data, dict) and data.get("mcpServers"):
+                found_key = name
+                break
+        if found_key:
+            add("HAR-06", "PASS", found_key, f"MCP servers configured (mcpServers key in {found_key})",
+                "run MCP tools as code, and keep private data out of the prompt")
+        else:
+            add("HAR-06", "WARN", ".mcp.json",
+                "no MCP servers configured — no .mcp.json and no mcpServers key in settings",
+                "create .mcp.json with the servers the project uses, or add an mcpServers key to settings")
+
+    # HAR-07: settings (safety pillar — FAIL if missing)
+    settings = find_file(root, ("settings.json", "settings.local.json"), (".claude", ""))
+    if settings:
+        data = read_json(os.path.join(root, settings))
+        if data is False:
+            add("HAR-07", "WARN", settings,
+                "settings file exists but is not valid JSON — the agent may ignore it",
+                "fix the JSON so the settings actually load")
+        else:
+            add("HAR-07", "PASS", settings, f"settings present ({settings})",
+                "keep default permission prompts on; bypass mode runs only inside a container or VM")
+    else:
+        add("HAR-07", "FAIL", ".claude/settings.json",
+            "no settings/permissions file found — nothing sets permissions, model, timeouts, or what the agent may do without asking",
+            "create .claude/settings.json with permissions, model and timeouts")
+
+    # HAR-08: hooks (safety pillar — FAIL if missing)
+    hook_files = find_md_files(root, "hooks")
+    hook_scripts = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        if os.path.basename(dirpath) == "hooks":
+            hook_scripts.extend(
+                os.path.relpath(os.path.join(dirpath, f), root)
+                for f in filenames if f.endswith((".sh", ".py", ".js"))
+            )
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
+    hooks_in_settings = None
+    for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
+        p = os.path.join(root, name)
+        data = read_json(p) if os.path.isfile(p) else None
+        if isinstance(data, dict) and data.get("hooks"):
+            hooks_in_settings = name
+            break
+    if hook_files or hook_scripts:
+        where = (hook_files or hook_scripts)[0]
+        add("HAR-08", "PASS", where,
+            f"hooks present ({len(hook_files) + len(hook_scripts)} hook file{'s' if len(hook_files) + len(hook_scripts) != 1 else ''})",
+            "a hook that blocks a forbidden action is a control; a sentence in a prompt is not")
+    elif hooks_in_settings:
+        add("HAR-08", "PASS", hooks_in_settings,
+            f"hooks present (hooks key in {hooks_in_settings})",
+            "a hook that blocks a forbidden action is a control; a sentence in a prompt is not")
+    else:
+        add("HAR-08", "FAIL", ".claude/settings.json",
+            "no hooks found — no hooks directory, no hook scripts, no hooks key in settings",
+            "add deny hooks in settings (see agent-harness-safety) so a forbidden action never runs")
+
+    # HAR-09: goal file
+    goal = find_file(root, ("GOAL.md", "goal.md", "GOALS.md", "goals.md"), ("", "goals"))
+    if not goal:
+        goals_dir = find_md_files(root, "goals")
+        goal = goals_dir[0] if goals_dir else None
+    if goal:
+        add("HAR-09", "PASS", goal, "goal file present",
+            "write the goal in plain words, and name it in CLAUDE.md so every session finds it")
+    else:
+        add("HAR-09", "WARN", "GOAL.md",
+            "no goal file found — the agent has no clear end goal to work toward",
+            "create GOAL.md with the clear end goal for the build, in plain words")
+
+    # HAR-10: progress file
+    progress = find_file(root, ("PROGRESS.md", "progress.md"), ("", "progress"))
+    if not progress:
+        for dirpath, _, filenames in os.walk(root):
+            hit = [f for f in filenames if f.upper().startswith("PROGRESS") and f.endswith(".md")]
+            if hit:
+                progress = os.path.relpath(os.path.join(dirpath, hit[0]), root)
+                break
+    if progress:
+        add("HAR-10", "PASS", progress, "progress file present",
+            "the agent must read it every session: what is done, what is next, what failed")
+    else:
+        add("HAR-10", "WARN", "PROGRESS.md",
+            "no progress file found — the agent re-discovers state instead of resuming from it",
+            "create PROGRESS.md with what is done, what is next, and what failed")
+
+    # HAR-11: check script
+    check = None
+    for dirpath, _, filenames in os.walk(root):
+        for f in filenames:
+            if re.match(r"^check.*\.(sh|py|js|ts)$", f):
+                check = os.path.relpath(os.path.join(dirpath, f), root)
+                break
+        if check:
+            break
+    check_evidence = "check script"
+    if not check:
+        pkg = read_json(os.path.join(root, "package.json"))
+        if isinstance(pkg, dict):
+            scripts = pkg.get("scripts", {})
+            if isinstance(scripts, dict) and ("test" in scripts or "check" in scripts):
+                check = "package.json"
+                check_evidence = "test/check script in package.json"
+    if not check:
+        mk = read_text(os.path.join(root, "Makefile"))
+        if mk and re.search(r"^(check|test)\s*:", mk, re.MULTILINE):
+            check = "Makefile"
+            check_evidence = "check/test target in Makefile"
+    if check:
+        add("HAR-11", "PASS", check, f"check script present ({check_evidence})",
+            "the script must gate human review: nothing reaches you unchecked")
+    else:
+        add("HAR-11", "WARN", "scripts/check.sh",
+            "no check script found — no check*.sh/.py, no test/check command, no Makefile target",
+            "create a check script (tests, lint, or a checklist run) that gates human review")
+
+    # HAR-12: prompt as code — version control for system prompt files
+    prompt_files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        for f in filenames:
+            if f.lower() in PROMPT_NAMES or (os.path.basename(dirpath) == "prompts" and f.endswith(".md")):
+                prompt_files.append(os.path.relpath(os.path.join(dirpath, f), root))
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
+    if not prompt_files:
+        return findings  # nothing to version-check
+    under_vc = git_available(root)
+    if not under_vc:
+        # fall back to a .git directory at or above the root
+        here = os.path.abspath(root)
+        for _ in range(3):
+            if os.path.isdir(os.path.join(here, ".git")):
+                under_vc = True
+                break
+            parent = os.path.dirname(here)
+            if parent == here:
+                break
+            here = parent
+    for rel in prompt_files:
+        if not under_vc:
+            add("HAR-12", "WARN", rel,
+                "system prompt file is not under version control — the Friday-edit rule says version the prompt like code",
+                "commit the prompt file to git and review changes to it like code changes")
+            continue
+        status = git_status(root, rel)
+        mtime_recent = False
+        try:
+            mtime_recent = (os.path.getmtime(os.path.join(root, rel)) > time.time() - 86400)
+        except OSError:
+            pass
+        if status:
+            add("HAR-12", "WARN", rel,
+                f"system prompt file has uncommitted changes (git status: {status})"
+                + (" and was modified in the last day — re-run evals before trusting it" if mtime_recent else ""),
+                "review the change like a code change and run evals before every prompt change")
+        else:
+            add("HAR-12", "PASS", rel,
+                "system prompt file is versioned and clean",
+                "keep it that way: review prompt changes like code changes")
+    return findings
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Audit a harness by presence: the 8 pillars, the three files, the prompt."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="project directory to audit (default: current directory)")
+    parser.add_argument("--crosswalk", action="store_true", help="print the 8-pillar to 7-subsystem crosswalk and exit")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    args = parser.parse_args(argv)
+
+    if args.crosswalk:
+        print(CROSSWALK)
+        return 0
+
+    root = os.path.abspath(args.path)
+    if not os.path.isdir(root):
+        print(f"not a directory: {root}", file=sys.stderr)
+        return 2
+
+    findings = audit(root)
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    present = sum(1 for f in findings if f["severity"] == "PASS")
+
+    if args.json:
+        out = {
+            "root": root,
+            "failed": failed,
+            "warnings": warned,
+            "present": present,
+            "findings": findings,
+        }
+        print(json.dumps(out, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print(f"harness audit — {root}\n")
+    for f in findings:
+        state = "PRESENT" if f["severity"] == "PASS" else ("MISSING" if f["severity"] in ("FAIL", "WARN") else f["severity"])
+        loc = f["file"] if f["file"] else "—"
+        print(f"{state}  {f['id']}  {loc}  {f['message']}")
+        if f["remediation"]:
+            print(f"        fix: {f['remediation']}")
+    print(f"\n{present} present, {failed} failed, {warned} warnings.")
+    print("This audit checks PRESENCE, not quality: a CLAUDE.md that exists can")
+    print("still be wrong, and a hook that exists can still be bypassed. Read them.")
+    if failed or (args.strict and warned):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

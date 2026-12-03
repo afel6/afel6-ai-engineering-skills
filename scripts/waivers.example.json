@@ -1,0 +1,11 @@
+{
+    "waivers": [
+        {
+            "expires": "2027-12-31",
+            "file": "src/config.js",
+            "id": "VIB-02",
+            "owner": "example-owner",
+            "reason": "EXAMPLE ONLY \u2014 this waiver is not real. A Firebase web API key is public by design, so flagging it would be a false positive. A real waiver needs a reason, an owner and an expiry date, and it stops working on the expiry date."
+        }
+    ]
+}

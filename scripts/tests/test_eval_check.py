@@ -1,0 +1,181 @@
+"""Regression tests for scripts/eval-check.py.
+
+Each test builds its inputs in a temp dir and runs the script. Run from
+the repo root:
+
+    python3 -m unittest discover -s scripts/tests -v
+
+The suite proves what the comparer catches and what it deliberately does
+not claim — a test that cannot tell a real improvement from noise cannot
+be trusted as a CI gate.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "eval-check.py")
+SCRIPT = os.path.normpath(SCRIPT)
+
+
+def make_run(a, b, c, d):
+    """Build paired rows: a both right, b baseline wrong / candidate right,
+    c baseline right / candidate wrong, d both wrong. Returns
+    (baseline_text, candidate_text) as JSONL strings."""
+    base_lines, cand_lines = [], []
+    i = 0
+    for count, base_ok, cand_ok in ((a, True, True), (b, False, True), (c, True, False), (d, False, False)):
+        for _ in range(count):
+            i += 1
+            rid = f"q{i:03d}"
+            base_lines.append(json.dumps({"id": rid, "correct": base_ok}))
+            cand_lines.append(json.dumps({"id": rid, "correct": cand_ok}))
+    return "\n".join(base_lines) + "\n", "\n".join(cand_lines) + "\n"
+
+
+def run_eval(files, args=None):
+    """Create an eval dir from {relative path: content}, run the script,
+    return (returncode, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as root:
+        for rel, content in files.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(content)
+        cmd = [sys.executable, SCRIPT, root] + (args or [])
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        return proc.returncode, proc.stdout, proc.stderr
+
+
+def run_self_test(args=None):
+    cmd = [sys.executable, SCRIPT, "--self-test"] + (args or [])
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+class TestVerdicts(unittest.TestCase):
+    def test_significant_improvement_detected(self):
+        base, cand = make_run(a=140, b=30, c=10, d=20)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertIn("improvement", out)
+        self.assertIn("baseline 0.750, candidate 0.850", out)
+
+    def test_nonsignificant_difference_is_not_enough_evidence(self):
+        base, cand = make_run(a=160, b=12, c=8, d=20)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertIn("not enough evidence", out)
+        self.assertNotIn("no difference", out)
+
+    def test_significant_regression_fails(self):
+        base, cand = make_run(a=140, b=5, c=25, d=30)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("significant regression", out)
+
+    def test_identical_runs_report_no_change(self):
+        base, cand = make_run(a=80, b=0, c=0, d=20)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertIn("identical outcomes", out)
+
+    def test_underpowered_test_claims_nothing(self):
+        # 6 discordant pairs, all favouring the candidate: the raw
+        # p-value is below 0.05, but the test is underpowered, so no
+        # improvement may be claimed.
+        base, cand = make_run(a=80, b=6, c=0, d=14)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertIn("underpowered", out)
+        self.assertIn("not enough evidence", out)
+        self.assertNotIn("improvement: candidate is better", out)
+
+
+class TestDataChecks(unittest.TestCase):
+    def test_mismatched_ids_flagged(self):
+        base, cand = make_run(a=50, b=5, c=5, d=10)
+        cand_lines = cand.strip().split("\n")[:-1]  # drop the last id
+        code, out, _ = run_eval({
+            "baseline.jsonl": base,
+            "candidate.jsonl": "\n".join(cand_lines) + "\n",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-01", out)
+        self.assertIn("do not cover the same ids", out)
+
+    def test_golden_coverage_checked(self):
+        base, cand = make_run(a=2, b=0, c=0, d=1)  # ids q001, q002, q003
+        golden = "\n".join(json.dumps({"id": rid, "expected": True}) for rid in ("q001", "q002", "q003", "q004")) + "\n"
+        code, out, _ = run_eval({
+            "baseline.jsonl": base,
+            "candidate.jsonl": cand,
+            "golden.jsonl": golden,
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-01", out)
+        self.assertIn("golden", out)
+
+    def test_malformed_row_flagged(self):
+        code, out, _ = run_eval({
+            "baseline.jsonl": '{"id": "q001", "correct": true}\n{"id": "q002"}\n',
+            "candidate.jsonl": '{"id": "q001", "correct": true}\n{"id": "q002", "correct": false}\n',
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-03", out)
+
+
+class TestStatistics(unittest.TestCase):
+    def test_mcnemar_p_value_matches_hand_computation(self):
+        # b=10, c=2: continuity-corrected chi2 = (10-2-1)^2/12 = 49/12.
+        base, cand = make_run(a=70, b=10, c=2, d=18)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertAlmostEqual(data["summary"]["chi2"], 49 / 12, places=3)
+        self.assertAlmostEqual(data["summary"]["p"], 0.043, places=2)
+        self.assertTrue(data["summary"]["corrected"])
+
+    def test_confidence_interval_covers_zero_when_not_significant(self):
+        base, cand = make_run(a=160, b=12, c=8, d=20)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertLess(data["summary"]["ci_lo"], 0)
+        self.assertGreater(data["summary"]["ci_hi"], 0)
+
+    def test_json_output_has_shared_finding_format(self):
+        base, cand = make_run(a=140, b=30, c=10, d=20)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertEqual(code, 0)
+        for finding in data["findings"]:
+            for key in ("id", "severity", "file", "line", "message", "evidence", "remediation"):
+                self.assertIn(key, finding)
+
+
+class TestSelfTest(unittest.TestCase):
+    def test_self_test_passes(self):
+        code, out, _ = run_self_test()
+        self.assertEqual(code, 0, out)
+        for check_id in ("EVAL-S1", "EVAL-S2", "EVAL-S3", "EVAL-S4", "EVAL-S5"):
+            self.assertIn(check_id, out)
+        self.assertIn("1623/1782", out)
+
+    def test_self_test_strict_fails_on_subset_size_warning(self):
+        # EVAL-S6 warns that the skill does not state the subset sizes;
+        # under --strict that warning fails the run.
+        code, out, _ = run_self_test(args=["--strict"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-S6", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
