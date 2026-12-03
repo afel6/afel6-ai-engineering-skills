@@ -72,8 +72,8 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 ## Signal the work, with proof
 
 - Publish the repo only when the README proves the work, and share the demo where your intended audience actually is — a blog post, a LinkedIn post, a community post, or a demo video — on the timing that fits that audience. The requirement is to signal where the audience is, not to hit two named channels in the same week; a channel your audience never reads is not signalling, it is noise.
-- Write the blog post about one real decision and its tradeoff, not about the project in general.
-- Post on LinkedIn with the demo video and one measured result, and link the repo.
+- Write the blog post about one real decision and its tradeoff, not about the project in general — when the intended audience reads blogs. The blog post is an example of signalling where the audience is, not a mandatory step: use it only when the audience is there.
+- Post on LinkedIn with the demo video and one measured result, and link the repo — when the intended audience is on LinkedIn. The LinkedIn post is the same kind of example, used only when the audience is there.
 - Share the work where the target industry reads, such as relevant forums and communities, and answer the questions that follow.
 - In the worked method from the user's own learning material, launching means publishing on GitHub with a strong README, then making the work visible through a blog, LinkedIn and Reddit, and continuing to build, share and improve during the job search.
 - Bring proof to every interview, because claims without proof are easy to doubt. The same material notes that most recruiters have spotted candidate deception, which is why proof matters.

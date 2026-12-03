@@ -5,6 +5,65 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.9.0 — 2026-12-03
+
+The sixth "make it 10" round: the grader's remaining fixes from the
+94.1/100 review (433/460 across all 23 skills, up from 91.3/100;
+deterministic-agent-harness 16 → 18, memory-as-model 15 → 17).
+
+The highest-priority item in this round is simultaneous commit
+ownership in deterministic-agent-harness: one writer atomically claims
+the base version, with a single-writer lock or an atomic
+compare-and-swap covering the version check and the reservation, and a
+test that pauses two approvals at the same point and releases them
+together — exactly one acquires the version. The crash assertion is
+aligned to the chosen recovery policy: rolling forward leaves one
+accepted change, rolling back restores the previous state.
+
+Hook evidence is now a structured event: the checker reads the hook ID
+and an explicit outcome from the same event, or from the same test case
+and its result. A startup record for a hook whose name contains "deny"
+earns no enforcement credit, and test reports can no longer combine
+evidence from different cases.
+
+The memory scorer is tightened: numeric answers match as numbers, so
+10 versus 100 fails; a negated answer fails; and document associations
+are preserved when the same fact appears in two sources, so
+deduplicating identical facts no longer discards a source association.
+
+The scanner's project boundary is enforced before reading: a file link
+pointing outside the project is removed from the scan inputs before it
+is opened, and the coverage finding is retained. The acceptance test
+verifies both the strict failure and that the external file was never
+opened.
+
+The McNemar p-value is now exact: the checker uses the binomial test
+on the discordant pairs instead of the chi-square approximation, so a
+balanced case (b = 1, c = 1) gives p = 1.0, not about 0.48. The
+Newcombe interval for the effect size is unchanged.
+
+Twelve more skill fixes in this round: a worked example in
+harness-anatomy showing how a justified "inapplicable" excludes a
+capability from a subsystem's denominator instead of scoring it as a
+failure; a mid-sprint spending-ceiling check in harness-design, when a
+sprint's spend crosses a threshold; invitation-only products still need
+session tests in launch-security-checklist — only the public-signup
+CAPTCHA is skipped for them; tie and run-to-run-variation rules in
+loop-engineering — a tie keeps the current harness, and a small gain
+must survive a re-run before it promotes; saving completed scripts in
+mcp-code-mode is limited to workflows that merit reuse; adoption in
+parametric-knowledge still requires the same trial with the intended
+encoder; a definition of a reproduced answer in
+product-ai-architecture, including unreproducible-by-redaction when
+redaction removes an answer-determining value; a worked quality,
+latency, and cost comparison in rag-patterns for adopting a more
+complex pattern; rag-quality aligned to keyword-first for exact
+identifiers; the blog and LinkedIn steps in ship-and-signal made
+conditional examples; a child-passage selection rule for new questions
+in structured-retrieval; and the "assumes missing completion = success"
+label in token-economics-and-caching whenever historical logs support a
+cost-per-success claim.
+
 ## 0.8.0 — 2026-12-03
 
 The fifth "make it 10" round: the grader's remaining fixes from the

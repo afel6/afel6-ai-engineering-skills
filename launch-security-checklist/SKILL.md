@@ -72,7 +72,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Tick every item, or record a written reason and an approver for each waiver.
 
-- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has public signup. Accounts created only by an admin or by invitation skip this check, because there is no public signup form to test.
+- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has public signup. Accounts created only by an admin or by invitation skip the CAPTCHA part of this check, because there is no public signup form to test — but they still need the session tests: login, logout, session expiry, and presenting an old session after logout or a password change and confirming it is refused. Skipping CAPTCHA is not skipping session tests.
 
 - Test a payment end to end with the fraud checks on, and confirm a bad card is refused — only if the product takes payments.
 

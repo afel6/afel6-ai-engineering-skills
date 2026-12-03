@@ -276,7 +276,8 @@ def _readable(path):
 
 
 def _walk(root, traversal_errors):
-    """os.walk that records the paths it could not traverse.
+    """os.walk that records the paths it could not traverse — and
+    removes them from the walk's own inputs before yielding.
 
     traversal_errors is a dict rel-path -> reason, shared across the
     walks of one run so a path is recorded once. Two gaps are recorded:
@@ -284,8 +285,16 @@ def _walk(root, traversal_errors):
     symlinked path os.walk never follows — a dangling link, or a link
     whose target escapes the scanned tree. A link whose target stays
     inside the tree is not a problem: the target is walked by its real
-    path. Paths are stored relative to root, so the unreadable count
-    and the unreadable list agree.
+    path.
+
+    The boundary is enforced here, at walk time, not by the reader:
+    a flagged link is removed from dirnames/filenames before the
+    yield, so no consumer of this walk — the pattern checks, the
+    build-artifact count — ever sees the path and the file is never
+    opened. The exclusion is still recorded in traversal_errors, so
+    the run reports the gap and --strict fails it instead of silently
+    scanning a partial tree. Paths are stored relative to root, so the
+    unreadable count and the unreadable list agree.
     """
     root_real = os.path.realpath(root)
 
@@ -295,17 +304,30 @@ def _walk(root, traversal_errors):
         )
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
+        flagged_dirs = set()
+        flagged_files = set()
         for entry in list(dirnames) + list(filenames):
             full = os.path.join(dirpath, entry)
             if os.path.islink(full):
                 target = os.path.realpath(full)
-                if not os.path.exists(full) or not (
+                if not os.path.exists(full):
+                    reason = "symlinked path excluded from the scan (dangling link — target does not exist)"
+                elif not (
                     target == root_real or target.startswith(root_real + os.sep)
                 ):
-                    traversal_errors.setdefault(
-                        os.path.relpath(full, root),
-                        "symlinked path not followed (dangling or outside the scanned tree)",
-                    )
+                    reason = "symlinked path excluded from the scan (target outside the scanned tree)"
+                else:
+                    continue
+                traversal_errors.setdefault(os.path.relpath(full, root), reason)
+                if entry in dirnames:
+                    flagged_dirs.add(entry)
+                else:
+                    flagged_files.add(entry)
+        # Exclude flagged links from the scan inputs before yielding:
+        # nothing downstream may open a file outside the project tree,
+        # even one that was already flagged.
+        dirnames[:] = [d for d in dirnames if d not in flagged_dirs]
+        filenames[:] = [f for f in filenames if f not in flagged_files]
         yield dirpath, dirnames, filenames
 
 

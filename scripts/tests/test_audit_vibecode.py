@@ -10,13 +10,16 @@ not catch — a scanner that cannot show its own false positives and false
 negatives cannot be trusted as a CI gate.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "audit-vibecode.py")
 SCRIPT = os.path.normpath(SCRIPT)
@@ -396,6 +399,107 @@ class TestStrictCoverage(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout)
             self.assertIn("WITHHELD", proc.stdout)
             self.assertIn("src/escape", proc.stdout)
+
+
+class TestProjectBoundary(unittest.TestCase):
+    """A link pointing outside the project is excluded from the scan
+    inputs before anything reads it — flagging it is not enough.
+
+    The external file holds a line that would trip VIB-01 if it were
+    ever read, plus a marker string. The proof the file was never
+    opened is the open() spy in test_external_file_is_never_opened,
+    not the absence of a finding: redaction could hide the marker
+    even from a file that was read.
+    """
+
+    MARKER = "EXTERNAL_MARKER_7f3a"
+
+    def _fixture(self, outside, root):
+        """Clean app plus one code file linked to outside the tree."""
+        src = os.path.join(root, "src")
+        os.makedirs(src)
+        with open(os.path.join(src, "app.js"), "w") as f:
+            f.write("console.log('hello');\n")
+        external = os.path.join(outside, "secret.js")
+        with open(external, "w") as f:
+            f.write(f"localStorage.setItem('authToken', '{self.MARKER}');\n")
+        os.symlink(external, os.path.join(src, "evil.js"))
+        return external
+
+    def test_external_link_excluded_from_scan_inputs(self):
+        # The walk itself must not yield the flagged path: the reader
+        # can only read what the walk hands it.
+        with tempfile.TemporaryDirectory() as outside, tempfile.TemporaryDirectory() as root:
+            self._fixture(outside, root)
+            errors = {}
+            inputs = list(audit.walk_source(root, errors))
+            self.assertNotIn(os.path.join(root, "src", "evil.js"), inputs)
+            self.assertIn("src/evil.js", errors)
+
+    def test_external_file_is_never_opened(self):
+        # Spy on every open() while the audit runs: no opened path may
+        # resolve outside the project tree, and the external file's
+        # marker must not appear in the output.
+        with tempfile.TemporaryDirectory() as outside, tempfile.TemporaryDirectory() as root:
+            external = self._fixture(outside, root)
+            external_real = os.path.realpath(external)
+            root_real = os.path.realpath(root)
+            opened = []
+            real_open = open
+
+            def spy(*args, **kwargs):
+                if args and isinstance(args[0], (str, os.PathLike)):
+                    opened.append(os.path.realpath(args[0]))
+                return real_open(*args, **kwargs)
+
+            buf = io.StringIO()
+            with mock.patch("builtins.open", spy):
+                with contextlib.redirect_stdout(buf):
+                    code = audit.main([root, "--strict"])
+            out = buf.getvalue()
+            self.assertEqual(code, 1, out)
+            self.assertIn("WITHHELD", out)
+            self.assertIn("src/evil.js", out)
+            self.assertNotIn(external_real, opened)
+            self.assertTrue(
+                all(p == root_real or p.startswith(root_real + os.sep) for p in opened),
+                f"opened a path outside the tree: {opened}",
+            )
+            self.assertNotIn(self.MARKER, out)
+
+    def test_external_link_fails_strict_with_coverage_finding(self):
+        # The exclusion is still recorded: --strict fails with the
+        # verdict withheld, and the link is named in the coverage list.
+        with tempfile.TemporaryDirectory() as outside, tempfile.TemporaryDirectory() as root:
+            self._fixture(outside, root)
+            cmd = [sys.executable, SCRIPT, root, "--strict", "--json"]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            data = json.loads(proc.stdout)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertEqual(data["unreadable_files"], 1)
+            self.assertIn("src/evil.js", data["unreadable_paths"])
+            self.assertEqual(data["scanned_files"], 1)
+            self.assertFalse(
+                [f for f in data["findings"] if f["file"] == "src/evil.js"]
+            )
+
+    def test_in_project_symlink_is_still_scanned(self):
+        # Boundary enforcement must not break legitimate links: a
+        # symlink to a file inside the tree is still scanned.
+        with tempfile.TemporaryDirectory() as root:
+            src = os.path.join(root, "src")
+            os.makedirs(src)
+            with open(os.path.join(src, "app.js"), "w") as f:
+                f.write("localStorage.setItem('authToken', 'abc');\n")
+            os.symlink("app.js", os.path.join(src, "alias.js"))
+            cmd = [sys.executable, SCRIPT, root, "--json"]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            data = json.loads(proc.stdout)
+            self.assertEqual(data["scanned_files"], 2)
+            self.assertEqual(data["unreadable_files"], 0)
+            self.assertTrue(
+                [f for f in data["findings"] if f["file"] == "src/alias.js"]
+            )
 
 
 def run_audit_with_broken_link(args=None):

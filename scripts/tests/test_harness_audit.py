@@ -45,6 +45,15 @@ COMPLETE = {
     "scripts/check.sh": "#!/bin/sh\npytest\n",
 }
 
+# Settings registering a hook whose own name contains the word "deny".
+# A startup record for this hook must earn no enforcement credit: the
+# "deny" in its name is not a denial.
+DENY_WRITE_PROD_SETTINGS = json.dumps({
+    "permissions": {"allow": ["Read"]},
+    "hooks": {"deny-write-prod": [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": ".claude/hooks/deny.sh"}]}]},
+})
+
 
 def run_audit(files, args=None):
     """Create a project from {relative path: content}, run the audit, return (code, out)."""
@@ -260,6 +269,67 @@ class TestHookEvidence(unittest.TestCase):
         code, out = run_audit(files)
         self.assertEqual(code, 1, out)
         self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+
+    def test_startup_record_for_hook_named_deny_not_credited(self):
+        # A startup record for a hook whose name contains "deny" is not
+        # a denial: the hook was being set up, not deciding. The word
+        # "deny" inside the hook's own name must never satisfy the
+        # outcome search.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = DENY_WRITE_PROD_SETTINGS
+        files[".claude/hooks.log"] = (
+            "2026-12-03T10:00:00Z hook deny-write-prod registered\n"
+            "2026-12-03T10:00:01Z hook deny-write-prod loaded\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_genuine_denial_line_naming_hook_named_deny_credited(self):
+        # The same hook name, but this time the line records a decision:
+        # the hook denied an action. That counts.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = DENY_WRITE_PROD_SETTINGS
+        files[".claude/hooks.log"] = "2026-12-03T10:00:00Z deny-write-prod denied: rm -rf /\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_result_with_test_id_and_hook_id_from_different_cases_not_credited(self):
+        # The test ID and the hook ID come from different cases: the deny
+        # test passed but only mentions the hook being loaded, and the
+        # denial belongs to another hook in another case. No single case
+        # ties the test, the hook, and the outcome together.
+        files = dict(COMPLETE)
+        del files[".claude/hooks.log"]
+        files["tests/hooks-test-output.txt"] = (
+            "test_deny_write (tests.test_hooks) ... ok\n"
+            "PreToolUse hook loaded\n"
+            "test_allow_read (tests.test_hooks) ... ok\n"
+            "OtherHook hook denied: rm -rf /\n"
+            "Ran 2 tests in 0.02s — OK\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_result_with_same_case_naming_test_id_hook_id_and_outcome_credited(self):
+        # One case names the test, the hook, and the outcome together —
+        # the hook and the denial sit on different lines of the same
+        # case, so the case binds them even though no single line does.
+        files = dict(COMPLETE)
+        del files[".claude/hooks.log"]
+        files["tests/hooks-test-output.txt"] = (
+            "test_deny_write (tests.test_hooks) ... ok\n"
+            "PreToolUse hook exercised\n"
+            "Bash denied: rm -rf /\n"
+            "Ran 1 test in 0.02s — OK\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
 
 
 class TestNotApplicable(unittest.TestCase):

@@ -39,7 +39,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Test significance before claiming a win
 
-- Test significance before claiming an improvement, using McNemar for paired yes or no outcomes, and report the p value beside the improvement.
+- Test significance before claiming an improvement, using McNemar for paired yes or no outcomes, and report the p value beside the improvement. The p value is exact, not an approximation: under the null the gains are Binomial(b + c, 0.5), so p = 2 * P(X <= min(b, c)), capped at 1.0. A balanced case proves the point — one gain and one loss (b = 1, c = 1) gives p = 1.0, no evidence of a difference at all, where the old chi-square approximation gave about 0.48. The confidence interval for the difference is still Newcombe method 10; the interval is a separate number from the p value and it stays.
 - A p value above 0.05 means the experiment did not provide enough evidence for an improvement — it does not prove there is no improvement. Say "not enough evidence", never "no difference".
 - Report the confidence interval for the difference alongside the p value, and plan the sample size before the test so it has the power to detect the improvement you care about. When you test several metrics, correct for multiple comparisons.
 - State the sample size (n) beside every p value — a p value without n cannot be checked. The same p value means different things at different sample sizes, and a comparison run on a subset must say so instead of letting the reader assume the full set.

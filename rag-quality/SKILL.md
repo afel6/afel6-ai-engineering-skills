@@ -19,7 +19,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Retrieve so the right passages win
 
-- Start with dense embeddings in a vector store such as Qdrant, and measure Recall at k before adding anything else.
+- Start with dense embeddings in a vector store such as Qdrant for questions about meaning, and measure Recall at k before adding anything else — but for exact identifiers (invoice numbers, product codes, case IDs) keyword search runs first, because dense search alone misses exact matches. Dense retrieval is the fallback for semantic questions, not the default for identifiers: run the keyword baseline first when the question names an identifier, and let dense retrieval answer the questions that need meaning.
 - Add BM25 keyword search and combine it with dense search when exact terms, tickers, codes or names matter, because dense search alone misses exact matches.
 - Apply metadata filters before ranking, never after, so a filter cannot silently drop the best passage.
 - Test every relevance filter both ways and keep the numbers, because a filter that helps one query set can hurt another. A relevance filter such as a ticker filter is a claim that needs evidence. An authorization filter such as a tenant filter is not — it is unconditional and never traded for recall.

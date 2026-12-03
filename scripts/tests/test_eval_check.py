@@ -130,15 +130,37 @@ class TestDataChecks(unittest.TestCase):
 
 class TestStatistics(unittest.TestCase):
     def test_mcnemar_p_value_matches_hand_computation(self):
-        # b=10, c=2: continuity-corrected chi2 = (10-2-1)^2/12 = 49/12.
+        # b=10, c=2: exact two-sided p = 2 * P(X <= 2) for X ~ Binomial(12, 0.5)
+        # = 2 * (1 + 12 + 66) / 4096 = 158/4096. chi2 is the uncorrected
+        # statistic (10-2)^2/12 = 64/12, reported for reference only.
         base, cand = make_run(a=70, b=10, c=2, d=18)
         code, out, _ = run_eval(
             {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
         )
         data = json.loads(out)
-        self.assertAlmostEqual(data["summary"]["chi2"], 49 / 12, places=3)
-        self.assertAlmostEqual(data["summary"]["p"], 0.043, places=2)
-        self.assertTrue(data["summary"]["corrected"])
+        self.assertAlmostEqual(data["summary"]["chi2"], 64 / 12, places=3)
+        self.assertAlmostEqual(data["summary"]["p"], 158 / 4096, places=5)
+        self.assertFalse(data["summary"]["corrected"])
+
+    def test_mcnemar_balanced_case_gives_p_one(self):
+        # b=1, c=1: the approximation gives about 0.48; the exact
+        # two-sided test gives 1.0 — one gain and one loss is no
+        # evidence of a difference at all.
+        base, cand = make_run(a=50, b=1, c=1, d=48)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["p"], 1.0)
+
+    def test_mcnemar_no_gains_five_losses(self):
+        # b=0, c=5: exact p = 2 * (0.5**5) = 0.0625.
+        base, cand = make_run(a=50, b=0, c=5, d=45)
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--json"]
+        )
+        data = json.loads(out)
+        self.assertAlmostEqual(data["summary"]["p"], 0.0625, places=6)
 
     def test_confidence_interval_covers_zero_when_not_significant(self):
         base, cand = make_run(a=160, b=12, c=8, d=20)

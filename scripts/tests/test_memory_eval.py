@@ -14,6 +14,10 @@ the joined output contains the answer; a joined string that contains
 the answer with one supporting document missing scores 0; and a
 question the baseline fails stays in the set and counts against it —
 the set is scored exactly as given, never filtered by performance.
+The validity tests prove the scorer means what it says: numbers match
+as numbers ("100" does not match "10"), a negated answer is wrong even
+when the expected text appears, and a fact carried by two documents
+keeps both associations instead of silently dropping one.
 """
 
 import importlib.util
@@ -685,6 +689,169 @@ class TestOneScoringRule(unittest.TestCase):
             # implemented: the field stays null until a memory-model
             # run fills it in.
             self.assertIsNone(report["source_coverage"]["memory_model"])
+        finally:
+            os.unlink(path)
+
+
+class TestAnswerValidity(unittest.TestCase):
+    """The scorer's definition of correctness: numbers match as
+    numbers, negated answers fail, and a fact carried by two
+    documents keeps both associations. All three rules apply
+    identically to both arms — answer_matches is the one shared
+    rule, so a fix here tightens the baseline and the memory model
+    together."""
+
+    def test_numbers_match_as_numbers_not_substrings(self):
+        # "10" inside "100" is not the number 10.
+        self.assertFalse(memory_eval.answer_matches("100", "10"))
+        self.assertTrue(memory_eval.answer_matches("10", "10"))
+        self.assertTrue(
+            memory_eval.answer_matches("the dose is 10 mg", "10")
+        )
+        # A "10" inside a thousands-separated number is not a match.
+        self.assertFalse(
+            memory_eval.answer_matches("the dose is 10,000 mg", "10")
+        )
+        # Decimals agree within 1%: 10.5 matches, 10.7 does not.
+        self.assertTrue(
+            memory_eval.answer_matches("the dose is 10.5 mg", "10.5")
+        )
+        self.assertFalse(
+            memory_eval.answer_matches("the dose is 10.7 mg", "10.5")
+        )
+        # Units in the expected answer are fine; the number is what
+        # must match.
+        self.assertTrue(
+            memory_eval.answer_matches("the dose is 10 mg", "10 mg")
+        )
+        # Non-numeric answers keep the substring rule.
+        self.assertTrue(
+            memory_eval.answer_matches("Cardionex", "Cardionex")
+        )
+
+    def test_negated_answers_fail(self):
+        self.assertFalse(memory_eval.answer_matches("not 10", "10"))
+        self.assertFalse(
+            memory_eval.answer_matches(
+                "it is not Cardionex", "Cardionex"
+            )
+        )
+        self.assertFalse(
+            memory_eval.answer_matches("never prescribed", "prescribed")
+        )
+        self.assertFalse(
+            memory_eval.answer_matches(
+                "Dr. Amara did not prescribe Cardionex", "Cardionex"
+            )
+        )
+
+    def test_negation_elsewhere_does_not_fail_the_match(self):
+        # The negation belongs to the Amoxil, not the Cardionex.
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "the drug is Cardionex, not Amoxil", "Cardionex"
+            )
+        )
+        # One clean statement of the answer passes even when another
+        # clause negates it.
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "It is not 10. The dose is 10.", "10"
+            )
+        )
+        # A negation word the expected answer itself contains does
+        # not count against it.
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "the answer is not applicable", "not applicable"
+            )
+        )
+        # A comma is prose punctuation here, not a separator: the 10
+        # is stated, the 20 is refused.
+        self.assertTrue(
+            memory_eval.answer_matches("The answer is 10, not 20", "10")
+        )
+
+    def test_shared_fact_keeps_both_document_associations(self):
+        # The same fact text is carried by two documents: the
+        # clinics document lists it first, the prescriptions
+        # document lists it second. The old fact_docs kept only the
+        # last document ("prescriptions"), so retrieving this fact
+        # could never credit the clinics document.
+        item = {
+            "question": (
+                "Which clinic stocks Cardionex, and what did "
+                "Dr. Amara prescribe?"
+            ),
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex.",
+                           "Clinic B stocks Cardionex."]},
+            ],
+            "split": "held_out",
+        }
+        path = write_factset([item])
+        try:
+            items = memory_eval.load_factset(path)
+            self.assertEqual(
+                memory_eval.fact_docs(items[0])[
+                    "Clinic B stocks Cardionex."
+                ],
+                ["clinics", "prescriptions"],
+            )
+            # The shared fact ranks first (it shares "clinic",
+            # "stocks" and "Cardionex" with the question). At top-1
+            # it is the only fact retrieved — and it must credit
+            # BOTH documents it comes from, so source coverage is
+            # satisfied by that one retrieval.
+            report = memory_eval.run_baseline(items, top_k=1)
+            result = report["results"][0]
+            self.assertEqual(
+                result["docs"], ["clinics", "prescriptions"]
+            )
+            self.assertTrue(result["source_covered"])
+            # The single fact does not contain the two-part answer,
+            # so answer correctness is still 0 at top-1 — the
+            # association fix credits sources, not answers.
+            self.assertFalse(result["answer_correct"])
+            self.assertFalse(result["joint_success"])
+            # At top-3 the joined output contains the answer and
+            # both documents are retrieved: (1, 1, 1).
+            report = memory_eval.run_baseline(items, top_k=3)
+            result = report["results"][0]
+            self.assertTrue(result["answer_correct"])
+            self.assertTrue(result["source_covered"])
+            self.assertTrue(result["joint_success"])
+        finally:
+            os.unlink(path)
+
+    def test_run_covering_one_of_two_documents_scores_coverage_zero(self):
+        # The standard worked example, retrieved at top-1: only the
+        # prescriptions fact is retrieved, so the clinics document
+        # is missing and source coverage is 0 for the question.
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items, top_k=1)
+            result = report["results"][0]
+            self.assertEqual(result["docs"], ["prescriptions"])
+            self.assertFalse(result["source_covered"])
+            self.assertFalse(result["joint_success"])
         finally:
             os.unlink(path)
 

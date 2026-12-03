@@ -50,7 +50,7 @@ The worked example running through this skill comes from Anthropic's engineering
 
 ## Save completed work as skills
 
-- Store each finished script at ./skills/<name>.ts with a SKILL.md alongside it
+- Store a finished script at ./skills/<name>.ts with a SKILL.md alongside it, but only when the workflow merits reuse: a script for a workflow that will repeat is saved with a name and a one-line description of when to reuse it. A one-off script that will never run again is not saved — saving it costs a file, a description, and a future reader's trust every time they open a skill that never gets used.
 - Load saved skills before writing new code, and reuse them when they fit
 - Name each skill for the job it does, so a search finds it later
 - Update the saved skill when the script improves, instead of writing a second copy

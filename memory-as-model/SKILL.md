@@ -77,8 +77,8 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   top facts joined together. Score every question, single- or
   multi-document, on the same three results with the same definitions
   — one rule for both systems, not a looser one for the memory model.
-  Answer correctness is the shared verbatim rule on the output: the
-  expected answer, normalised, appears verbatim in it. Source coverage
+  Answer correctness is the shared rule on the output, tightened by
+  the three validity rules below. Source coverage
   is every supporting document named by the question retrieved — both
   documents for a multi-document question, the one document for a
   single-document question that names one. Joint success is both
@@ -99,12 +99,32 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   the number moves, the denominators are pooled and the report is
   wrong. The script measures the baseline only — it has no model and
   no memory, and it does not pretend otherwise.
+- Score numbers as numbers, not substrings, because the shared rule
+  applies to both arms and a loose rule flatters both systems equally
+  badly. An expected answer of "10" fails against an output of "100"
+  and passes against "the dose is 10 mg": a number inside a longer
+  number is not a match, and a "10" inside "10,000" is not a match
+  either. Integers must be exactly equal; decimals agree within 1%.
+  The substring rule stays for names and places, where verbatim
+  containment is the right test.
+- Score a negated answer as wrong, even when the expected text appears
+  in it. "not 10" fails for an expected answer of "10", and "it is not
+  Cardionex" fails for "Cardionex": the scorer looks for not, no,
+  never, or n't in the clause around the match. It is a heuristic, not
+  a scope analysis — it catches explicit negation in the same clause,
+  not sarcasm and not a negation three sentences away.
+- Keep every document association when the same fact appears in two
+  sources. If one fact text is carried by two documents, the fact stays
+  linked to both of them, so source coverage still requires both
+  documents — deduplicating the fact list must never silently drop one
+  of its sources, or coverage could never be satisfied for that
+  question.
 - Run the memory-model variant on the same file and the same held-out
   split, with the language model frozen. Score it on the same frozen
   questions with the same three results, defined exactly as for the
-  baseline: answer correctness is the expected answer, normalised to
-  lowercase with punctuation stripped, appearing verbatim in the
-  model's answer; source coverage is every supporting document named
+  baseline: answer correctness is the shared rule applied to the
+  model's answer (numbers match as numbers, a negated answer does not
+  match); source coverage is every supporting document named
   by the question cited with the answer; joint success is both
   together. A verbatim match alone is NOT evidence that both sources
   support the answer: a model can repeat a composite answer it

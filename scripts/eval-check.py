@@ -36,11 +36,15 @@ outnumber its gains by at least 7 with at most one gain). With
 --strict, warnings also fail the run. Standard library only.
 
 Statistics, kept honest and simple:
-- McNemar chi-square with 1 degree of freedom on the discordant pairs:
-  b = baseline wrong, candidate right; c = baseline right, candidate
-  wrong. chi2 = (b - c)^2 / (b + c). When b + c is small (under 25) the
-  continuity-corrected form (|b - c| - 1)^2 / (b + c) is used and the
-  output says so. p = 1 - erf(sqrt(chi2 / 2)).
+- Exact McNemar test on the discordant pairs: b = baseline wrong,
+  candidate right; c = baseline right, candidate wrong. Under the
+  null the gains are Binomial(b + c, 0.5), so the two-sided p-value
+  is p = 2 * P(X <= min(b, c)), capped at 1.0 — computed exactly
+  with integer binomial coefficients, no chi-square approximation
+  and no continuity correction. A balanced case (b = 1, c = 1) gives
+  p = 1.0, not the 0.48 the approximation returns. chi2 =
+  (b - c)^2 / (b + c) is still reported for reference, but the
+  significance decision uses the exact p-value.
 - If b + c < 10 the test is underpowered: the p-value is reported but no
   significance is claimed, whatever it says.
 - The confidence interval for the accuracy difference is Newcombe
@@ -173,20 +177,26 @@ def paired_difference_ci(a, b, c, d, z=Z_95):
 
 
 def mcnemar(b, c):
-    """McNemar test on discordant counts. Returns (chi2, p, corrected).
+    """Exact two-sided McNemar test on discordant counts.
 
-    The continuity correction is used when the discordant count is
-    small (under 25), and the caller reports that it was used.
+    Returns (chi2, p, corrected). chi2 is the uncorrected statistic
+    (b - c)^2 / (b + c), reported for reference only — the
+    significance decision uses p, not chi2. p is EXACT: under the
+    null the gains are Binomial(b + c, 0.5), so
+    p = 2 * P(X <= min(b, c)), capped at 1.0. The tail probability
+    is computed with exact integer binomial coefficients, so there
+    is no chi-square approximation and no continuity correction to
+    report: corrected is always False. A balanced case (b = 1, c = 1)
+    gives p = 1.0; b = 0, c = 5 gives p = 0.0625.
     """
     m = b + c
     if m == 0:
         return (0.0, 1.0, False)
-    corrected = m < 25
-    if corrected:
-        chi2 = (abs(b - c) - 1.0) ** 2 / m
-    else:
-        chi2 = (b - c) ** 2 / m
-    return (chi2, chi2_to_p(chi2), corrected)
+    chi2 = (b - c) ** 2 / m
+    k = min(b, c)
+    tail = sum(math.comb(m, i) for i in range(k + 1)) / 2 ** m
+    p = min(1.0, 2.0 * tail)
+    return (chi2, p, False)
 
 
 def read_jsonl(path):
@@ -659,9 +669,8 @@ def print_text(findings, summary, scanned, unreadable):
             f"discordant pairs: b={summary['b_base_wrong_cand_right']} (baseline wrong, candidate right), "
             f"c={summary['c_base_right_cand_wrong']} (baseline right, candidate wrong)"
         )
-        corr = " (continuity-corrected)" if summary["corrected"] else ""
         print(
-            f"McNemar chi2={summary['chi2']:.3f}{corr}, p={summary['p']:.3f}, "
+            f"McNemar exact p={summary['p']:.3f} (chi2={summary['chi2']:.3f} for reference), "
             f"95% CI for the difference [{summary['ci_lo']:+.3f}, {summary['ci_hi']:+.3f}]"
         )
     failed = sum(1 for f in findings if f["severity"] == "FAIL")

@@ -29,9 +29,10 @@ similarity between the question tokens and the fact tokens (lowercase
 alphanumeric words, stopwords dropped), and take the top-k facts. The
 baseline's output is those top-k facts joined together. One shared rule
 scores the final answer for both systems (see answer_matches): the
-expected answer, normalised, appears verbatim in the output. Top-1
-accuracy scores the same rule against the top fact alone, so a
-multi-document question fails at top-1 by construction.
+expected answer, normalised, appears verbatim in the output — with
+numbers matched as numbers, not substrings, and negated answers
+scored as wrong. Top-1 accuracy scores the same rule against the top
+fact alone, so a multi-document question fails at top-1 by construction.
 
 One scoring rule, three results, for BOTH systems. Every question,
 single- or multi-document, is scored on the same three results with
@@ -111,6 +112,107 @@ def normalize(text):
     return " ".join(TOKEN_RE.findall(text.lower()))
 
 
+# Numbers in text: a number next to a digit is part of a longer number,
+# and a number followed by a comma and a digit is the head of a
+# thousands-separated number — "10" inside "10,000" is not the number
+# 10, and "100" is the number 100, not a "10" with a spare digit. A
+# comma followed by a space is prose punctuation, not a separator:
+# "10, not 20" still contains the number 10.
+NUMBER_RE = re.compile(r"(?<![\d,])-?\d+(?:\.\d+)?(?!\d)(?!,[\d])")
+# A numeric expected answer: one number with optional unit words after
+# it — "10", "10 mg", "10.5". Two numbers, a range, or a sentence is
+# not numeric, and the substring rule applies to it instead.
+NUMERIC_ANSWER_RE = re.compile(
+    r"^\s*[+-]?(\d+(?:\.\d+)?)(?:\s*[a-z%]+)?\s*$", re.IGNORECASE
+)
+NEGATION_WORDS = {"not", "no", "never"}
+CLAUSE_SPLIT_RE = re.compile(r"[.!?;,\n:]+")
+
+
+def _numeric_value(text):
+    """The number an answer is, or None.
+
+    An answer is numeric when it is one number with optional unit
+    words after it. Thousands separators are not understood: "10,000"
+    is neither the number 10 nor the number 10000 here, and an answer
+    written out as words ("ten") is not numeric either.
+    """
+    match = NUMERIC_ANSWER_RE.match(text)
+    return float(match.group(1)) if match else None
+
+
+def _extract_numbers(text):
+    """Every number in the text, as floats."""
+    return [float(m.group(0)) for m in NUMBER_RE.finditer(text)]
+
+
+def _numbers_equal(found, expected):
+    """Integers must be exactly equal. Decimals agree when they are
+    within 1% of the expected value — close enough to allow rounding
+    in how an answer is written, tight enough that a different dose
+    does not pass."""
+    if float(found).is_integer() and float(expected).is_integer():
+        return found == expected
+    if expected == 0:
+        return found == 0
+    return abs(found - expected) <= 0.01 * abs(expected)
+
+
+def _clause_is_negated(clause, words, check_contraction):
+    """True when the clause contains a negation word as a whole
+    token, or a contraction ending in n't."""
+    text = clause.lower()
+    if check_contraction and "n't" in text:
+        return True
+    return bool(words & set(TOKEN_RE.findall(text)))
+
+
+def _match_clauses(output, expected_answer, expected_num):
+    """The clauses of the output that contain the match: a number
+    equal to the expected one (numeric rule) or the expected answer
+    verbatim (substring rule). Empty when the match spans a clause
+    boundary, as a two-part answer split by a comma does."""
+    clauses = CLAUSE_SPLIT_RE.split(output)
+    matched = []
+    if expected_num is not None:
+        for clause in clauses:
+            if any(
+                _numbers_equal(n, expected_num)
+                for n in _extract_numbers(clause)
+            ):
+                matched.append(clause)
+    else:
+        expected_norm = normalize(expected_answer)
+        for clause in clauses:
+            if expected_norm and expected_norm in normalize(clause):
+                matched.append(clause)
+    return matched
+
+
+def _is_negated(output, expected_answer, expected_num):
+    """True when the match is negated: every clause containing it
+    carries a negation word (not, no, never, n't). A match in a clean
+    clause passes even when another clause negates the same words —
+    "It is not 10. The dose is 10." states the answer correctly once.
+    Negation words the expected answer itself contains do not count
+    against it: an expected answer of "not applicable" must be able
+    to match. When the match spans a clause boundary, the whole
+    output is checked instead. This is a heuristic: it catches
+    explicit negation in the same clause, not sarcasm, and not a
+    negation three sentences away. Splitting clauses on commas keeps
+    the check short, so "The answer is 10, not 20" passes — the
+    negation belongs to the 20, not the 10."""
+    words = NEGATION_WORDS - set(TOKEN_RE.findall(expected_answer.lower()))
+    check_contraction = "n't" not in expected_answer.lower()
+    clauses = _match_clauses(output, expected_answer, expected_num)
+    if not clauses:
+        return _clause_is_negated(output, words, check_contraction)
+    return all(
+        _clause_is_negated(clause, words, check_contraction)
+        for clause in clauses
+    )
+
+
 def jaccard(a, b):
     if not a or not b:
         return 0.0
@@ -120,16 +222,39 @@ def jaccard(a, b):
 def answer_matches(output, expected_answer):
     """The shared final-answer rule for BOTH systems in the comparison.
 
-    The expected answer, normalised, appears verbatim in the output.
-    The baseline's output is its retrieved facts joined together; a
-    memory model's output is its generated answer. One function scores
-    both — the memory model is never scored by a looser rule than the
-    baseline, and the baseline is never scored by a looser rule than the
-    memory model. Answer correctness and source coverage are separate
-    numbers: this function says only whether the answer matches, never
+    Two tightenings on the old verbatim rule, applied identically to
+    both arms — the memory model is never scored by a looser rule
+    than the baseline, and the baseline is never scored by a looser
+    rule than the memory model:
+
+    - Numbers match as numbers, not substrings. When the expected
+      answer is one number with optional units ("10", "10 mg"), the
+      output must contain a number equal to it: integers exactly,
+      decimals within 1%. An output of "100" does not match an
+      expected "10", and a "10" inside "10,000" is not a match at
+      all. Non-numeric answers keep the substring rule: the expected
+      answer, normalised, appears verbatim in the output.
+    - A negated answer is not a match. When every clause containing
+      the match carries a negation word (not, no, never, n't), the
+      answer is incorrect even though the expected text appears:
+      "not 10" does not match "10", and "it is not Cardionex" does
+      not match "Cardionex". The check is a heuristic — see
+      _is_negated — not a scope analysis.
+
+    Answer correctness and source coverage are separate numbers:
+    this function says only whether the answer matches, never
     whether the sources were shown.
     """
-    return normalize(expected_answer) in normalize(output)
+    expected_num = _numeric_value(expected_answer)
+    if expected_num is not None:
+        matched = any(
+            _numbers_equal(n, expected_num) for n in _extract_numbers(output)
+        )
+    else:
+        matched = normalize(expected_answer) in normalize(output)
+    if not matched:
+        return False
+    return not _is_negated(output, expected_answer, expected_num)
 
 
 def score_generated_answer(answer, item, docs_cited):
@@ -145,7 +270,8 @@ def score_generated_answer(answer, item, docs_cited):
     "joint_success": bool} — the same three results, with the same
     definitions, as the baseline's per-question scoring in
     run_baseline. answer_correct uses answer_matches — the same
-    verbatim rule the baseline's joined output is scored by.
+    shared rule the baseline's joined output is scored by: numbers
+    as numbers, negated answers as wrong.
     source_covered is True only when every supporting document named
     by the item is among docs_cited (both documents for a
     multi-document question, the one document for a single-document
@@ -244,12 +370,19 @@ def is_multi_doc(item):
 
 
 def fact_docs(item):
-    """Map each fact of the item to its document name (None for a flat
-    'facts' list)."""
+    """Map each fact of the item to the documents carrying it, in the
+    order the documents are listed. The same fact text can appear in
+    two documents of one item: the mapping keeps BOTH associations —
+    deduplicating the fact must never silently drop one of its
+    sources, or source coverage could never be satisfied for that
+    item. A flat facts list names no document, so its facts map to
+    an empty list."""
     mapping = {}
     for d in item.get("documents") or []:
         for fact in d["facts"]:
-            mapping[fact] = d["doc"]
+            docs = mapping.setdefault(fact, [])
+            if d["doc"] not in docs:
+                docs.append(d["doc"])
     return mapping
 
 
@@ -269,10 +402,12 @@ def split_items(items, held_out_every=5):
 def retrieve(question, corpus, top_k):
     """Rank corpus facts by Jaccard similarity with the question.
 
-    Corpus entries are (fact_text, fact_tokens, doc_name). Stable order:
-    ties keep the earlier fact first, so results are reproducible.
-    Returns the top-k entries, not just their text, so the caller can
-    report which documents the retrieved facts came from.
+    Corpus entries are (fact_text, fact_tokens, doc_names) — doc_names
+    is the list of documents carrying that fact, in first-seen order,
+    and empty for a flat facts list. Stable order: ties keep the
+    earlier fact first, so results are reproducible. Returns the
+    top-k entries, not just their text, so the caller can report
+    which documents the retrieved facts came from.
     """
     q_tokens = tokenize(question)
     scored = sorted(
@@ -288,8 +423,8 @@ def run_baseline(items, top_k=3, held_out_every=5):
     The baseline's output is its top-k retrieved facts joined together.
     Every question is scored on the same three results as the memory
     model (see score_generated_answer): answer correctness — the shared
-    verbatim rule on the joined output; source coverage — every
-    supporting document named by the item retrieved; joint success —
+    rule on the joined output; source coverage — every supporting
+    document named by the item retrieved; joint success —
     both together. A correct answer missing one source scores (1, 0, 0)
     in both arms. Top-1 accuracy scores the same rule against the top
     fact alone. The frozen set is scored exactly as given: the script
@@ -301,23 +436,36 @@ def run_baseline(items, top_k=3, held_out_every=5):
     questions that fail at top-1 drag the single-document figure down.
     """
     _, held_out = split_items(items, held_out_every)
+    # One corpus entry per distinct fact text. A fact carried by two
+    # documents keeps BOTH associations: the entry's document list is
+    # the union of every document carrying that fact anywhere in the
+    # file, in first-seen order, so retrieving the fact credits every
+    # document it comes from. The old code kept one document per fact
+    # — the last one in fact_docs, the first one in the corpus — and
+    # a question whose only link to a document was a shared fact
+    # could never satisfy coverage for it.
     corpus = []
-    seen = set()
+    docs_by_fact = {}
     for item in items:
         docs = fact_docs(item)
         for fact in item["facts"]:
-            if fact not in seen:
-                seen.add(fact)
-                corpus.append((fact, tokenize(fact), docs.get(fact)))
+            if fact in docs_by_fact:
+                for doc in docs.get(fact, []):
+                    if doc not in docs_by_fact[fact]:
+                        docs_by_fact[fact].append(doc)
+            else:
+                docs_by_fact[fact] = list(docs.get(fact, []))
+                corpus.append((fact, tokenize(fact), docs_by_fact[fact]))
     results = []
     for item in held_out:
         top = retrieve(item["question"], corpus, top_k)
         top1_ok = bool(top) and answer_matches(top[0][0], item["answer"])
         output = " ".join(text for text, _, _ in top)
         docs = []
-        for _, _, doc in top:
-            if doc is not None and doc not in docs:
-                docs.append(doc)
+        for _, _, doc_list in top:
+            for doc in doc_list:
+                if doc not in docs:
+                    docs.append(doc)
         multi = is_multi_doc(item)
         if multi:
             supporting = sorted({d["doc"] for d in item["documents"]})
@@ -328,8 +476,8 @@ def run_baseline(items, top_k=3, held_out_every=5):
             both_retrieved = None
             topk_ok = answer_matches(output, item["answer"])
         # The one scoring rule, three results, identical in both arms:
-        # answer correctness is the shared verbatim rule on the joined
-        # output; source coverage is every supporting document named by
+        # answer correctness is the shared rule on the joined output;
+        # source coverage is every supporting document named by
         # the item retrieved (both documents for a multi-document
         # question, the one document for a single-document question
         # that names one — None when the item names no document, as
@@ -475,19 +623,19 @@ def main(argv=None):
     print("  Run the memory-model variant on the same file and the same")
     print("  held-out split. Score every question on the same three")
     print("  results as the baseline, with the same definitions: answer")
-    print("  correctness (the expected answer, normalised, appears")
-    print("  verbatim in the answer), source coverage (every supporting")
-    print("  document named by the question is cited), and joint success")
-    print("  (both together). A correct answer missing one source scores")
-    print("  (1, 0, 0) in both arms — see score_generated_answer. The")
-    print("  memory model must beat the baseline's joint success above")
-    print("  on both axes, and report all three numbers with their")
-    print("  denominators, the set size and the commit, side by side. A")
-    print("  model that answers well while covering fewer sources has")
-    print("  not demonstrated the advantage it claims. The set is frozen")
-    print("  and scored as given — a question the baseline fails stays")
-    print("  in and counts against it. This baseline is the bar — it is")
-    print("  not the result.")
+    print("  correctness (the shared rule on the answer: numbers match")
+    print("  as numbers, a negated answer does not match), source")
+    print("  coverage (every supporting document named by the question")
+    print("  is cited), and joint success (both together). A correct")
+    print("  answer missing one source scores (1, 0, 0) in both arms —")
+    print("  see score_generated_answer. The memory model must beat the")
+    print("  baseline's joint success above on both axes, and report all")
+    print("  three numbers with their denominators, the set size and the")
+    print("  commit, side by side. A model that answers well while")
+    print("  covering fewer sources has not demonstrated the advantage")
+    print("  it claims. The set is frozen and scored as given — a")
+    print("  question the baseline fails stays in and counts against")
+    print("  it. This baseline is the bar — it is not the result.")
     return 0
 
 

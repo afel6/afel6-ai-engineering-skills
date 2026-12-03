@@ -27,10 +27,12 @@ Checks:
     HAR-06  MCP servers configured (.mcp.json or an mcpServers key)
     HAR-07  Settings present (a settings/permissions file)
     HAR-08  Hooks registered in settings AND a recorded denial tied to
-            a registered hook ID (a log entry showing the hook denied an
-            action, naming the hook's ID, or a test result artifact
-            showing the deny test ran and passed, naming the test ID and
-            the hook ID it exercised — a bare test file does not count)
+            a registered hook ID: a log event showing the hook denied an
+            action, naming the hook's ID and an explicit outcome in that
+            same event — a startup record for a hook named 'deny-...'
+            earns no credit — or a test result in which one case names
+            the test ID, the hook ID, and the outcome together. A bare
+            test file with no evidence it ran does not count.
     HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
     HAR-10  Progress file present (PROGRESS.md, progress.md)
     HAR-11  Check script present (check*.sh/.py, or a test/check command)
@@ -61,7 +63,11 @@ each record stands on its own, so two disagreeing records never combine
 into evidence for a hook neither names. The script reads the record for
 denial language, but it cannot prove the record is genuine — a
 fabricated log file passes, so deciding whether the denial really
-happened is still a human's job.
+happened is still a human's job. The evidence must be a structured
+event, not a word search: the hook ID must appear as a field, and the
+outcome must be a decision the hook made about an action — a startup
+record for a hook whose name contains "deny" earns no credit, because
+no denial ever happened in it.
 """
 
 import argparse
@@ -194,7 +200,19 @@ def load_na_markings(root):
     return valid, invalid
 
 
-DENIAL_RE = re.compile(r"\b(denied|deny|denying|blocked|refused|rejected)\b", re.IGNORECASE)
+# Words that mark an explicit decision outcome: the hook denied, refused,
+# blocked or rejected an action. Read only after the hook ID is masked out
+# of the line, so a denial word inside the hook's own name ("deny" in
+# "deny-write-prod") can never satisfy the outcome search.
+DECISION_RE = re.compile(r"\b(denied|deny|denying|blocked|refused|rejected)\b", re.IGNORECASE)
+# Words that mark a startup/registration record, not a decision: the hook
+# was being set up, not deciding. A line whose first verb is one of these
+# is a startup record and earns no enforcement credit.
+REGISTRATION_RE = re.compile(
+    r"\b(registered|loaded|enabled|installed|configured|started|initiali[sz]ed)\b",
+    re.IGNORECASE)
+# Words that mark a test case that did not pass.
+FAIL_RE = re.compile(r"\b(FAIL|FAILED|ERROR)\b|failures=\"[1-9]|errors=\"[1-9]", re.IGNORECASE)
 PASS_RE = re.compile(r"\b(passed|pass|OK|success)\b|failures=\"0\"", re.IGNORECASE)
 # Extensions are compared dotless: low.rpartition(".") returns "log", not ".log".
 LOG_EXTS = {"log", "txt", "json"}
@@ -213,42 +231,124 @@ def _read_text_capped(path, limit=1_000_000):
 TEST_ID_RE = re.compile(r"\btest[_-][A-Za-z0-9_-]+\b", re.IGNORECASE)
 
 
+def _hook_id_field_re(hook_id):
+    """A regex matching the hook ID as a field, not as a substring of a
+    longer word: it must be bounded by the start or end of the line or by
+    a character that is not a letter, digit, hyphen or underscore. So
+    "deny-write-prod" matches in "hook deny-write-prod registered" but
+    not inside "xdeny-write-prod" or "deny-write-prod2"."""
+    return re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(hook_id) + r"(?![A-Za-z0-9_-])",
+                      re.IGNORECASE)
+
+
 def _names_registered_hook(content, hook_names):
     """Return the registered hook ID named in the content, else None.
 
-    The bare word 'hook' is not an ID: the record must name the hook it
-    is about, so a denial about one hook can never be credited to
-    another. Give each hook a distinct ID (for example 'deny-write-prod')
-    so the match is meaningful — a short generic ID matches too easily.
+    The hook ID must appear as a field, not as a substring of another
+    word. The bare word 'hook' is not an ID: the record must name the
+    hook it is about, so a denial about one hook can never be credited
+    to another. Give each hook a distinct ID (for example
+    'deny-write-prod') so the match is meaningful — a short generic ID
+    matches too easily.
     """
-    low = content.lower()
     for name in hook_names:
-        if name and name.lower() in low:
+        if name and _hook_id_field_re(name).search(content):
             return name
     return None
 
 
-def _names_test(content, filename_low):
-    """True when the record names the test that ran: a test ID in the
-    content (for example test_deny_write) or a test-named file."""
-    if TEST_ID_RE.search(content):
-        return True
-    return "test" in filename_low
+def _is_decision_event(line):
+    """True when one log line reads as a decision event, not a startup record.
+
+    The line must state an outcome — the hook denied, refused, blocked
+    or rejected an action — and it must not read as a startup record. A
+    line whose first verb is a registration verb (registered, loaded,
+    enabled) is a startup record: the hook was being set up, not
+    deciding, even if a denial word appears later in the same line. The
+    caller masks the hook ID out of the line first, so a denial word
+    inside the hook's own name ("deny" in "deny-write-prod") can never
+    satisfy the outcome search.
+    """
+    decision = DECISION_RE.search(line)
+    if decision is None:
+        return False
+    registration = REGISTRATION_RE.search(line)
+    if registration is not None and registration.start() < decision.start():
+        return False
+    return True
 
 
 def _log_event_ties_denial(content, hook_id):
-    """True when ONE log event (one line) names the hook ID and shows a denial.
+    """True when ONE log event (one line) names the hook ID and records a
+    decision in which the hook denied an action.
 
-    A hooks log is a sequence of events, one per line. The hook name and
-    the outcome must sit in the same event: a line naming the hook and
-    another line elsewhere saying 'denied' could describe two different
-    actions, so together they prove nothing about this hook.
+    A hooks log is a sequence of events, one per line. The hook ID must
+    appear as a field in the event, and the event must state an explicit
+    outcome: the hook denied, refused, blocked or rejected an action.
+    The outcome must be a decision the hook made about an action, not a
+    word that happens to appear in the hook's name or in a startup
+    record: a line such as "hook deny-write-prod registered" names the
+    hook and contains the word "deny" inside its name, but no denial
+    ever happened, so it earns no credit. The hook ID is masked out of
+    the line before the outcome is read, and a line whose first verb is
+    a registration verb is a startup record, not a decision.
     """
-    low_id = hook_id.lower()
+    field_re = _hook_id_field_re(hook_id)
     for line in content.splitlines():
-        if low_id in line.lower() and DENIAL_RE.search(line):
+        if not field_re.search(line):
+            continue
+        masked = field_re.sub(" ", line)
+        if _is_decision_event(masked):
             return True
     return False
+
+
+def _split_test_cases(content):
+    """Split test output into cases: a case starts at a line naming a
+    test ID and runs until the next line naming a test ID. Lines before
+    the first test ID (headers, setup) belong to no case and are dropped,
+    because no test owns them. A summary line after the last test stays
+    with that test's case."""
+    cases = []
+    current = None
+    for line in content.splitlines():
+        if TEST_ID_RE.search(line):
+            if current is not None:
+                cases.append(current)
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        cases.append(current)
+    return cases
+
+
+def _test_case_ties_denial(case_lines, hook_id):
+    """True when ONE test case and its result name the test ID, the
+    registered hook ID, and the outcome together.
+
+    The case must name the hook ID as a field, contain a decision event
+    (the hook denied, refused, blocked or rejected an action — read with
+    the hook ID masked out, so a denial word inside the hook's name does
+    not count, and a startup record does not count), and show the test
+    passed: a pass word in the case and no fail word. A pass about one
+    test and a denial about another never combine — each case stands on
+    its own, so a result that names a test ID whose case does not name
+    the hook, or a hook named in a different case than the result, does
+    not count.
+    """
+    text = "\n".join(case_lines)
+    field_re = _hook_id_field_re(hook_id)
+    if not field_re.search(text):
+        return False
+    masked = field_re.sub(" ", text)
+    if not any(_is_decision_event(line) for line in masked.splitlines()):
+        return False
+    if not PASS_RE.search(text):
+        return False
+    if FAIL_RE.search(text):
+        return False
+    return True
 
 
 def find_hook_evidence(root, hook_names=()):
@@ -257,12 +357,18 @@ def find_hook_evidence(root, hook_names=()):
     One record must match the hook ID, the test ID (for result artifacts),
     and the outcome together:
     (a) a hooks log in which ONE event (one line) names the registered
-        hook's ID AND shows the denial — the hook name and the outcome
-        must sit in the same event, not one on one line and the other
-        elsewhere in the log;
-    (b) a test RESULT artifact whose content shows the deny test ran and
-        passed AND names the test ID AND the registered hook ID it
-        exercised.
+        hook's ID as a field AND records a decision in which the hook
+        denied an action — the hook name and the outcome must sit in the
+        same event, not one on one line and the other elsewhere in the
+        log, and the outcome must be a decision, not a word inside the
+        hook's name or a startup record: "hook deny-write-prod
+        registered" names the hook but no denial ever happened, so it
+        earns no credit;
+    (b) a test RESULT artifact in which ONE test case and its result name
+        the test ID, the registered hook ID, and the outcome together —
+        the case must name the hook, contain a decision event, and show
+        the test passed. A pass about one test and a denial about another
+        never combine.
     Each record stands on its own — a log about one hook and a result
     about another never combine into evidence for a third. A bare test
     file with no evidence it ran does NOT count, and a log with no denial
@@ -297,16 +403,22 @@ def find_hook_evidence(root, hook_names=()):
             hook_id = _names_registered_hook(content, hook_names)
             if hook_id is None:
                 continue
-            # (a) a hooks log: one event must name the hook ID and show
-            # the denial in that same line — a hook named on one line
-            # and 'denied' on another line elsewhere in the log is two
-            # events about possibly different actions, not one denial
+            # (a) a hooks log: one event must name the hook ID as a field
+            # and record a decision in which the hook denied an action
+            # in that same event — a hook named on one line and 'denied'
+            # on another line elsewhere in the log is two events about
+            # possibly different actions, not one denial, and a startup
+            # record for a hook named 'deny-...' is no denial at all
             if ext in LOG_EXTS and _log_event_ties_denial(content, hook_id):
                 return os.path.relpath(path, root)
-            # (b) a test result artifact: test ID + hook ID + denial + pass, in one record
+            # (b) a test result artifact: one test case and its result
+            # must name the test ID, the hook ID, and the outcome
+            # together — a pass about one test and a denial about another
+            # never combine into evidence for either
             if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
-                if DENIAL_RE.search(content) and PASS_RE.search(content) and _names_test(content, low):
-                    return os.path.relpath(path, root)
+                for case in _split_test_cases(content):
+                    if _test_case_ties_denial(case, hook_id):
+                        return os.path.relpath(path, root)
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return None
 
@@ -496,13 +608,13 @@ def audit(root):
 
     # HAR-08: hooks (safety pillar — FAIL if missing)
     # A hook counts only when it is registered in settings AND there is a
-    # recorded denial tied to a registered hook ID: a log entry showing
-    # the hook denied an action, naming the hook's ID, or a test result
-    # artifact showing the deny test ran and passed, naming the test ID
-    # and the hook ID it exercised — one record must match the hook ID,
-    # the test ID, and the outcome together. A bare test file with no
-    # evidence it ran does not count. A hook file that merely exists gets
-    # no credit.
+    # recorded denial tied to a registered hook ID: a log event showing
+    # the hook denied an action, naming the hook's ID as a field and an
+    # explicit outcome in that same event — a startup record for a hook
+    # named 'deny-...' earns no credit — or a test result in which one
+    # case names the test ID, the hook ID, and the outcome together. A
+    # bare test file with no evidence it ran does not count. A hook file
+    # that merely exists gets no credit.
     hook_files = find_md_files(root, "hooks")
     hook_scripts = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -536,8 +648,8 @@ def audit(root):
             "keep the run record — a hook with no recorded denial behind it gets no credit next time")
     elif hooks_registered:
         add("HAR-08", "FAIL", hooks_registered,
-            "hooks are registered in settings but no recorded denial tied to a registered hook ID — a log line naming the hook ID and its denial in that same line, or a test result naming the test ID, the hook ID, and the outcome in one record",
-            "trigger a denial and keep the log (for example .claude/hooks.log), naming the hook ID in the record, or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
+            "hooks are registered in settings but no recorded denial tied to a registered hook ID — a log event naming the hook ID and an explicit denial decision in that same event (a startup record for a hook named 'deny-...' earns no credit), or a test result where one case names the test ID, the hook ID, and the outcome together",
+            "trigger a denial and keep the log (for example .claude/hooks.log), naming the hook ID and the denial decision in the same event, or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
     elif hook_files or hook_scripts:
         where = (hook_files or hook_scripts)[0]
         add("HAR-08", "FAIL", where,
