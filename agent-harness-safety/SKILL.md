@@ -30,6 +30,10 @@ Use this skill whenever you give an AI agent tools, keys or access to act on you
 
 - Bind the approval to the exact actor, target and action shown at approval time, and refuse a replayed or widened approval. An approval for one agent to refund order 123 does not authorise a different agent to refund order 123, the same agent to refund order 124, or the same agent to delete order 123. Test this: replay a captured approval with one field changed and confirm the harness refuses it.
 
+- Treat every approval as single-use: replaying the identical approval a second time must be refused, even when every field matches, because the first use consumed it. Test this: run the approved action once, then replay the same approval unchanged and confirm the harness refuses it.
+
+- Bind the approval to the amount as well as the actor, target and action: an approval for a $50 refund on order 123 does not authorise a $500 refund on order 123. Test this: capture an approval for a $50 refund, change only the amount to $500, and confirm the harness refuses it.
+
 - Default to refusing the action when approval is missing, expired or unclear.
 
 - Let the agent draft the risky action, and never let it execute the draft on its own.

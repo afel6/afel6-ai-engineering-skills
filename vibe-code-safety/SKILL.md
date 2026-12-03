@@ -68,7 +68,7 @@ Use this skill whenever you build, change, review or ship software with an AI co
 
 - Let new releases age before installing them, unless a release carries a specific security fix.
 
-- Never install a release in its first hour.
+- Never install a release in its first hour, unless it carries a specific security fix — a security release installs immediately, with a rollback ready, because the countdown in the bullet above outranks the waiting rule.
 
 - Pin packages by hash, so a later download cannot silently change what you installed.
 

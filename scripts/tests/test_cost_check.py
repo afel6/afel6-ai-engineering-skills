@@ -282,5 +282,84 @@ class TestSavingsPerCompletedTask(unittest.TestCase):
         self.assertIn("cost per completed task rose from 3.50 to 4.38", out)
 
 
+class TestSavingsLogVerification(unittest.TestCase):
+    """Both logs must verify against their token counts and prices
+    before any savings verdict is issued. The old comparison summed
+    the costs the logs reported, so a log that under-reported its bill
+    passed as a saving."""
+
+    BEFORE = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        for _ in range(10)
+    ]
+
+    def test_same_usage_lower_reported_bill_is_flagged_not_a_saving(self):
+        # Identical usage and prices, but the after log reports 2.0
+        # per row where the recomputation says 3.5. The bill cannot
+        # fall when nothing that determines it changed.
+        after = [dict(r, cost=2.0) for r in self.BEFORE]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_wrong_cost_in_after_log_blocks_a_real_looking_saving(self):
+        # Nine rows show a real caching saving (3.5 -> 2.5), but one
+        # row reports 0.5 where the recomputation says 2.5. The totals
+        # still look like a saving — the run must fail anyway.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(9)
+        ] + [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 0.5}
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_wrong_cost_in_before_log_blocks_the_verdict_too(self):
+        before = [dict(r, cost=2.0) for r in self.BEFORE]  # recomputation says 3.5
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": before, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_verified_logs_still_get_a_verdict(self):
+        # Guard against the gate blocking honest logs: both logs verify,
+        # so the comparison proceeds and the real saving passes.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("Savings: before", out)
+
+
 if __name__ == "__main__":
     unittest.main()

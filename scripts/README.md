@@ -86,17 +86,25 @@ editors can read them all the same way:
 
 ## CLI conventions
 
-Every standard follows the same conventions:
+The six checkers follow the same conventions:
 
 - A positional path is the thing to audit: `python3 scripts/<name>.py
   /path/to/your/app`.
 - `--json` prints findings as JSON instead of text.
 - `--strict` makes warnings fail the run as well as failures.
+- `--no-evidence` (audit-vibecode.py and airgap-check.py only) strips
+  evidence excerpts from text and JSON output, for sharing findings by
+  rule, file, line, and field name alone; excerpts may hold unrelated
+  private data.
 - Exit code 0 means no failing check; 1 means at least one check failed.
   Without `--strict`, warnings alone do not fail the run.
 - Every run prints how many files it scanned, and how many it could not
   read. A clean result on a scan that skipped files is an incomplete
   audit, and the script says so.
+
+`memory-eval.py` is not a checker — it is a baseline runner that
+reports numbers and gives no pass/fail verdict, so it supports `--json`
+only and has no `--strict` flag.
 
 ## Waivers
 

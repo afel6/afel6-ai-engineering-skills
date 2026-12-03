@@ -14,6 +14,7 @@ Usage:
     python3 airgap-check.py /path/to/your/app --allow-host api.openai.com --allow-host api.anthropic.com
     python3 airgap-check.py /path/to/your/app --json
     python3 airgap-check.py /path/to/your/app --strict   # warnings also fail
+    python3 airgap-check.py /path/to/your/app --no-evidence   # findings without excerpts
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
@@ -38,6 +39,16 @@ warning, not silently passed. To record a justified exception, put an
 ignore comment on the flagged line, for example:
     # airgap-check: ignore AIR-01
     // airgap-check: ignore AIR-02
+
+Every finding's evidence is redacted at creation (see redact_evidence):
+a matched credential is flagged, never printed. But redaction is not a
+promise that an excerpt is safe to share: an evidence line can still
+contain unrelated private data from the same line (another value, a
+name, an address). A finding is shareable using its rule, file, line,
+and field name alone. Excerpts are for local debugging — never paste
+them into a ticket or a CI comment. When you share output, run with
+--no-evidence: findings still fire with id, severity, file, line,
+message, and remediation, and no evidence is emitted at all.
 
 A passing run means only that no outbound calls were found by these
 patterns. It does NOT mean the system is air-gapped: a call built at
@@ -472,6 +483,7 @@ def main(argv=None):
     parser.add_argument("--allow-host", action="append", default=[], help="hosted host to allow (repeatable)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--no-evidence", action="store_true", help="omit evidence excerpts from text and JSON output (findings still fire)")
     args = parser.parse_args(argv)
 
     root = os.path.abspath(args.path)
@@ -481,6 +493,11 @@ def main(argv=None):
 
     allow_hosts = {h.strip().lower() for h in args.allow_host}
     findings, stats = scan(root, allow_hosts)
+    if args.no_evidence:
+        # Strip excerpts at output time, in one place, so both the text
+        # and JSON paths emit findings with no evidence at all.
+        for f in findings:
+            f["evidence"] = ""
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
 

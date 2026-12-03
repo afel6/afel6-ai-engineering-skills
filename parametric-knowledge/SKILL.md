@@ -76,12 +76,13 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
   offline encoding cost is not in them. The encoding cost you measure
   yourself — time, compute, storage — is the number that matters for
   your budget, not the paper's query-time figure.
-- What this trial proves, and what it does not: it proves the update
-  path works on a toy graph, one triple in and one triple out, the rest
-  untouched, the answer changes and nothing else does. It does not
-  prove the method scales to a billion triples, or that encoding a
-  billion triples fits your budget. Run the same trial on your own
-  graph at your own scale before you commit.
+- What this trial shows, and what it does not: it shows the shape of
+  the update path on a toy graph — one triple in and one triple out, the
+  rest untouched, the answer changes and nothing else does — and that is
+  what you should EXPECT to see when you run the same trial on your own
+  graph, not proof that it will. It does not prove the method works at
+  your scale, or that encoding a billion triples fits your budget. Run
+  the same trial on your own graph at your own scale before you commit.
 
 ## Choose retrieval instead when it fits better
 

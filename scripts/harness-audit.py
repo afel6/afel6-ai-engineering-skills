@@ -26,8 +26,10 @@ Checks:
     HAR-05  Subagents configured (.claude/agents or agents/)
     HAR-06  MCP servers configured (.mcp.json or an mcpServers key)
     HAR-07  Settings present (a settings/permissions file)
-    HAR-08  Hooks registered in settings AND evidence they ran
-            (a log line, a denied action, or a test run)
+    HAR-08  Hooks registered in settings AND a recorded denial tied to
+            the hook (a log entry showing the hook denied an action,
+            naming the hook, or a test result artifact showing the deny
+            test ran and passed — a bare test file does not count)
     HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
     HAR-10  Progress file present (PROGRESS.md, progress.md)
     HAR-11  Check script present (check*.sh/.py, or a test/check command)
@@ -51,9 +53,10 @@ directory can hold skills the agent never reads. A passing run means
 only that the pieces are present. Read them — presence is the floor,
 not the proof. A hook file that merely exists gets no credit: the audit
 credits enforcement only when the hook is registered in settings and
-there is a run record behind it. The script checks for the record, not
-the denial itself — reading the log and confirming a denial happened is
-still a human's job.
+there is a recorded denial tied to it. The script reads the record for
+denial language, but it cannot prove the record is genuine — a
+fabricated log file passes, so deciding whether the denial really
+happened is still a human's job.
 """
 
 import argparse
@@ -186,13 +189,42 @@ def load_na_markings(root):
     return valid, invalid
 
 
-def find_hook_evidence(root):
-    """Return the rel path of a run record for hooks, else None.
+DENIAL_RE = re.compile(r"\b(denied|deny|denying|blocked|refused|rejected)\b", re.IGNORECASE)
+PASS_RE = re.compile(r"\b(passed|pass|OK|success)\b|failures=\"0\"", re.IGNORECASE)
+# Extensions are compared dotless: low.rpartition(".") returns "log", not ".log".
+LOG_EXTS = {"log", "txt", "json"}
+RESULT_EXTS = {"log", "txt", "xml", "json", "out", "tap"}
 
-    Evidence is a log line, a denied action, or a test run. The script
-    checks for the record itself — a non-empty hooks log file, or a test
-    file that exercises hooks — it cannot read the log and confirm that
-    a denial actually happened. That reading is still a human's job.
+
+def _read_text_capped(path, limit=1_000_000):
+    """Read a text file for evidence, capped so a huge log cannot stall the audit."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read(limit)
+    except OSError:
+        return ""
+
+
+def _names_hook(content, hook_names):
+    """True when the content names a hook: the word 'hook' or a registered hook name."""
+    low = content.lower()
+    if "hook" in low:
+        return True
+    return any(name.lower() in low for name in hook_names)
+
+
+def find_hook_evidence(root, hook_names=()):
+    """Return the rel path of a recorded denial tied to a hook, else None.
+
+    A hook counts as enforced only with a recorded denial naming it:
+    (a) a hooks log whose content shows the hook denied an action, or
+    (b) a test RESULT artifact whose content shows the deny test ran and
+    passed. A bare test file with no evidence it ran does NOT count — a
+    suitably named test file is a plan, not a run.
+
+    The check still cannot prove the record is genuine: a fabricated log
+    file passes. Reading the record and deciding whether it is real is
+    still a human's job.
     """
     for dirpath, dirnames, filenames in os.walk(root):
         depth = os.path.relpath(dirpath, root).count(os.sep)
@@ -203,10 +235,20 @@ def find_hook_evidence(root):
             low = f.lower()
             stem, _, ext = low.rpartition(".")
             path = os.path.join(dirpath, f)
-            if "hook" in low and ext == "log" and os.path.getsize(path) > 0:
+            if "hook" not in low:
+                continue
+            if os.path.getsize(path) == 0:
+                continue
+            content = _read_text_capped(path)
+            if not content:
+                continue
+            # (a) a hooks log showing the hook denied an action, naming the hook
+            if ext in LOG_EXTS and DENIAL_RE.search(content) and _names_hook(content, hook_names):
                 return os.path.relpath(path, root)
-            if ext in ("py", "js", "ts", "sh") and "hook" in stem and "test" in stem:
-                return os.path.relpath(path, root)
+            # (b) a test result artifact showing the deny test ran and passed
+            if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
+                if DENIAL_RE.search(content) and PASS_RE.search(content):
+                    return os.path.relpath(path, root)
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return None
 
@@ -395,9 +437,11 @@ def audit(root):
             "create .claude/settings.json with permissions, model and timeouts")
 
     # HAR-08: hooks (safety pillar — FAIL if missing)
-    # A hook counts only when it is registered in settings AND there is
-    # evidence it ran: a log line, a denied action, or a test run. A hook
-    # file that merely exists gets no credit.
+    # A hook counts only when it is registered in settings AND there is a
+    # recorded denial tied to it: a log entry showing the hook denied an
+    # action, naming the hook, or a test result artifact showing the deny
+    # test ran and passed. A bare test file with no evidence it ran does
+    # not count. A hook file that merely exists gets no credit.
     hook_files = find_md_files(root, "hooks")
     hook_scripts = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -408,21 +452,31 @@ def audit(root):
             )
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     hooks_registered = None
+    hook_names = []
     for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
         p = os.path.join(root, name)
         data = read_json(p) if os.path.isfile(p) else None
         if isinstance(data, dict) and data.get("hooks"):
             hooks_registered = name
+            hooks_value = data["hooks"]
+            if isinstance(hooks_value, dict):
+                hook_names = [str(k) for k in hooks_value]
+            elif isinstance(hooks_value, list):
+                for item in hooks_value:
+                    if isinstance(item, dict) and item.get("name"):
+                        hook_names.append(str(item["name"]))
+                    elif isinstance(item, str):
+                        hook_names.append(item)
             break
-    evidence = find_hook_evidence(root)
+    evidence = find_hook_evidence(root, hook_names)
     if hooks_registered and evidence:
         add("HAR-08", "PASS", evidence,
-            f"hooks registered in {hooks_registered} with evidence they ran ({evidence})",
-            "keep the run record — a hook with no evidence behind it gets no credit next time")
+            f"hooks registered in {hooks_registered} with a recorded denial tied to the hook ({evidence})",
+            "keep the run record — a hook with no recorded denial behind it gets no credit next time")
     elif hooks_registered:
         add("HAR-08", "FAIL", hooks_registered,
-            "hooks are registered in settings but no evidence they ran — a hook with no run record gets no credit",
-            "run the hook once, or add a test that triggers a denial, and keep the log (for example .claude/hooks.log)")
+            "hooks are registered in settings but no recorded denial tied to the hook — a log entry showing the hook denied an action, or a test result artifact showing the deny test ran and passed",
+            "trigger a denial and keep the log (for example .claude/hooks.log), or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
     elif hook_files or hook_scripts:
         where = (hook_files or hook_scripts)[0]
         add("HAR-08", "FAIL", where,

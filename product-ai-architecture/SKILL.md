@@ -88,6 +88,8 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 
 - Restrict who may read traces to the operators who debug the system, and keep a record of who reads them. Keep traces for a fixed period you write down — 30 days is a workable default — then delete them, and delete a single trace on request when it belongs to a user who asks for their data to be removed. A trace is personal data: protect it, limit it and delete it like any other.
 
+- Reproduce a bad answer without the raw request content: fetch the versioned evidence in order — first the trace, which gives the question id, the passage ids, the citation ids and the model version; then the exact versions of the retrieved documents named by those passage ids; then the prompt version and the model version from the trace; then replay the prompt with those document versions against that model version and confirm the same answer comes back. The raw question text is never needed, because the passage ids and the prompt version are the inputs that determine the answer, and the versions are what make the replay exact instead of approximate.
+
 - Keep logs that let you replay a bad answer step by step, and fix the stage that failed instead of tuning the prompt first.
 
 - Run evals on a fixed question set after every change, and compare the new scores with the old ones before shipping.

@@ -13,7 +13,7 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 - Choose held-out questions for each set that cover the task as the user will really run it, including the hard cases and the common cases, and keep the three sets disjoint — no question appears in more than one.
 - Write the grading rule for each question so a run passes or fails without a human judging it in the moment.
 - Freeze all three sets once the loop starts, and treat any change to one as a new experiment, not a tweak inside the loop.
-- Record the hand-written baseline score on the candidate-selection set first, because every later round is judged against it. The reading notes say the figures start from the hand-written baseline v0 and climb from there.
+- Record the hand-written baseline score on the candidate-selection set first, because every later round is judged against it. That selection-set baseline judges the rounds; it is not the number you compare the final score against — run the baseline on the final-evaluation set too, at the end, before claiming a gain.
 - Keep each set small enough to run often and large enough to trust, and write down why you trust it.
 
 ## Run one round of the loop
@@ -57,7 +57,7 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 - Stop the loop when the best edit in a round scores no better than the current harness.
 - Stop the loop when several rounds in a row bring no improvement, and say how many rounds you waited before stopping.
 - Stop the loop when the score reaches the target you set before the loop started.
-- Report the final score beside the baseline score, and name the winning edits that got it there. Measure the final score on the final-evaluation set, which the loop never saw, and say so beside the number — a final score measured on the candidate-selection set is inflated by repeated selection, because the winning edit each round was chosen for scoring best on that set. The reading notes say the held-out score climbs round by round, changing only when a kept edit wins.
+- Before you claim a gain, run BOTH versions on the same untouched final-evaluation set: the hand-written baseline and the winning harness, on identical questions. The gain is the difference between those two final-set scores, not the difference between the baseline's selection-set score and the winner's final-set score — those two numbers were measured on different questions and cannot be compared. Report the final score beside the baseline score, both measured on the final-evaluation set, and name the winning edits that got it there. Measure the final score on the final-evaluation set, which the loop never saw, and say so beside the number — a final score measured on the candidate-selection set is inflated by repeated selection, because the winning edit each round was chosen for scoring best on that set. The reading notes say the held-out score climbs round by round, changing only when a kept edit wins.
 - Treat a flat score as a signal to improve the scoring set or the task, not as a reason to run more rounds on the same exam.
 
 ## Available connectors

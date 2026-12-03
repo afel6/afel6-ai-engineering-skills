@@ -25,7 +25,8 @@ reports a Newcombe (1998) method 10 confidence interval for the
 accuracy difference.
 
 Exit code 0 means no failing check; 1 means at least one check failed
-(bad data, or a significant regression). With --strict, warnings also fail.
+(bad data, a significant regression, or a candidate that regresses on
+cases and improves on none). With --strict, warnings also fail.
 Standard library only.
 
 Statistics, kept honest and simple:
@@ -50,7 +51,11 @@ Statistics, kept honest and simple:
 - Verdicts use the skill's own language. "Improvement" only when the
   difference is significant (p < 0.05, candidate better, test powered).
   p > 0.05 means "not enough evidence" — never "no difference". A
-  significant difference in the wrong direction is a regression.
+  significant difference in the wrong direction is a regression. And
+  a candidate that regresses on cases and improves on none is strictly
+  worse on the sampled cases: it fails the run whatever the p-value
+  says, because releasing it would be a decision made by silence —
+  a human must decide explicitly whether the regressions are acceptable.
 
 A passing run means only that the implemented checks passed. It is not
 proof the system is good, and a non-significant result is not proof the
@@ -391,6 +396,23 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "message": f"identical outcomes on all {n} items — no change observed",
             "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}] — agreement on this sample does not rule out a difference that large",
             "remediation": "No action. Identical outcomes are a fact about these rows, not a statistical claim — the interval says how much the sample still leaves open.",
+        })
+    elif b == 0 and c > 0:
+        # Strictly worse: the candidate regresses on cases and improves
+        # on none. That is a release decision being made by silence if
+        # it only warns, so it fails the run whatever the p-value says
+        # — even when the test is underpowered, a candidate that is
+        # worse on every discordant case is not a candidate to ship
+        # quietly. A human must decide explicitly whether these
+        # regressions are acceptable.
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "FAIL",
+            "file": "comparison",
+            "line": 0,
+            "message": f"strictly worse: the candidate regresses on {c} cases and improves on none — an explicit human release decision is required",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, b={b} improvements, c={c} regressions, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
+            "remediation": "Do not merge or release on this evidence. A human must decide explicitly whether these regressions are acceptable — the checker will not pass a candidate that is worse on every discordant case.",
         })
     elif b + c < 10:
         findings.append({

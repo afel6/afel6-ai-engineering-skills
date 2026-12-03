@@ -245,5 +245,47 @@ class TestRedaction(unittest.TestCase):
         self.assertEqual(airgap.redact_evidence(once), once)
 
 
+class TestNoEvidence(unittest.TestCase):
+    """--no-evidence: findings fire, but no excerpt is emitted at all.
+
+    A finding shared with a ticket or a CI comment must be shareable by
+    rule, file, line, and field name alone. Each test uses a dummy
+    credential plus an unrelated private value on the same line: with
+    --no-evidence, neither may appear anywhere in the output — redaction
+    alone would still leave the private value in the excerpt.
+    """
+
+    DUMMY_GH = "ghp_DUMMY98765"
+    PRIVATE_NAME = "Ada Lovelace"
+
+    def test_no_evidence_text_fires_without_excerpts(self):
+        code, out = run_check({
+            "src/app.py": (
+                f'api_key = "{self.DUMMY_GH}"  # owner {self.PRIVATE_NAME}\n'
+            ),
+        }, args=["--no-evidence"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-04", findings_of(out))
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertNotIn(self.PRIVATE_NAME, out)
+        self.assertNotIn("[REDACTED]", out)
+
+    def test_no_evidence_json_has_empty_evidence(self):
+        code, out = run_check({
+            "src/app.py": (
+                f'api_key = "{self.DUMMY_GH}"  # owner {self.PRIVATE_NAME}\n'
+            ),
+        }, args=["--no-evidence", "--json"])
+        data = json.loads(out)
+        air04 = [f for f in data["findings"] if f["id"] == "AIR-04"]
+        self.assertTrue(air04)
+        for f in air04:
+            self.assertEqual(f["evidence"], "")
+            for key in ("id", "severity", "file", "line", "message", "remediation"):
+                self.assertIn(key, f)
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertNotIn(self.PRIVATE_NAME, out)
+
+
 if __name__ == "__main__":
     unittest.main()

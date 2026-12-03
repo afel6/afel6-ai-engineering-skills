@@ -24,7 +24,7 @@ What keeps it in check:
 
 - Settings — are the settings set: permissions, model, timeouts, and what the agent may do without asking? Default permission prompts stay on; bypass mode runs only inside a container or a virtual machine.
 - Hooks — are hooks in place that run before and after actions? A hook that blocks a forbidden action is a control; a sentence in a prompt is not. See agent-harness-safety for deny hooks.
-- Credit a hook only on observed evidence that it ran, never on a file that merely exists. A hook counts as present when it is registered in the settings or config and there is evidence it fired: a log line showing a denied action, a test that triggers the denial, or a run record. A hook file sitting in a directory with no registration and no run behind it gets no credit — it is a draft, not a control.
+- Credit a hook only on a recorded denial tied to that hook, never on a file that merely exists. A hook counts as present when it is registered in the settings or config and there is a recorded denial behind it: a log entry showing the hook denied an action, naming the hook, or a test result artifact showing the deny test ran and passed. A bare test file with no evidence it ran does not count, and a log that never shows a denial proves nothing. A hook file sitting in a directory with no registration and no run behind it gets no credit — it is a draft, not a control.
 
 ## Unify the two maps: 8 pillars vs 7 subsystems
 

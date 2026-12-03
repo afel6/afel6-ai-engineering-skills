@@ -43,6 +43,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Add one tool next, such as an order lookup, and require human approval before the tool takes a risky action such as a refund.
 - Test on realistic tickets, and track the retrieval rate, the answer correctness rate and the handoff rate on a golden test set.
 - Deploy the system, make sure each user can only access their own data, and track latency and cost per ticket in production.
+- Make the retrieval, tool-call and tenant checks conditional, so a sound single-user project can also pass: a project with one user and no tenants marks the tenant-isolation checks not applicable, with the reason written down — no second user, no tenants — instead of failing them. The same applies to the RAG step and the tool step when the project has no documents to retrieve and no tool to call: mark them not applicable with a reason, and pass on the checks the project does have. A check that does not apply is not a failure, and a project must not add a fake second user or a fake tool just to satisfy the checklist.
 - For the RAG step follow the rag-quality skill, for the agent step follow the agent-production skill, and for the testing step follow the evals-and-testing skill.
 - The six steps above come from the worked roadmap in the user's own learning material, and they are designed so one project carries the whole story.
 
@@ -95,7 +96,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Confirm the architecture is drawn and every data source, tool and review step is named.
 - Confirm the system runs from a fresh clone with the steps in the README, and the demo video shows the real system.
 - Confirm the measured results are committed with the set size, the split and the date, and the limits are stated beside them.
-- Confirm tenant isolation tests pass, monitoring is live and the alerts are set.
+- Confirm tenant isolation tests pass where the project serves more than one tenant, and mark them not applicable with a written reason where it serves one user; monitoring is live and the alerts are set.
 - Confirm the blog post, the LinkedIn post and the demo are ready to go out in the same week as the repo.
 - Confirm the two minute demo and the failure story are recorded and rehearsed.
 

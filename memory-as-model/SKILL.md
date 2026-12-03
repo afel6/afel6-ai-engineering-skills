@@ -62,29 +62,45 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   single-document and a retriever can pass it without combining anything.
   Check this before you commit the set: search each fact for the expected
   answer and reject any multi-document question where one fact contains
-  it. A multi-document question is only valid if the baseline fails it at
-  top-1 and passes it with its joined top-k output — check both before
-  you commit the set.
+  it. Label every question with its expected answer and both supporting
+  sources — the document name and the fact for each of the two — and
+  freeze the set once it is labelled. Select the questions before you run
+  the baseline, and never by how the baseline does on them: a question
+  the baseline fails stays in the set and counts against it, and a
+  question is never admitted because the baseline passes it. An earlier
+  version of this skill did the opposite — it admitted a question only if
+  the baseline passed it — which made the baseline 100% by construction
+  and the adoption test impossible. Do not repeat that mistake.
 - Run the baseline before you build anything: `python3
   scripts/memory-eval.py facts.jsonl`. It ranks every fact by keyword
   overlap with the question and takes the top facts. Its output is the
-  top facts joined together, and it scores a question correct when the
-  expected answer, normalised to lowercase with punctuation stripped,
-  appears verbatim in that joined output. A single-document question is
-  scored on its top-1 fact; a multi-document question is scored on the
-  joined top-k output, so it only passes when the retrieval combined the
-  facts it needed. Record the top-1 accuracy and the combined top-k
-  accuracy on the held-out split. The script measures the baseline
+  top facts joined together. A single-document question is scored on its
+  top-1 fact; a multi-document question scores only when BOTH supporting
+  documents are retrieved AND the expected answer appears in the joined
+  top-k output. A joined string that happens to contain the answer with
+  only one supporting document retrieved earns no credit — adjoining
+  strings are not evidence that either document supports the answer.
+  Record the top-1 accuracy and the multi-document accuracy on the
+  held-out split. The script measures the baseline
   only — it has no model and no memory, and it does not pretend otherwise.
 - Run the memory-model variant on the same file and the same held-out
-  split, with the language model frozen. Score it with the same rule: a
-  question is correct when the expected answer, normalised to lowercase
-  with punctuation stripped, appears verbatim in the model's answer.
-- The bar is the baseline's top-1 accuracy on single-document questions
-  and its combined top-k accuracy on multi-document questions. The
-  memory model must beat both. Report both numbers, the set size and the
-  commit, side by side. If it cannot beat a keyword baseline, it has not
-  earned its place — fix the memory model or drop it, and say which.
+  split, with the language model frozen. Score it on the same frozen
+  questions with the same final-answer rule: a question is correct when
+  the expected answer, normalised to lowercase with punctuation stripped,
+  appears verbatim in the model's answer. Because the expected answer is
+  built from both supporting facts, a verbatim match is the evidence that
+  both sources support it — the same evidence the baseline must show by
+  retrieving both documents.
+- The bar is whatever the baseline scores on the frozen set: its top-1
+  accuracy on single-document questions and its multi-document accuracy
+  (both sources retrieved and the answer matched) on multi-document
+  questions. The memory model must beat both on the same frozen
+  questions. That target is possible because the baseline's score is
+  whatever it is — the questions were selected before the baseline ran
+  and its misses stayed in — not 100% by construction. Report both
+  numbers, the set size and the commit, side by side. If it cannot beat
+  a keyword baseline, it has not earned its place — fix the memory model
+  or drop it, and say which.
 - Worked example, invented and fictional: a small clinic fact set with
   two documents. The prescriptions document holds one fact: "Dr. Amara
   prescribed Cardionex." The clinics document holds two facts: "Clinic B
@@ -98,12 +114,16 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   uses "prescribed" so the prescription fact ranks first. Run through
   the script, the baseline fails this question at top-1, because the top
   fact is the prescription and it does not contain the clinic, and
-  passes it with its joined top-3 output, because the joined output
-  contains both facts. That is what a multi-document question must do:
-  separate a system that combines facts from one that returns a single
-  passage. If you change the wording and the top-k run stops passing,
-  the question is broken, not the script — fix the facts, and re-check
-  both numbers before you commit the set.
+  passes it with its joined top-3 output, because both supporting
+  documents were retrieved and the joined output contains the answer.
+  That is what a multi-document question must do: separate a system
+  that combines facts from one that returns a single passage. The
+  question is labelled with its expected answer and both supporting
+  sources — prescriptions: "Dr. Amara prescribed Cardionex." and
+  clinics: "Clinic B stocks Cardionex." If you change the wording and
+  the baseline stops passing, the question is not broken — it stays in
+  the set, and the baseline's score drops. A failing baseline is the
+  measurement working, not a question to fix.
 - Run the two checks the baseline cannot run: feed the memory outdated or
   incorrect knowledge and record what it returns, and time and cost a
   memory update end to end against reindexing a retrieval store.

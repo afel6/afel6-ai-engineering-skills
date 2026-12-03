@@ -21,6 +21,14 @@ Usage:
     python3 cost-check.py costs.json --json
     python3 cost-check.py costs.json --strict    # warnings also fail
 
+Before any savings verdict the script verifies BOTH logs row by row:
+it recomputes every row's cost from its token counts and prices in the
+before log and in the after log, and if any row's reported cost differs
+from its recomputation it fails the run and issues no savings verdict at
+all — a log that under-reports its bill cannot pass as a saving. The
+verdict itself is computed from recomputed costs, never from the costs
+the logs report.
+
 Log format: a JSON list of rows, or {"rows": [...]}. Each row:
     {"task": ..., "model": ..., "input_tokens": N, "output_tokens": N,
      "cached_input_tokens": N, "cost": C, "completed": true}
@@ -37,13 +45,17 @@ Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
 
 Checks:
-    COST-01  FAIL  a row's stated cost does not match the recomputation
+    COST-01  FAIL  a row's stated cost does not match the recomputation;
+                   a mismatch in either savings log blocks the savings
+                   verdict entirely — no verdict is issued
     COST-02  FAIL  the worked-example self-test does not come out at 1,680
     COST-03  WARN  a single task's total cost exceeds --budget
     COST-04  FAIL  cost per completed task rose — no saving, whatever the
                    cache share did; or a claimed saving method (--method)
-                   is not supported by the data; WARN when a saving exists
-                   but no step's inputs changed, so it cannot be attributed
+                   is not supported by the data; or either log failed
+                   verification, so no savings verdict is issued at all;
+                   WARN when a saving exists but no step's inputs changed,
+                   so it cannot be attributed
     COST-05  WARN  a row cannot be verified (missing fields, negative
                    tokens, cached tokens above input tokens)
 
@@ -263,6 +275,13 @@ def aggregate(rows, prices, free_models):
     failed invocation still cost money — by the number of completed
     rows. That is the number a saving is judged on: a cheaper total
     that completes fewer tasks is not a saving.
+
+    Totals here are RECOMPUTED costs, not the costs the log reports:
+    total_cost sums what each row should have cost from its token
+    counts and prices. savings_check verifies both logs row by row
+    before calling this, so a mismatch has already failed the run by
+    the time these totals are used — but even if it had not, the
+    verdict would rest on recomputed numbers, never on supplied ones.
     """
     total_cost = 0.0
     total_in = total_cached = total_out = 0.0
@@ -275,7 +294,7 @@ def aggregate(rows, prices, free_models):
         rows_ok += 1
         if row.get("completed", True) is not False:
             completed += 1
-        total_cost += float(row["cost"])
+        total_cost += expected
         total_in += float(row["input_tokens"])
         total_cached += float(row.get("cached_input_tokens") or 0)
         total_out += float(row["output_tokens"])
@@ -298,6 +317,16 @@ def aggregate(rows, prices, free_models):
 def savings_check(before_rows, after_rows, prices, free_models, method, before_path, after_path):
     """Compare a before/after pair. Returns (findings, summary).
 
+    Before any verdict, BOTH logs are verified row by row: every row's
+    reported cost is recomputed from its token counts and prices, and
+    if any row in either log disagrees with its recomputation the run
+    FAILS and no savings verdict is issued at all. A second log that
+    reports a lower bill on the same usage and the same prices is a
+    discrepancy to flag, not a saving — the bill cannot fall when
+    nothing that determines it changed. The verdict below is then
+    computed from recomputed costs (see aggregate), never from the
+    costs the logs report.
+
     The saving is judged on cost per successfully completed task, not
     on the raw totals. Two logs rarely cover the same volume of work,
     so the totals are normalised first: a total that fell only because
@@ -309,6 +338,24 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     inputs in the claimed direction.
     """
     findings = []
+    # Verify both logs first. check_rows recomputes every row and
+    # flags COST-01 on any row whose stated cost is wrong; those
+    # findings are returned as-is, so the discrepancy is visible with
+    # its file and row. Unverifiable rows stay warnings (COST-05) and
+    # do not block the verdict on their own — only a wrong cost does.
+    verify_findings = []
+    for rows, path in ((before_rows, before_path), (after_rows, after_path)):
+        f, _, _, _, _ = check_rows(rows, path, prices, free_models, False)
+        verify_findings.extend(f)
+    findings.extend(verify_findings)
+    if any(f["severity"] == "FAIL" for f in verify_findings):
+        findings.append({
+            "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
+            "message": "no savings verdict: one of the two logs does not verify against its token counts and prices — fix the reported costs and re-run",
+            "evidence": f"{sum(1 for f in verify_findings if f['severity'] == 'FAIL')} row(s) disagree with their recomputation",
+            "remediation": "a lower reported bill on unchanged usage and prices is a discrepancy, not a saving — recompute the logs from tokens and prices before judging anything",
+        })
+        return findings, None
     before = aggregate(before_rows, prices, free_models)
     after = aggregate(after_rows, prices, free_models)
     if before is None or after is None:
@@ -509,6 +556,13 @@ def main(argv=None):
     by_task, by_model = {}, {}
     checked = skipped = 0
     all_rows = []
+    # When a savings comparison runs, savings_check verifies both logs
+    # row by row itself. A log file given both as the positional path
+    # and as --before/--after must not be checked twice, so it is
+    # excluded from the single-log scan here.
+    if args.before and args.after:
+        compared = {os.path.abspath(p) for p in (args.before, args.after)}
+        sources = [s for s in sources if os.path.abspath(s) not in compared]
     for source in sources:
         rows, err = load_log(source)
         if err:

@@ -102,8 +102,9 @@ never infer savings from the prompt.
 RULES FOR THE WHOLE RUN
 - If a rule must hold every time (a format, a lint check, a forbidden path),
   enforce it with a hook or a script, not with a sentence in a prompt.
-- Every mistake you catch becomes a rule in CLAUDE.md so the next session
-  never repeats it.
+- A lesson you catch becomes a permanent rule in CLAUDE.md only when it is
+  in project scope and likely to recur — a one-off fix stays in the session
+  notes instead, so the permanent rules stay short and worth reading.
 - Run independent work in parallel; never let two sessions edit the same file.
 - Stop when every check passes or the limit I set is reached, and report
   exactly what is done, what was checked, and what remains open.

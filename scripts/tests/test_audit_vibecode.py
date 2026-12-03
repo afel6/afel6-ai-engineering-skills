@@ -271,5 +271,49 @@ class TestRedaction(unittest.TestCase):
         self.assertEqual(audit.redact_evidence(once), once)
 
 
+class TestNoEvidence(unittest.TestCase):
+    """--no-evidence: findings fire, but no excerpt is emitted at all.
+
+    A finding shared with a ticket or a CI comment must be shareable by
+    rule, file, line, and field name alone. Each test uses a dummy
+    credential plus an unrelated private value on the same line: with
+    --no-evidence, neither may appear anywhere in the output — redaction
+    alone would still leave the private value in the excerpt.
+    """
+
+    DUMMY_KEY = "sk-test-DUMMY-12345"
+    DUMMY_GH = "ghp_DUMMY98765"
+    PRIVATE_NAME = "Ada Lovelace"
+
+    def test_no_evidence_text_fires_without_excerpts(self):
+        code, out = run_audit({
+            "src/config.py": (
+                f'OPENAI_API_KEY = "{self.DUMMY_KEY}"  # owner {self.PRIVATE_NAME}\n'
+                f'api_key = "{self.DUMMY_GH}"\n'
+            ),
+        }, args=["--no-evidence"])
+        self.assertIn("VIB-09", findings_of(out))
+        self.assertNotIn(self.DUMMY_KEY, out)
+        self.assertNotIn(self.DUMMY_GH, out)
+        self.assertNotIn(self.PRIVATE_NAME, out)
+        self.assertNotIn("[REDACTED]", out)
+
+    def test_no_evidence_json_has_empty_evidence(self):
+        code, out = run_audit({
+            "src/config.py": (
+                f'OPENAI_API_KEY = "{self.DUMMY_KEY}"  # owner {self.PRIVATE_NAME}\n'
+            ),
+        }, args=["--no-evidence", "--json"])
+        data = json.loads(out)
+        vib09 = [f for f in data["findings"] if f["id"] == "VIB-09"]
+        self.assertTrue(vib09)
+        for f in vib09:
+            self.assertEqual(f["evidence"], "")
+            for key in ("id", "severity", "file", "line", "message", "remediation"):
+                self.assertIn(key, f)
+        self.assertNotIn(self.DUMMY_KEY, out)
+        self.assertNotIn(self.PRIVATE_NAME, out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -46,11 +46,11 @@ The worked example running through this skill comes from the November 2026 harne
 
 ## Run the loop to the end
 
-- Repeat fail, fix, and retest until the sprint passes its contract
+- Repeat fail, fix, and retest until the sprint passes its contract, or until the three-attempt cap is hit and the sprint goes to a blocked handoff
 - Update progress.md after every sprint, with what passed and what is left
 - Report cost and time at the end of the run
 - Note the cost the note reports for harness v2, $124.70 and 3 hr 14 min, and treat it as an example, not as a budget
-- Stop only when every feature in the spec passes, and say so plainly when the run ends
+- Stop when every feature in the spec passes, or when a sprint hits the three-attempt cap — in which case that sprint stops with a blocked handoff to a human, as in the section below. Say plainly which exit the run took when it ends
 
 ## Know what passing looks like, and when to stop
 

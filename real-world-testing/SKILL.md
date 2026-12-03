@@ -32,6 +32,8 @@ Use this skill whenever the user tests an app before shipping it, in any project
 
 ## Test on a real phone, not only an emulator
 
+- This section applies only when the product ships on a phone. A web-only product skips it entirely and runs the web equivalents from the selection rules in the pre-release gate below.
+
 - Run the full flow on a real phone before shipping, and treat emulator only results as untested.
 
 - Drive a real Android phone with an automated testing tool in the style of Google's Artemis open source tool, so taps and flows run on real hardware.
@@ -100,16 +102,16 @@ The twenty above are looks — an opinionated visual-quality rubric, not enginee
 
 - Collect screenshots and dates as evidence before contacting anyone about a copy.
 
-## Run a pre-release test on a real phone
+## Run the pre-release gate on the selected platforms
 
 - Select the checks by supported platform and feature before you run the list, and write the selection down beside the result. A web-only product skips the phone checks — no incoming call, no Face ID, no Screen Time, no AirPods — and runs the web equivalents instead, such as a dropped connection during a save and a browser tab closed mid-checkout. A product without payments skips every payment check, including the interrupted-checkout charge check. A product without accounts skips the signup checks. A check that does not apply is marked not applicable with the reason, not passed by default.
-- Run the selected interruption list on a real phone, and record a pass or a fail for each check.
+- Run the selected interruption list on the selected platforms — a real phone for the phone checks, a browser for the web checks — and record a pass or a fail for each check.
 
 - Block the release when any check fails, and fix the failure before running the list again.
 
 - Repeat the run after every fix, and confirm the fix did not break a check that passed before.
 
-- Ship only when every check passes on a real phone, and record the phone model and system version beside the result.
+- Ship only when every selected check passes on its platform, and record the device or browser beside the result — the phone model and system version for phone checks, the browser and version for web checks. A web-only product never has to pass a phone check, because the phone checks were never selected for it.
 
 ## Available connectors
 

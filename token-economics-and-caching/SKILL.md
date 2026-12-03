@@ -8,6 +8,8 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Define it as the sum of input tokens, output tokens, retrieval and tool calls, and retries, each priced at its own rate.
 - Price complete calls: a call that moves to a free local model costs nothing at all — its input is free too, not just its output. Never remove one side of a call's cost and call the rest the saving.
 - Compare cost per successfully completed task, not just totals: a cheaper total that completes fewer tasks is not a saving, and a higher total that completes more tasks at a lower cost each is not a failure. Divide the total cost of every invocation, including the failed ones, by the number of tasks that completed.
+- Verify both cost logs against their token counts and rates before you judge a saving: recompute every row's cost from its tokens and prices in the before log and in the after log, and refuse the verdict if any row's reported cost differs from its recomputation. Judge the saving on recomputed costs, never on the costs the logs report.
+- A second log that reports a lower bill on the same usage and the same prices is a discrepancy to flag, not a saving — the bill cannot fall when nothing that determines it changed.
 - Log the token counts for every invocation before you change anything, because you cannot cut a cost you have not measured.
 - Build a small logging harness that records the task, the model, the tokens in, the tokens out, the cache hits, the cost and the latency for each invocation.
 - Measure per task, not per system, because one task can cost ten times another.
@@ -77,4 +79,5 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Confirm the routing rule is written down, logged, and tested with the hosted model disabled.
 - Confirm the cache hit rate is measured, and that caching is only kept where the saving is real.
 - Confirm the worked example in your own docs uses your own measured numbers, not the illustrative numbers in this skill.
+- Confirm both cost logs verify against their token counts and rates before any saving is announced, and that the saving is judged on recomputed costs, not on the costs the logs report.
 - Confirm the cost of the most expensive task is known, and that someone owns it.

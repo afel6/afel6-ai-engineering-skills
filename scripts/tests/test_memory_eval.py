@@ -7,9 +7,13 @@ Run from the repo root:
 The tests prove the baseline measures something real: it scores perfectly
 when the supporting fact is distinctive, it can be fooled by a distractor
 that shares more keywords with the question, and its held-out split is
-deterministic. The multi-document tests prove the combined-output rule:
+deterministic. The multi-document tests prove the both-documents rule:
 a question whose answer lives in no single fact fails at top-1 and
-passes at top-k only when the retrieval combined the facts it needed.
+passes at top-k only when both supporting documents were retrieved and
+the joined output contains the answer; a joined string that contains
+the answer with one supporting document missing scores 0; and a
+question the baseline fails stays in the set and counts against it —
+the set is scored exactly as given, never filtered by performance.
 """
 
 import importlib.util
@@ -205,6 +209,164 @@ class TestMultiDocument(unittest.TestCase):
             self.assertEqual(items[0]["facts"], ["Fact one.", "Fact two."])
             self.assertFalse(memory_eval.is_multi_doc(
                 {"documents": [{"doc": "d1", "facts": ["F."]}]}))
+        finally:
+            os.unlink(path)
+
+
+class TestMultiDocBothDocumentsRule(unittest.TestCase):
+    """The fixed scoring rule: a multi-document question scores 1 only
+    when BOTH supporting documents are retrieved AND the expected answer
+    appears in the joined output. Adjoining strings earn no credit, and
+    the set is scored exactly as given — a question the baseline fails
+    stays in and counts against it."""
+
+    def test_failed_multi_doc_question_stays_in_the_set(self):
+        # The baseline fails this question (a distractor breaks the
+        # join). The question must still be in the results and count
+        # in the denominator — the set is selected before the baseline
+        # runs and is never filtered by how it performs.
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }, {
+            "question": "What does Dr. Amara do?",
+            "answer": "runs a clinic",
+            "facts": ["Dr. Amara runs a clinic in the city centre."],
+            "split": "train",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items)
+            self.assertEqual(report["held_out"], 1)
+            self.assertEqual(len(report["results"]), 1)
+            self.assertEqual(
+                report["results"][0]["question"],
+                "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            )
+            self.assertTrue(report["results"][0]["multi_doc"])
+            self.assertFalse(report["results"][0]["topk_correct"])
+            self.assertEqual(report["multi_doc_held_out"], 1)
+            self.assertEqual(report["multi_doc_topk_accuracy"], 0.0)
+        finally:
+            os.unlink(path)
+
+    def test_answer_in_joined_output_without_both_docs_scores_zero(self):
+        # The joined top-2 output is "Dr. Amara prescribed Cardionex.
+        # Clinic B stocks it." — the answer "Cardionex, Clinic B"
+        # appears in it across the fact boundary, but the clinics
+        # document was never retrieved (the second fact is a train
+        # item's flat fact, not a clinics fact). The old joined-output
+        # rule would have scored this 1; the both-documents rule
+        # scores it 0.
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }, {
+            "question": "What does Clinic B stock?",
+            "answer": "it",
+            "facts": ["Clinic B stocks it."],
+            "split": "train",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items, top_k=2)
+            result = report["results"][0]
+            self.assertTrue(result["multi_doc"])
+            # The answer string really is in the joined output — that
+            # is the flaw this test pins.
+            self.assertIn(
+                memory_eval.normalize("Cardionex, Clinic B"),
+                memory_eval.normalize(result["output"]),
+            )
+            self.assertEqual(result["docs"], ["prescriptions"])
+            self.assertEqual(
+                result["supporting_docs"], ["clinics", "prescriptions"]
+            )
+            self.assertFalse(result["both_docs_retrieved"])
+            self.assertFalse(result["topk_correct"])
+            self.assertEqual(report["multi_doc_topk_accuracy"], 0.0)
+        finally:
+            os.unlink(path)
+
+    def test_both_docs_retrieved_and_answer_matches_scores_one(self):
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items)
+            result = report["results"][0]
+            self.assertTrue(result["both_docs_retrieved"])
+            self.assertEqual(result["docs"], ["prescriptions", "clinics"])
+            self.assertEqual(
+                result["supporting_docs"], ["clinics", "prescriptions"]
+            )
+            self.assertTrue(result["topk_correct"])
+            self.assertEqual(report["multi_doc_topk_accuracy"], 1.0)
+        finally:
+            os.unlink(path)
+
+    def test_json_output_parses_and_reports_per_question_scores(self):
+        import contextlib
+        import io
+        import json
+
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }])
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = memory_eval.main(["--json", path])
+            self.assertEqual(rc, 0)
+            report = json.loads(buf.getvalue())
+            self.assertEqual(report["held_out"], 1)
+            self.assertEqual(report["top_k"], 3)
+            self.assertEqual(report["multi_doc_held_out"], 1)
+            self.assertEqual(report["multi_doc_topk_accuracy"], 1.0)
+            self.assertEqual(len(report["results"]), 1)
+            result = report["results"][0]
+            self.assertTrue(result["multi_doc"])
+            self.assertTrue(result["topk_correct"])
+            self.assertEqual(result["docs"], ["prescriptions", "clinics"])
+            self.assertEqual(
+                result["supporting_docs"], ["clinics", "prescriptions"]
+            )
+            self.assertTrue(result["both_docs_retrieved"])
         finally:
             os.unlink(path)
 

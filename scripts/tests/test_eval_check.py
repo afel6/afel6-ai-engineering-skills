@@ -229,5 +229,38 @@ class TestSelfTest(unittest.TestCase):
         self.assertIn("EVAL-S6", out)
 
 
+class TestStrictlyWorse(unittest.TestCase):
+    def test_nine_regressions_no_improvements_fails(self):
+        # The grader's case: 9 regressions, 0 improvements. The old
+        # checker only warned (underpowered) — a release decision made
+        # by silence. Now it fails and demands a human decision.
+        base, cand = make_run(a=80, b=0, c=9, d=11)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("strictly worse", out)
+        self.assertIn("explicit human release decision", out)
+        self.assertIn("EVAL-04", out)
+
+    def test_one_regression_one_improvement_is_not_strictly_worse(self):
+        # The rule fires only when improvements are zero and
+        # regressions are nonzero. One of each is a tie, not a
+        # strictly worse candidate — underpowered, warned, not failed.
+        base, cand = make_run(a=80, b=1, c=1, d=18)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("strictly worse", out)
+        self.assertIn("not enough evidence", out)
+
+    def test_powered_strictly_worse_fails_regardless_of_p_value(self):
+        # 15 regressions, 0 improvements: the p-value is significant
+        # anyway, but the verdict must be the strictly-worse failure,
+        # not the generic significant-regression one.
+        base, cand = make_run(a=70, b=0, c=15, d=15)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("strictly worse", out)
+        self.assertNotIn("significant regression", out)
+
+
 if __name__ == "__main__":
     unittest.main()

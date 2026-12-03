@@ -11,6 +11,7 @@ Usage:
     python3 audit-vibecode.py /path/to/your/app
     python3 audit-vibecode.py /path/to/your/app --strict   # warnings also fail
     python3 audit-vibecode.py /path/to/your/app --json     # machine-readable output
+    python3 audit-vibecode.py /path/to/your/app --no-evidence   # findings without excerpts
     python3 audit-vibecode.py /path/to/your/app --waivers scripts/waivers.json
 
 Exit code 0 means no failing check; 1 means at least one check failed.
@@ -35,7 +36,14 @@ A passing audit means only that the implemented checks passed. It is not
 proof of security.
 Every finding's evidence is redacted at creation (see redact_evidence):
 a matched credential is flagged, never printed — not in text output,
-not in JSON, not in a waived finding.
+not in JSON, not in a waived finding. But redaction is not a promise
+that an excerpt is safe to share: an evidence line can still contain
+unrelated private data from the same line (another value, a name, an
+address). A finding is shareable using its rule, file, line, and field
+name alone. Excerpts are for local debugging — never paste them into a
+ticket or a CI comment. When you share output, run with --no-evidence:
+findings still fire with id, severity, file, line, message, and
+remediation, and no evidence is emitted at all.
 
 Checks (IDs match the skill's sections):
     VIB-01  FAIL  auth token stored in localStorage / sessionStorage
@@ -484,6 +492,7 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", default=".", help="directory to audit (default: current directory)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--no-evidence", action="store_true", help="omit evidence excerpts from text and JSON output (findings still fire)")
     parser.add_argument("--waivers", metavar="FILE", default=None, help="JSON waiver file (see scripts/waivers.example.json)")
     args = parser.parse_args(argv)
 
@@ -529,7 +538,7 @@ def main(argv=None):
                     "file": rel,
                     "line": line_no,
                     "message": message,
-                    "evidence": redact_evidence(snippet),
+                    "evidence": "" if args.no_evidence else redact_evidence(snippet),
                     "remediation": remediation,
                 }
                 w = expired_keys.get((cid, rel, line_no))
@@ -549,7 +558,7 @@ def main(argv=None):
                 "file": rel,
                 "line": line_no,
                 "message": message,
-                "evidence": redact_evidence(snippet),
+                "evidence": "" if args.no_evidence else redact_evidence(snippet),
                 "remediation": remediation,
                 "waiver": {
                     "status": "waived",
@@ -581,7 +590,7 @@ def main(argv=None):
         for rel, line_no, msg, snippet in items:
             loc = f"{rel}:{line_no}" if line_no else rel
             print(f"{severity}  {cid}  {loc}  {msg}")
-            if snippet:
+            if snippet and not args.no_evidence:
                 print(f"        {snippet[:160]}")
             w = expired_keys.get((cid, rel, line_no))
             if w is not None:

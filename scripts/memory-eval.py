@@ -27,18 +27,37 @@ retriever can pass it without combining anything.
 Method: for each held-out question, rank every fact in the file by Jaccard
 similarity between the question tokens and the fact tokens (lowercase
 alphanumeric words, stopwords dropped), and take the top-k facts. The
-baseline's output is those top-k facts joined together. A question is
-correct when the expected answer, normalised, appears verbatim in that
-joined output. Top-1 accuracy scores the same rule against the top fact
-alone, so a multi-document question fails at top-1 by construction and
-passes at top-k only when the retrieval combined the facts it needed.
-The memory model's output is its generated answer, scored by the same
-rule: the expected answer, normalised, appears verbatim in the answer.
-Same rule, same held-out set, both numbers reported side by side.
+baseline's output is those top-k facts joined together. A single-document
+question is correct when the expected answer, normalised, appears
+verbatim in that joined output. A multi-document question is correct
+only when BOTH supporting documents appear among the retrieved facts
+AND the expected answer, normalised, appears in the joined output: a
+joined string that happens to contain the answer with only one
+supporting document retrieved earns no credit, because adjoining strings
+are not evidence that either document supports the answer. Top-1
+accuracy scores the same rule against the top fact alone, so a
+multi-document question fails at top-1 by construction. The memory
+model's output is its generated answer, scored by the same rule: the
+expected answer, normalised, appears verbatim in the answer. Same rule,
+same frozen held-out set, both numbers reported side by side.
+
+The script scores the frozen set exactly as given. It never selects or
+filters questions by baseline performance: a question the baseline fails
+stays in the set and counts against it, and no question is admitted
+because the baseline passes it. An earlier version of the skill admitted
+only questions the baseline passed, which made the baseline 100% by
+construction and the adoption test impossible — that rule is gone, and
+this script does not implement it.
 
 Usage:
     python3 scripts/memory-eval.py facts.jsonl
     python3 scripts/memory-eval.py facts.jsonl --top-k 3
+    python3 scripts/memory-eval.py facts.jsonl --json
+
+There is no --strict flag: this script is a baseline runner, not a
+checker. It reports numbers and gives no pass/fail verdict, so a flag
+that makes warnings fail would be dishonest. --json prints the same
+report as JSON instead of text.
 
 Standard library only. No model calls, no network.
 """
@@ -176,11 +195,17 @@ def run_baseline(items, top_k=3, held_out_every=5):
     """Score the keyword baseline on the held-out split.
 
     The baseline's output is its top-k retrieved facts joined together.
-    Top-1 accuracy scores the expected answer against the top fact alone;
-    top-k accuracy scores it against the joined output, so a
-    multi-document question passes only when the retrieval combined the
-    facts it needed. Returns counts, top-1 and top-k accuracy, the
-    multi-document breakdown, and per-question results.
+    A single-document question is correct when the expected answer,
+    normalised, appears in that joined output. A multi-document question
+    is correct only when BOTH supporting documents appear among the
+    retrieved facts AND the expected answer appears in the joined output
+    — a joined string that contains the answer with only one supporting
+    document retrieved scores 0. Top-1 accuracy scores the same rule
+    against the top fact alone. The frozen set is scored exactly as
+    given: the script never drops a question the baseline fails, and
+    never admits one because the baseline passes it. Returns counts,
+    top-1 and top-k accuracy, the multi-document breakdown, and
+    per-question results.
     """
     _, held_out = split_items(items, held_out_every)
     corpus = []
@@ -197,15 +222,25 @@ def run_baseline(items, top_k=3, held_out_every=5):
         gold = normalize(item["answer"])
         top1_ok = bool(top) and gold in normalize(top[0][0])
         output = " ".join(text for text, _, _ in top)
-        topk_ok = gold in normalize(output)
         docs = []
         for _, _, doc in top:
             if doc is not None and doc not in docs:
                 docs.append(doc)
+        multi = is_multi_doc(item)
+        if multi:
+            supporting = sorted({d["doc"] for d in item["documents"]})
+            both_retrieved = set(supporting) <= set(docs)
+            topk_ok = both_retrieved and gold in normalize(output)
+        else:
+            supporting = []
+            both_retrieved = None
+            topk_ok = gold in normalize(output)
         results.append({
             "question": item["question"],
             "answer": item["answer"],
-            "multi_doc": is_multi_doc(item),
+            "multi_doc": multi,
+            "supporting_docs": supporting,
+            "both_docs_retrieved": both_retrieved,
             "top1_fact": top[0][0] if top else "",
             "output": output,
             "docs": docs,
@@ -218,6 +253,7 @@ def run_baseline(items, top_k=3, held_out_every=5):
         "total_questions": len(items),
         "held_out": n,
         "corpus_facts": len(corpus),
+        "top_k": top_k,
         "top1_accuracy": (sum(r["top1_correct"] for r in results) / n) if n else 0.0,
         "topk_accuracy": (sum(r["topk_correct"] for r in results) / n) if n else 0.0,
         "multi_doc_held_out": len(multi),
@@ -236,10 +272,15 @@ def main(argv=None):
     parser.add_argument("--top-k", type=int, default=3, help="how many retrieved facts count for top-k accuracy (default: 3)")
     parser.add_argument("--held-out-every", type=int, default=5, help="without an explicit split, every Nth item is held out (default: 5)")
     parser.add_argument("--show-misses", type=int, default=5, help="how many missed questions to list (default: 5)")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON instead of text (no --strict: this runner gives no pass/fail verdict)")
     args = parser.parse_args(argv)
 
     items = load_factset(args.facts)
     report = run_baseline(items, top_k=args.top_k, held_out_every=args.held_out_every)
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
 
     print(f"memory-eval baseline — {args.facts}")
     print(f"total questions: {report['total_questions']}")
@@ -250,8 +291,8 @@ def main(argv=None):
     if report["multi_doc_held_out"]:
         print(
             f"multi-document held-out: {report['multi_doc_held_out']}, "
-            f"combined top-{args.top_k} accuracy: "
-            f"{report['multi_doc_topk_accuracy']:.3f}"
+            f"multi-document accuracy (both sources retrieved + answer "
+            f"matched): {report['multi_doc_topk_accuracy']:.3f}"
         )
     misses = [r for r in report["results"] if not r["top1_correct"]]
     if misses:
@@ -264,10 +305,12 @@ def main(argv=None):
     print("  held-out split. Score a question correct when the expected")
     print("  answer, normalised, appears verbatim in the model's answer.")
     print("  The memory model must beat the baseline top-1 accuracy above")
-    print("  on single-document questions, and the combined top-k accuracy")
-    print("  on multi-document questions; report both numbers, the set")
-    print("  size and the commit, side by side.")
-    print("  This baseline is the bar — it is not the result.")
+    print("  on single-document questions, and the multi-document accuracy")
+    print("  above (both sources retrieved + answer matched) on")
+    print("  multi-document questions; report both numbers, the set size")
+    print("  and the commit, side by side. The set is frozen and scored")
+    print("  as given — a question the baseline fails stays in and counts")
+    print("  against it. This baseline is the bar — it is not the result.")
     return 0
 
 

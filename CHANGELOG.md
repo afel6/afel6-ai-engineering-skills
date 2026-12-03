@@ -5,6 +5,51 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.5.0 — 2026-12-03
+
+The third "make it 10" round: the grader's remaining fixes from the
+85.7/100 review (up from 78.4/100).
+
+- `memory-as-model`: the benchmark is repaired — multi-document questions
+  are selected independently of the baseline's performance, both systems
+  are scored on the same frozen set, and the baseline's misses are kept.
+- `token-economics-and-caching`: both cost logs are validated against
+  token counts and rates before any savings verdict, so a second log that
+  reports a lower bill with unchanged usage is flagged, not believed.
+- `evals-and-testing`: nine regressions with zero improvements now trigger
+  an explicit release decision instead of a warning.
+- `agent-control`: a hook counts only on a recorded denial tied to that
+  hook — a suitably named test file that never ran is not evidence.
+- `vibecode-security`: scanner output is shareable with `--no-evidence`,
+  so a finding can be shared as rule, file, line and field name alone.
+- Reconciliation fixes: the harness-anatomy loop grade matches its
+  anchors, the master prompt no longer tells the agent to make every
+  mistake a permanent rule, the real-phone gate applies only to the
+  selected platforms, loop-engineering records the baseline on the
+  selection set and the winner on the final set, mcp-code-mode polling
+  has a deadline, the parametric-knowledge trial states expectations
+  instead of claiming proof, and rag-patterns no longer promises keyword
+  search finds a code every time.
+- `agent-harness-safety`: approvals are single-use, and an approval for a
+  $50 refund does not authorise a $500 refund.
+- `agent-production`: a tool-contract test proves the downstream service
+  honours the idempotency key, checked in the downstream system.
+- `air-gapped-deployment`: the deployment flag enables the possibility of
+  a fallback, and each request still needs its own opt-in.
+- `launch-security-checklist`: the two-account test now requires a denied
+  write as well as a denied read.
+- `product-ai-architecture`: an operator reproduces a bad answer from
+  versioned evidence — trace, document versions, prompt version, model
+  version — without the raw request text.
+- `rag-quality`: within one tenant, a deduplicated entry preserves every
+  source association and its permissions.
+- `ship-and-signal`: retrieval, tool-call and tenant checks are
+  conditional, so a sound single-user project can pass.
+- `structured-retrieval`: answer support requires the cited passage to
+  support the specific claim, not merely sit in the right section.
+- `vibe-code-safety`: the first-hour rule now carries the security-fix
+  exception explicitly, so it no longer contradicts the patch countdown.
+
 ## 0.4.0 — 2026-12-03
 
 The "make it 10" release: the grader's highest-value fixes from the

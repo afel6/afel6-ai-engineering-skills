@@ -72,6 +72,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 - Set a threshold for each rate before the change lands, and write the thresholds in the repo where the team can see them.
 - Block a merge when the retrieval rate, the answer correctness rate or the citation accuracy drops below its threshold on the golden set.
+- Block a merge when the candidate regresses on cases and improves on none, even if the difference is not significant: a candidate that is worse on every discordant case is strictly worse on the sampled cases, and releasing it needs an explicit human decision, not a silent pass.
 - Block a merge when the verify script fails, when latency p95 rises above its threshold, or when any safety test fails.
 - Run the full gate on the pull request branch, not on main after the merge.
 - Keep the gate small enough that the team runs it, and keep every threshold next to the reason it was chosen.

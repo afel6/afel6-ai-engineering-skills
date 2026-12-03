@@ -35,8 +35,9 @@ The worked example running through this skill comes from Anthropic's engineering
 
 - Write polling, retries, and branching as code that runs on its own
 - Poll every 5 seconds from inside the loop, as the note describes
-- Run the loop until the event resolves, and wake the model only then
-- Keep the model idle while the loop runs, with zero tool call round trips
+- Set a maximum wait before the loop starts — 5 minutes is a workable default, or the timeout the event's own documentation gives if it has one — and never poll past it
+- Run the loop until the event resolves or the deadline passes, and wake the model only then
+- When the deadline passes with no event, stop polling and report the timeout: what was waited for, how long, and the last state seen. Hand the result back to the model or a human with that report — never poll forever, and never report a missing event as a success
 - Return one short result when the loop finishes, not a transcript of every poll
 
 ## Keep private data out of the prompt
@@ -98,7 +99,8 @@ answer. Before answering, fetch every record the task asked for, including
 records past the preview.
 04 Loops in code
 Write polling retries and branching as code that runs alone
-Wake the model only when the event resolves
+Poll with a deadline — stop at the maximum wait and report the timeout —
+wake the model only when the event resolves or the deadline passes
 05 Private by default
 Replace private fields with tokens like [EMAIL_1] and [PHONE_1]
 06 Skills compound

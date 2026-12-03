@@ -152,11 +152,42 @@ class TestHookEvidence(unittest.TestCase):
         self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
         self.assertIn("no evidence", out)
 
-    def test_registered_hook_with_test_evidence_passes(self):
-        # A test that exercises the hooks counts as a run record, same as a log.
+    def test_registered_hook_with_test_result_passes(self):
+        # A test RESULT artifact showing the deny test ran and passed counts.
+        files = dict(COMPLETE)
+        del files[".claude/hooks.log"]
+        files["tests/hooks-test-output.txt"] = (
+            "test_deny_hook (tests.test_hooks) ... ok\n"
+            "PreToolUse hook denied: rm -rf /\n"
+            "Ran 1 test in 0.02s — OK\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_bare_test_file_not_credited(self):
+        # A test file with no evidence it ran is a plan, not a run.
         files = dict(COMPLETE)
         del files[".claude/hooks.log"]
         files["tests/test_hooks.py"] = "def test_deny():\n    assert True\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_log_without_denial_not_credited(self):
+        # A hooks log that never shows a denial proves nothing.
+        files = dict(COMPLETE)
+        files[".claude/hooks.log"] = "2026-12-03T10:00:00Z PreToolUse hook loaded\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_log_with_denial_naming_hook_credited(self):
+        # The minimal case: a log entry naming the hook and its denial.
+        files = dict(COMPLETE)
+        files[".claude/hooks.log"] = "2026-12-03T10:00:00Z PreToolUse Bash denied: rm -rf /\n"
         code, out = run_audit(files)
         self.assertEqual(code, 0, out)
         self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")

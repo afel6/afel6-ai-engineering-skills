@@ -17,8 +17,10 @@ Use this skill whenever the user chooses or changes the retrieval pattern for a 
 ## Keyword
 
 - Add BM25 keyword search first, so exact terms are caught before any embedding is built.
-- Pick Keyword as the first baseline when exact identifiers and codes matter, such as an identifier like X117, a part number, a ticker or a person's name — a keyword match finds X117 every time, while vector search can miss it because the code has no meaning to embed.
-- Pay for almost nothing: no embedding model, no vector store, no re-indexing when documents change. What you pay is the misses: keyword search cannot find a paraphrase, so it is the wrong start when questions use different words from the documents.
+- Pick Keyword as the first baseline when exact identifiers and codes matter, such as an identifier like X117, a part number, a ticker or a person's name — a keyword match usually finds an exact code, while vector search can miss it because the code has no meaning to embed. Usually, not always: a code with a typo, a different separator, or a format variant (X-117, X 117, x117) will not match the indexed form, so test identifier handling instead of assuming it.
+- Pay for almost nothing: no embedding model, no vector store. You still pay for re-indexing when documents change — a changed document is not searchable until the index is rebuilt, so rebuild the index after every change and check it is current before you trust a result. What you pay is also the misses: keyword search cannot find a paraphrase, so it is the wrong start when questions use different words from the documents.
+- Test identifier handling before you trust the baseline: search for the code with a typo (X118 for X117), with a different separator (X-117), and in lower case (x117), and record which variants the search finds and which it misses. If a variant the user would type is missed, the baseline needs normalisation, not a bigger model.
+- Test document updates before you trust the index: change one document, rebuild the index, and confirm the new text is found and the old text is gone. If the search still returns the old text, the index is stale — rebuild it and check again before you ship.
 - Measure the keyword baseline before adding Semantic, so the vector search has to beat a real number, not a guess.
 
 ## Semantic
