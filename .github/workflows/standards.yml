@@ -1,0 +1,26 @@
+name: standards
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  standards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the standards test suite
+        run: python3 -m unittest discover -s scripts/tests -v
+
+      # The audit runs without --strict on purpose: the repo contains a
+      # deliberately flawed demo app (examples/launch-security-checklist-fastapi/app_before.py),
+      # which correctly raises a VIB-09 warning. Warnings alone must not
+      # fail this step; a FAIL still fails it.
+      - name: Audit the repo itself
+        run: python3 scripts/audit-vibecode.py .
