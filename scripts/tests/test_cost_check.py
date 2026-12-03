@@ -428,5 +428,58 @@ class TestSavingsLogVerification(unittest.TestCase):
         self.assertIn("after.json", out)
 
 
+class TestCompletedValidation(unittest.TestCase):
+    """Only a boolean true counts as completed. A missing field also
+    counts, as in older logs — but null, the string "false", or a
+    number is not a completion status: the row cannot be verified, so
+    it is skipped and the savings verdict is withheld."""
+
+    BEFORE = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        for _ in range(10)
+    ]
+
+    def _after_with_completed(self, value, present=True):
+        after = []
+        for r in self.BEFORE:
+            row = dict(r)
+            if present:
+                row["completed"] = value
+            after.append(row)
+        return after
+
+    def _run_pair(self, after):
+        return run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+
+    def test_completed_null_is_skipped_and_withholds_the_verdict(self):
+        code, out = self._run_pair(self._after_with_completed(None))
+        self.assertEqual(code, 1, out)
+        self.assertIn("invalid 'completed' value", out)
+        self.assertIn("incomplete coverage", out)
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_completed_string_false_is_skipped_and_withholds_the_verdict(self):
+        code, out = self._run_pair(self._after_with_completed("false"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("invalid 'completed' value", out)
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_completed_true_and_missing_field_both_count_as_completed(self):
+        # Nine rows say completed=true, one omits the field (older log
+        # shape). Both count, the denominator is 10, and the identical
+        # logs produce a verdict instead of a withheld one.
+        after = self._after_with_completed(True)[:9]
+        after.append(dict(self.BEFORE[0]))
+        code, out = self._run_pair(after)
+        self.assertEqual(code, 0, out)
+        self.assertIn("10 completed", out)
+
+
 if __name__ == "__main__":
     unittest.main()

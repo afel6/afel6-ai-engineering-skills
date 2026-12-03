@@ -235,12 +235,16 @@ def normalise_id(rid):
     return None
 
 
-def validate_rows(rows, filename):
+def validate_rows(rows, filename, require_correct=True):
     """Check each row has an id and a boolean correct. Returns problems.
 
     Each problem is (line_no, message). Also flags duplicate ids.
     Ids are compared after normalisation, so 7 and "7" in the same
-    file are the same case twice, not two different cases.
+    file are the same case twice, not two different cases. Set
+    require_correct=False for the golden set, whose rows carry ids
+    only: the id and duplicate checks still apply, so a golden file
+    gets the same validation as the two runs instead of silently
+    dropping invalid ids and overwriting duplicates.
     """
     problems = []
     seen = {}
@@ -257,10 +261,11 @@ def validate_rows(rows, filename):
             problems.append((line_no, f"duplicate id {nid!r} (first seen on line {seen[nid]})"))
             continue
         seen[nid] = line_no
-        if "correct" not in obj:
-            problems.append((line_no, f"row {nid!r} has no 'correct' field"))
-        elif not isinstance(obj["correct"], bool):
-            problems.append((line_no, f"row {nid!r} has a non-boolean 'correct' value: {obj['correct']!r}"))
+        if require_correct:
+            if "correct" not in obj:
+                problems.append((line_no, f"row {nid!r} has no 'correct' field"))
+            elif not isinstance(obj["correct"], bool):
+                problems.append((line_no, f"row {nid!r} has a non-boolean 'correct' value: {obj['correct']!r}"))
     return problems
 
 
@@ -729,6 +734,21 @@ def main(argv=None):
                 "remediation": "Fix the malformed row in the golden set.",
             })
         golden = {}
+        # The golden set gets the same validation as the two runs
+        # (ids and duplicates), minus the 'correct' check its rows do
+        # not carry. A golden row with an invalid id or a duplicate
+        # normalised id fails loudly instead of being silently dropped
+        # or overwriting the earlier row.
+        for line_no, msg in validate_rows(gold_rows, gold_path, require_correct=False):
+            findings.append({
+                "id": "EVAL-03",
+                "severity": "FAIL",
+                "file": os.path.basename(gold_path),
+                "line": line_no,
+                "message": msg,
+                "evidence": "",
+                "remediation": "Fix the row in the golden set so every row has a valid id and no id repeats.",
+            })
         for _, obj in gold_rows:
             nid = normalise_id(obj.get("id"))
             if nid is not None:

@@ -22,7 +22,8 @@ The source for this skill is reading notes from 2026 on a paper by a team of Chi
 - Run the frozen model on the editing set with the current harness and collect the failures.
 - Ask the small editor model to read the failures from the editing set only, and propose new edits to the harness file. The reading notes say the editor proposes 8 edits each round.
 - Score every proposed edit by running the frozen model on the candidate-selection set with that edit applied. Never score an edit on the editing set, and never touch the final-evaluation set in a round.
-- Keep the single edit with the highest score on the candidate-selection set as the next version of the harness.
+- Score the unchanged current harness on the same candidate-selection set as one more candidate, so every round has a control to beat. An edit that scores below the current harness is not progress, however well it ranks against the other edits.
+- Keep the single edit with the highest score on the candidate-selection set as the next version of the harness — and if that highest scorer is the unchanged harness, keep it and record the round as no improvement. Promoting the best new edit when every edit scores below the current harness is a regression disguised as progress.
 - Throw away every losing edit, and do not merge ideas from losers into the winner by hand.
 - Repeat the round from the new harness, and let the score decide each time.
 

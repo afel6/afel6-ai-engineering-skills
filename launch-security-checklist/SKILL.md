@@ -10,7 +10,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Set a minimum password length, and enforce it at signup.
 
-- Put CAPTCHA on signup, not just on login — only if the product has public signup.
+- Put CAPTCHA on signup, not just on login — only if the product has public signup. Public signup means anyone on the internet can create an account; accounts created only by an admin or by invitation do not need CAPTCHA, because there is no public form for a bot to flood.
 
 - Log users out automatically after a set number of days — only if the product has user sessions.
 
@@ -72,7 +72,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Tick every item, or record a written reason and an approver for each waiver.
 
-- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has accounts.
+- Test signup, email confirmation, login and logout as a new user, and confirm CAPTCHA appears on signup — only if the product has public signup. Accounts created only by an admin or by invitation skip this check, because there is no public signup form to test.
 
 - Test a payment end to end with the fraud checks on, and confirm a bad card is refused — only if the product takes payments.
 

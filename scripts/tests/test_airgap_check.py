@@ -315,6 +315,41 @@ class TestStrictCoverage(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(data["unreadable_files"], 1)
 
+    def test_strict_fails_on_unreadable_built_artifact(self):
+        # A built file the scan cannot read is a coverage gap too, even
+        # though the pattern checks skip build output.
+        with tempfile.TemporaryDirectory() as root:
+            src = os.path.join(root, "src")
+            dist = os.path.join(root, "dist")
+            os.makedirs(src)
+            os.makedirs(dist)
+            with open(os.path.join(src, "app.js"), "w") as f:
+                f.write("console.log('hello');\n")
+            os.symlink("missing-bundle.js", os.path.join(dist, "bundle.js"))
+            cmd = [sys.executable, SCRIPT, root, "--strict", "--json"]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            data = json.loads(proc.stdout)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertEqual(data["unreadable_files"], 1)
+            self.assertIn("dist/bundle.js", data["unreadable_paths"])
+
+    def test_strict_fails_on_directory_it_cannot_traverse(self):
+        # A dangling symlinked directory is a path the walk never
+        # enters: its contents escape the scan silently unless the
+        # traversal error counts.
+        with tempfile.TemporaryDirectory() as root:
+            src = os.path.join(root, "src")
+            os.makedirs(src)
+            with open(os.path.join(src, "app.js"), "w") as f:
+                f.write("console.log('hello');\n")
+            os.symlink("missing-dir", os.path.join(src, "broken-dir"))
+            cmd = [sys.executable, SCRIPT, root, "--strict"]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("INCOMPLETE", proc.stdout)
+            self.assertIn("WITHHELD", proc.stdout)
+            self.assertIn("src/broken-dir", proc.stdout)
+
 
 def run_check_with_broken_link(args=None):
     """Create a clean app plus one code file that cannot be read, run the

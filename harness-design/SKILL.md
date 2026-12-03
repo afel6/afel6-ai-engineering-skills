@@ -47,6 +47,7 @@ The worked example running through this skill comes from the November 2026 harne
 ## Run the loop to the end
 
 - Repeat fail, fix, and retest until the sprint passes its contract, or until the three-attempt cap is hit and the sprint goes to a blocked handoff
+- Set a whole-run spending ceiling before the run starts, in the harness inputs beside the quality bar, for teams working under a fixed budget. Check the spend against it before each sprint starts: if the next sprint would take the run past the ceiling, stop the run there and hand off with what was spent, what remains unspent, and which features were not built — the run does not start a sprint it cannot afford to finish.
 - Update progress.md after every sprint, with what passed and what is left
 - Report cost and time at the end of the run
 - Note the cost the note reports for harness v2, $124.70 and 3 hr 14 min, and treat it as an example, not as a budget
@@ -94,4 +95,6 @@ Fail any sprint that scores under the quality bar
 Cap each sprint at three fix attempts. On the third failure, stop and hand
 the sprint back to a human with the evaluator's objections, the attempts
 spent and the last failing evidence. Never lower the bar to pass a sprint.
+Set a whole-run spending ceiling before the run starts and check it before
+each sprint; stop and hand off when the ceiling would be exceeded.
 ```

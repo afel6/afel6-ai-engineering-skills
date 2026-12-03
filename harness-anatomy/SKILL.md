@@ -20,6 +20,7 @@ The source for this skill is a paper called "Harness Engineering: Anatomy, Archi
 - Map safety, and ask what stops a bad action before it runs and what records it after.
 - Map extensions, and ask how a new skill, command, or integration plugs in without changing the core.
 - Score each subsystem as minimal, adequate, or maximal, and record which parts are hand-rolled and which parts come from a library.
+- Allow a justified "inapplicable" for a capability the harness deliberately does not have, such as provider fallback in a harness built for one provider on purpose. The audit must not punish a harness for lacking a capability it was never meant to have — but "inapplicable" needs a written justification saying why the capability does not apply, and it is not a free pass: the justification must name the deliberate design decision behind it. Safety can never be marked inapplicable: a harness with no stop and no record fails safety, however small it is.
 - Use the seven subsystems as the checklist for any harness audit, and write the findings under the same seven headings.
 
 ## Score with anchors, not by feel

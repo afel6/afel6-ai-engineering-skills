@@ -17,9 +17,11 @@ Usage:
     python3 airgap-check.py /path/to/your/app --no-evidence   # findings without excerpts
 
 Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run, and so does any file the
-scan could not read — a scan with incomplete coverage cannot vouch for
-what it never saw, so the release verdict is withheld. Standard library only.
+With --strict, any warning also fails the run, and so does any path the
+scan could not read — a source file, a built artifact in an output
+directory, or a path the walk could not traverse — a scan with
+incomplete coverage cannot vouch for what it never saw, so the release
+verdict is withheld. Standard library only.
 
 Checks:
     AIR-01  FAIL  outbound call to a known hosted-model/API host,
@@ -263,8 +265,52 @@ def read_text(path):
         return None
 
 
-def walk_files(root):
-    for dirpath, dirnames, filenames in os.walk(root):
+def _readable(path):
+    """True when the file can be opened for reading (one byte)."""
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+        return True
+    except OSError:
+        return False
+
+
+def _walk(root, traversal_errors):
+    """os.walk that records the paths it could not traverse.
+
+    traversal_errors is a dict rel-path -> reason, shared across the
+    walks of one run so a path is recorded once. Two gaps are recorded:
+    a directory os.walk cannot list (reported via onerror), and a
+    symlinked path os.walk never follows — a dangling link, or a link
+    whose target escapes the scanned tree. A link whose target stays
+    inside the tree is not a problem: the target is walked by its real
+    path. Paths are stored relative to root, so the unreadable count
+    and the unreadable list agree.
+    """
+    root_real = os.path.realpath(root)
+
+    def on_error(exc):
+        traversal_errors.setdefault(
+            os.path.relpath(getattr(exc, "filename", root), root), str(exc)
+        )
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
+        for entry in list(dirnames) + list(filenames):
+            full = os.path.join(dirpath, entry)
+            if os.path.islink(full):
+                target = os.path.realpath(full)
+                if not os.path.exists(full) or not (
+                    target == root_real or target.startswith(root_real + os.sep)
+                ):
+                    traversal_errors.setdefault(
+                        os.path.relpath(full, root),
+                        "symlinked path not followed (dangling or outside the scanned tree)",
+                    )
+        yield dirpath, dirnames, filenames
+
+
+def walk_files(root, traversal_errors):
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for name in filenames:
             if name.startswith("airgap-check") or name.startswith("test_airgap_check"):
@@ -272,6 +318,40 @@ def walk_files(root):
             path = os.path.join(dirpath, name)
             if is_scanned_file(path):
                 yield path
+
+
+# Directories whose contents are build output, not source. The pattern
+# checks skip them, but a file the scan cannot read is still a gap.
+BUILD_DIRS = {"dist", "build", "out", "target", "vendor", ".next"}
+# Extensions checked for readability under build output dirs.
+BUILD_EXTS = CODE_EXTS | CONFIG_EXTS | {".css", ".map"}
+
+
+def count_unreadable_build_artifacts(root, traversal_errors):
+    """Count built files that cannot be read; return (count, [rel paths]).
+
+    Build output is skipped by the pattern checks, but a file the scan
+    cannot read is still a gap: the scan cannot vouch for it. Only
+    readability is tested here — no pattern check runs on built code.
+    Vendored dirs (node_modules, .git, virtualenvs) are never
+    descended into.
+    """
+    count = 0
+    paths = []
+    prune = SKIP_DIRS - BUILD_DIRS
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
+        dirnames[:] = [d for d in dirnames if d not in prune]
+        parts = set(os.path.relpath(dirpath, root).split(os.sep))
+        if not (parts & BUILD_DIRS):
+            continue
+        for name in filenames:
+            _, ext = os.path.splitext(name)
+            if ext.lower() in BUILD_EXTS:
+                path = os.path.join(dirpath, name)
+                if not _readable(path):
+                    count += 1
+                    paths.append(os.path.relpath(path, root))
+    return count, paths
 
 
 def ignored(line, check_id):
@@ -366,15 +446,19 @@ def scan(root, allow_hosts):
     """Return (findings, stats). A finding is a dict with the shared keys."""
     findings = []
     scanned = 0
-    unreadable = 0
+    # Unreadable paths are a SET: one path can be both an unreadable
+    # file and a traversal problem (a dangling symlink), and it must
+    # count once, not twice.
+    unreadable_paths = set()
+    traversal_errors = {}
     local_runtime = False
     hosted_sites = []  # (rel path, line no, host) for AIR-05
     files_text = {}
 
-    for path in walk_files(root):
+    for path in walk_files(root, traversal_errors):
         text = read_text(path)
         if text is None:
-            unreadable += 1
+            unreadable_paths.add(os.path.relpath(path, root))
             continue
         scanned += 1
         rel = os.path.relpath(path, root)
@@ -473,7 +557,12 @@ def scan(root, allow_hosts):
             "remediation": "configure a local runtime and make the hosted call an explicit opt-in fallback",
         })
 
-    stats = {"scanned_files": scanned, "unreadable_files": unreadable, "allowlist": sorted(allow_hosts)}
+    _, built_paths = count_unreadable_build_artifacts(root, traversal_errors)
+    unreadable_paths.update(built_paths)
+    unreadable_paths.update(traversal_errors)
+    unreadable = len(unreadable_paths)
+
+    stats = {"scanned_files": scanned, "unreadable_files": unreadable, "unreadable_paths": sorted(unreadable_paths), "allowlist": sorted(allow_hosts)}
     return findings, stats
 
 
@@ -508,6 +597,7 @@ def main(argv=None):
             "root": root,
             "scanned_files": stats["scanned_files"],
             "unreadable_files": stats["unreadable_files"],
+            "unreadable_paths": stats["unreadable_paths"],
             "allowlist": stats["allowlist"],
             "failed": failed,
             "warnings": warned,
@@ -529,12 +619,14 @@ def main(argv=None):
             print(f"        fix: {f['remediation']}")
     if not findings:
         print("No outbound call sites found.")
-    print(f"\nScanned {stats['scanned_files']} files ({stats['unreadable_files']} could not be read).")
+    print(f"\nScanned {stats['scanned_files']} files ({stats['unreadable_files']} path(s) could not be read).")
     print(f"{failed} failed, {warned} warnings.")
     if stats["unreadable_files"]:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
+        shown = stats["unreadable_paths"][:5]
+        print("Unreadable: " + ", ".join(shown) + (" ..." if len(stats["unreadable_paths"]) > 5 else ""))
     if args.strict and stats["unreadable_files"]:
-        print(f"WITHHELD — the release verdict is withheld: {stats['unreadable_files']} file(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
+        print(f"WITHHELD — the release verdict is withheld: {stats['unreadable_files']} path(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
     print("A clean result means only that no outbound calls were found by these patterns.")
     print("It does NOT mean this system is air-gapped — run the network-off test and")
     print("read the egress logs, as the air-gapped-deployment skill says.")

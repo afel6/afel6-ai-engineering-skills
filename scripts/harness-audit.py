@@ -236,13 +236,30 @@ def _names_test(content, filename_low):
     return "test" in filename_low
 
 
+def _log_event_ties_denial(content, hook_id):
+    """True when ONE log event (one line) names the hook ID and shows a denial.
+
+    A hooks log is a sequence of events, one per line. The hook name and
+    the outcome must sit in the same event: a line naming the hook and
+    another line elsewhere saying 'denied' could describe two different
+    actions, so together they prove nothing about this hook.
+    """
+    low_id = hook_id.lower()
+    for line in content.splitlines():
+        if low_id in line.lower() and DENIAL_RE.search(line):
+            return True
+    return False
+
+
 def find_hook_evidence(root, hook_names=()):
     """Return the rel path of a recorded denial tied to a registered hook, else None.
 
     One record must match the hook ID, the test ID (for result artifacts),
     and the outcome together:
-    (a) a hooks log whose content shows the hook denied an action AND
-        names the registered hook's ID;
+    (a) a hooks log in which ONE event (one line) names the registered
+        hook's ID AND shows the denial — the hook name and the outcome
+        must sit in the same event, not one on one line and the other
+        elsewhere in the log;
     (b) a test RESULT artifact whose content shows the deny test ran and
         passed AND names the test ID AND the registered hook ID it
         exercised.
@@ -280,8 +297,11 @@ def find_hook_evidence(root, hook_names=()):
             hook_id = _names_registered_hook(content, hook_names)
             if hook_id is None:
                 continue
-            # (a) a hooks log showing the hook denied an action, naming the hook ID
-            if ext in LOG_EXTS and DENIAL_RE.search(content):
+            # (a) a hooks log: one event must name the hook ID and show
+            # the denial in that same line — a hook named on one line
+            # and 'denied' on another line elsewhere in the log is two
+            # events about possibly different actions, not one denial
+            if ext in LOG_EXTS and _log_event_ties_denial(content, hook_id):
                 return os.path.relpath(path, root)
             # (b) a test result artifact: test ID + hook ID + denial + pass, in one record
             if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
@@ -516,7 +536,7 @@ def audit(root):
             "keep the run record — a hook with no recorded denial behind it gets no credit next time")
     elif hooks_registered:
         add("HAR-08", "FAIL", hooks_registered,
-            "hooks are registered in settings but no recorded denial tied to a registered hook ID — a log entry naming the hook ID and its denial, or a test result naming the test ID, the hook ID, and the outcome in one record",
+            "hooks are registered in settings but no recorded denial tied to a registered hook ID — a log line naming the hook ID and its denial in that same line, or a test result naming the test ID, the hook ID, and the outcome in one record",
             "trigger a denial and keep the log (for example .claude/hooks.log), naming the hook ID in the record, or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
     elif hook_files or hook_scripts:
         where = (hook_files or hook_scripts)[0]

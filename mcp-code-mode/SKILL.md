@@ -72,6 +72,7 @@ The worked example running through this skill comes from Anthropic's engineering
 - Confirm no private value appears in any prompt or log
 - Confirm every script ran inside the sandbox with its caps in place
 - Confirm polling actually stops when the event never arrives: run the polling loop against a job id that will never complete, start a timer, and assert the loop exits at the deadline — 5 minutes by default, or the timeout the event's own documentation gives — and that it reports the timeout with what was waited for, how long it waited, and the last state seen, then hands off. If the loop is still polling past the deadline, the deadline is not enforced and the check fails.
+- Confirm a privileged tool call made through the code bridge receives the same authorization check as the same call made directly: run the privileged call both ways — directly, and through callMCP in the sandbox — and assert both are authorised identically, including the denial case: a call the direct path refuses must be refused through the bridge too. The bridge must not bypass, weaken, or skip the check, and a call that passes only through the bridge is a bypass, not a feature.
 
 ## Use the prompt template
 

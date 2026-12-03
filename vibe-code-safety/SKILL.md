@@ -44,6 +44,8 @@ Use this skill whenever you build, change, review or ship software with an AI co
 
 - Invalidate the session server-side on logout, not just by deleting the client cookie, because a deleted cookie does not kill the server record.
 
+- Test logout and password change by presenting the old session: after logging out, send the old session token to a protected endpoint and confirm the system refuses it — the session must be dead server-side, not just deleted from the client. After a password change, do the same with every session from before the change, including sessions on other devices, and confirm each one is refused. A token that still works after logout or after a password change means the session was never invalidated, and the test fails.
+
 ## Keep dev servers off the network
 
 - Treat 0.0.0.0 as public, not as localhost, because 127.0.0.1 answers only your own machine while 0.0.0.0 answers on every network interface.

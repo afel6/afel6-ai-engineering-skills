@@ -71,7 +71,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Signal the work, with proof
 
-- Publish the repo only when the README proves the work, and share the demo, the blog post and the LinkedIn post in the same week.
+- Publish the repo only when the README proves the work, and share the demo where your intended audience actually is — a blog post, a LinkedIn post, a community post, or a demo video — on the timing that fits that audience. The requirement is to signal where the audience is, not to hit two named channels in the same week; a channel your audience never reads is not signalling, it is noise.
 - Write the blog post about one real decision and its tradeoff, not about the project in general.
 - Post on LinkedIn with the demo video and one measured result, and link the repo.
 - Share the work where the target industry reads, such as relevant forums and communities, and answer the questions that follow.
@@ -97,7 +97,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Confirm the system runs from a fresh clone with the steps in the README, and the demo video shows the real system.
 - Confirm the measured results are committed with the set size, the split and the date, and the limits are stated beside them.
 - Confirm tenant isolation tests pass where the project serves more than one tenant, and mark them not applicable with a written reason where it serves one user; monitoring is live and the alerts are set.
-- Confirm the blog post, the LinkedIn post and the demo are ready to go out in the same week as the repo.
+- Confirm the demo and the signal for the intended audience — the post or video where that audience actually reads, on the timing that fits them — are ready to go out with the repo.
 - Confirm the two minute demo and the failure story are recorded and rehearsed.
 
 ## Available connectors

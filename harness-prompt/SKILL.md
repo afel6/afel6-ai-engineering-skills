@@ -91,7 +91,7 @@ The template comes from a research note the user saved, titled "Research Note - 
 
 ## Run the execution loop
 
-- Read plan.md and pick the next ready steps, running independent steps in parallel.
+- Read plan.md and pick the next ready steps, running independent steps in parallel — for a build. For a read-only review there is no plan.md: read the review report and checks.md and pick the next unchecked finding instead.
 - Verify every output against its check before accepting it.
 - Return failed steps, never the whole batch, and keep the accepted steps merged.
 - Merge accepted outputs and run the full checks after each merge.
@@ -99,8 +99,8 @@ The template comes from a research note the user saved, titled "Research Note - 
 
 ## Hand off between stages
 
-- Update progress.md after each stage with the plan, the steps done, running and blocked, the outputs with exact paths to the current saved files, the decisions with what changed and why, the open issues with failures, uncertainties and blockers, and the next action as the next ready step.
-- Read CLAUDE.md, plan.md and progress.md first on resumption, then continue from the recorded next step.
+- Update progress.md after each stage with the plan, the steps done, running and blocked, the outputs with exact paths to the current saved files, the decisions with what changed and why, the open issues with failures, uncertainties and blockers, and the next action as the next ready step. For a read-only review the "plan" entry is the review scope, not a plan.md — the review has none.
+- Read progress.md and checks.md first on resumption, plus plan.md for a build, then continue from the recorded next step. A read-only review never opens plan.md, because the review branch explicitly omits it.
 - Treat progress.md as the single record of where the run stands, and never restart from memory.
 
 ## Deliver and reuse
@@ -184,18 +184,20 @@ only; a read-only review produces no CLAUDE.md change).
 If a limit or blocker stops the run, return a partial status with the exact
 steps left.
 
-Execution loop: read plan.md and pick the next ready steps. Run independent
-steps in parallel. Verify every output against its check. Return failed
-steps, never the whole batch. Merge accepted outputs and run the full
-checks. Continue until completion, a blocker, or the limit. Do not weaken a
-check to obtain a pass.
+Execution loop: for a build, read plan.md and pick the next ready steps. For
+a read-only review, read the review report and checks.md and pick the next
+unchecked finding instead. Run independent steps in parallel. Verify every
+output against its check. Return failed steps, never the whole batch. Merge
+accepted outputs and run the full checks. Continue until completion, a
+blocker, or the limit. Do not weaken a check to obtain a pass.
 
 Handoff: after each stage, update progress.md with the plan, steps done,
 running and blocked, outputs with exact paths to the current saved files,
 decisions with what changed and why, open issues with failures,
 uncertainties and blockers, and the next action as the next ready step. On
-resumption, read CLAUDE.md, plan.md and progress.md first, then continue
-from the recorded next step.
+resumption, read progress.md and checks.md first, plus plan.md for a build,
+then continue from the recorded next step. A read-only review never opens
+plan.md.
 
 Delivery: return the output, plan.md, checks.md, progress.md and the
 CLAUDE.md diff. For a read-only review return the review report, checks.md

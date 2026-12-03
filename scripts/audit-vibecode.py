@@ -15,9 +15,11 @@ Usage:
     python3 audit-vibecode.py /path/to/your/app --waivers scripts/waivers.json
 
 Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run, and so does any file the
-scan could not read — a scan with incomplete coverage cannot vouch for
-what it never saw, so the release verdict is withheld. Standard library only.
+With --strict, any warning also fails the run, and so does any path the
+scan could not read — a source file, a built artifact in an output
+directory, or a path the walk could not traverse — a scan with
+incomplete coverage cannot vouch for what it never saw, so the release
+verdict is withheld. Standard library only.
 
 A finding is a signal to look, not a verdict: read the flagged line before
 you fix or waive it. To record a justified exception, put an ignore comment
@@ -198,9 +200,58 @@ def read_text(path):
         return None
 
 
-def walk_source(root):
-    """Yield (path, unreadable) for code files, skipping vendored dirs."""
-    for dirpath, dirnames, filenames in os.walk(root):
+def _readable(path):
+    """True when the file can be opened for reading (one byte)."""
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+        return True
+    except OSError:
+        return False
+
+
+def _walk(root, traversal_errors):
+    """os.walk that records the paths it could not traverse.
+
+    traversal_errors is a dict rel-path -> reason, shared across the
+    walks of one run so a path is recorded once. Two gaps are recorded:
+    a directory os.walk cannot list (reported via onerror), and a
+    symlinked path os.walk never follows — a dangling link, or a link
+    whose target escapes the scanned tree. A link whose target stays
+    inside the tree is not a problem: the target is walked by its real
+    path. Paths are stored relative to root, so the unreadable count
+    and the unreadable list agree.
+    """
+    root_real = os.path.realpath(root)
+
+    def on_error(exc):
+        traversal_errors.setdefault(
+            os.path.relpath(getattr(exc, "filename", root), root), str(exc)
+        )
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
+        for entry in list(dirnames) + list(filenames):
+            full = os.path.join(dirpath, entry)
+            if os.path.islink(full):
+                target = os.path.realpath(full)
+                if not os.path.exists(full) or not (
+                    target == root_real or target.startswith(root_real + os.sep)
+                ):
+                    traversal_errors.setdefault(
+                        os.path.relpath(full, root),
+                        "symlinked path not followed (dangling or outside the scanned tree)",
+                    )
+        yield dirpath, dirnames, filenames
+
+
+def walk_source(root, traversal_errors):
+    """Yield code files, skipping vendored dirs.
+
+    Paths the walk could not traverse are recorded in traversal_errors
+    instead of silently skipped — a directory the walk never entered
+    is a coverage gap, not an empty directory.
+    """
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d not in OUTPUT_DIRS]
         for name in filenames:
             # The audit script contains the flagged strings as its own
@@ -401,11 +452,11 @@ CODE_CHECKS = {
 }
 
 
-def artifact_checks(root):
+def artifact_checks(root, traversal_errors):
     """VIB-07 (map files, inline maps) and VIB-08 (.git in served dirs)."""
     findings = {"VIB-07": [], "VIB-08": []}
     map_count = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
         parts = set(os.path.relpath(dirpath, root).split(os.sep))
         if ".git" in dirnames and parts & OUTPUT_DIRS:
             findings["VIB-08"].append((0, ".git folder inside a web-served directory — block .git in the web server config", redact_evidence(dirpath)))
@@ -424,6 +475,39 @@ def artifact_checks(root):
     if map_count > 5:
         findings["VIB-07"].append((0, f"...and {map_count - 5} more .map files", ""))
     return findings
+
+
+# Extensions checked for readability under build output dirs. Built
+# code is not source, so the pattern checks skip it — but a file the
+# scan cannot read is still a coverage gap.
+BUILD_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".css", ".map"}
+
+
+def count_unreadable_build_artifacts(root, traversal_errors):
+    """Count built files that cannot be read; return (count, [rel paths]).
+
+    Build output (dist, build, out, .next, public, www, html) is
+    skipped by the pattern checks, but a file the scan cannot read is
+    still a gap: the scan cannot vouch for it. Only readability is
+    tested here — no pattern check runs on built code. Vendored dirs
+    (node_modules, .git, virtualenvs) are never descended into.
+    """
+    count = 0
+    paths = []
+    prune = SKIP_DIRS - OUTPUT_DIRS
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
+        dirnames[:] = [d for d in dirnames if d not in prune]
+        parts = set(os.path.relpath(dirpath, root).split(os.sep))
+        if not (parts & OUTPUT_DIRS):
+            continue
+        for name in filenames:
+            _, ext = os.path.splitext(name)
+            if ext.lower() in BUILD_EXTS:
+                path = os.path.join(dirpath, name)
+                if not _readable(path):
+                    count += 1
+                    paths.append(os.path.relpath(path, root))
+    return count, paths
 
 
 def load_waivers(path):
@@ -505,11 +589,15 @@ def main(argv=None):
 
     found = {cid: [] for cid in CHECKS}
     scanned = 0
-    unreadable = 0
-    for path in walk_source(root):
+    # Unreadable paths are a SET: one path can be both an unreadable
+    # file and a traversal problem (a dangling symlink), and it must
+    # count once, not twice.
+    unreadable_paths = set()
+    traversal_errors = {}
+    for path in walk_source(root, traversal_errors):
         text = read_text(path)
         if text is None:
-            unreadable += 1
+            unreadable_paths.add(os.path.relpath(path, root))
             continue
         scanned += 1
         rel = os.path.relpath(path, root)
@@ -517,7 +605,11 @@ def main(argv=None):
             for line_no, msg, snippet in fn(path, text):
                 found[cid].append((rel, line_no, msg, redact_evidence(snippet)))
 
-    artifacts = artifact_checks(root)
+    artifacts = artifact_checks(root, traversal_errors)
+    _, built_paths = count_unreadable_build_artifacts(root, traversal_errors)
+    unreadable_paths.update(built_paths)
+    unreadable_paths.update(traversal_errors)
+    unreadable = len(unreadable_paths)
     for cid, items in artifacts.items():
         for line_no, msg, snippet in items:
             found[cid].append((snippet if snippet else root, line_no, msg, ""))
@@ -573,6 +665,7 @@ def main(argv=None):
             "root": root,
             "scanned_files": scanned,
             "unreadable_files": unreadable,
+            "unreadable_paths": sorted(unreadable_paths),
             "failed": failed,
             "warnings": warned,
             "waived": len(waived),
@@ -604,15 +697,17 @@ def main(argv=None):
             loc = f"{rel}:{line_no}" if line_no else rel
             print(f"WAIVED  {cid}  {loc}  {msg} (waived until {w['expires']}, owner: {w.get('owner', '')})")
 
-    print(f"\nScanned {scanned} files ({unreadable} could not be read).")
+    print(f"\nScanned {scanned} files ({unreadable} path(s) could not be read).")
     summary = f"{failed} failed, {warned} warnings"
     if waived:
         summary += f", {len(waived)} waived"
     print(summary + ".")
     if unreadable:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
+        shown = sorted(unreadable_paths)[:5]
+        print("Unreadable: " + ", ".join(shown) + (" ..." if len(unreadable_paths) > 5 else ""))
     if args.strict and unreadable:
-        print(f"WITHHELD — the release verdict is withheld: {unreadable} file(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
+        print(f"WITHHELD — the release verdict is withheld: {unreadable} path(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
     print("Not checked here (needs a human): IDOR console test, prompt injection,")
     print("price-from-browser, SSRF allowlist, rate limits — see vibecode-security/SKILL.md.")
     if failed or (args.strict and warned) or (args.strict and unreadable):

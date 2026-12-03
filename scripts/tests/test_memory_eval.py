@@ -506,31 +506,187 @@ class TestSeparateDenominators(unittest.TestCase):
                  "facts": ["Clinic B stocks Cardionex."]},
             ],
         }
-        # Correct answer with both documents cited: answer right and
-        # coverage demonstrated.
+        # Correct answer with both documents cited: (1, 1, 1).
         scored = memory_eval.score_generated_answer(
             "Cardionex, Clinic B", item, ["prescriptions", "clinics"]
         )
-        self.assertTrue(scored["answer_correct"])
-        self.assertTrue(scored["both_docs_cited"])
-        self.assertTrue(scored["source_covered"])
+        self.assertEqual(
+            (scored["answer_correct"], scored["source_covered"],
+             scored["joint_success"]),
+            (True, True, True),
+        )
         # Correct answer with only one document cited: the answer is
-        # still right, but coverage is NOT demonstrated — the two
-        # numbers stay separate, so the system cannot look better
-        # than it is by answering well without showing its sources.
+        # still right, but coverage is NOT demonstrated — (1, 0, 0).
+        # The three numbers stay separate, so the system cannot look
+        # better than it is by answering well without showing its
+        # sources.
         scored = memory_eval.score_generated_answer(
             "Cardionex, Clinic B", item, ["prescriptions"]
         )
-        self.assertTrue(scored["answer_correct"])
-        self.assertFalse(scored["both_docs_cited"])
-        self.assertFalse(scored["source_covered"])
+        self.assertEqual(
+            (scored["answer_correct"], scored["source_covered"],
+             scored["joint_success"]),
+            (True, False, False),
+        )
         # A wrong answer with both documents cited: coverage shown,
-        # answer wrong.
+        # answer wrong — (0, 1, 0).
         scored = memory_eval.score_generated_answer(
             "Dermaclear, Clinic C", item, ["prescriptions", "clinics"]
         )
-        self.assertFalse(scored["answer_correct"])
-        self.assertTrue(scored["source_covered"])
+        self.assertEqual(
+            (scored["answer_correct"], scored["source_covered"],
+             scored["joint_success"]),
+            (False, True, False),
+        )
+
+
+class TestOneScoringRule(unittest.TestCase):
+    """One scoring rule, three results, for BOTH systems.
+
+    Answer correctness, source coverage and joint success are defined
+    identically in both arms. A correct answer missing one source
+    scores (1, 0, 0) whether it came from the retrieval baseline or
+    from a memory model — the memory model can no longer look better
+    than it is by answering well without showing its sources."""
+
+    def test_baseline_answer_without_both_docs_scores_1_0_0(self):
+        # The joined top-2 output contains the answer, but only the
+        # prescriptions document was retrieved. The baseline earns
+        # answer credit and nothing else: (1, 0, 0).
+        path = write_factset([{
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex.",
+                           "Clinic B is in Rovaniemi."]},
+            ],
+            "split": "held_out",
+        }, {
+            "question": "What does Clinic B stock?",
+            "answer": "it",
+            "facts": ["Clinic B stocks it."],
+            "split": "train",
+        }])
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items, top_k=2)
+            result = report["results"][0]
+            self.assertTrue(result["answer_correct"])
+            self.assertFalse(result["source_covered"])
+            self.assertFalse(result["joint_success"])
+            self.assertEqual(
+                (result["answer_correct"], result["source_covered"],
+                 result["joint_success"]),
+                (True, False, False),
+            )
+            # The block numbers say the same thing: the answer is in
+            # the output, no source is covered, no joint success.
+            self.assertEqual(report["multi_doc"]["answer_accuracy"], 1.0)
+            self.assertEqual(report["multi_doc"]["coverage"], 0.0)
+            self.assertEqual(report["multi_doc"]["joint_accuracy"], 0.0)
+            # The old joint-only figure still agrees: it is joint
+            # success under its old name.
+            self.assertEqual(report["multi_doc_topk_accuracy"], 0.0)
+        finally:
+            os.unlink(path)
+
+    def test_generated_answer_one_doc_cited_matches_baseline_scores(self):
+        # The same situation in the memory-model arm: a correct answer
+        # citing only one of two supporting documents. The triple must
+        # be identical to the baseline's triple above — (1, 0, 0) in
+        # both arms, or the comparison is not one rule.
+        item = {
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex."]},
+            ],
+        }
+        scored = memory_eval.score_generated_answer(
+            "Cardionex, Clinic B", item, ["prescriptions"]
+        )
+        self.assertEqual(
+            (scored["answer_correct"], scored["source_covered"],
+             scored["joint_success"]),
+            (True, False, False),
+        )
+        # A single-document question that names its one document gets
+        # the same treatment: correct answer, the one document not
+        # cited, is (1, 0, 0).
+        single = {
+            "question": "What is the capital of France?",
+            "answer": "Paris",
+            "documents": [
+                {"doc": "geo", "facts": ["The capital of France is Paris."]},
+            ],
+        }
+        scored = memory_eval.score_generated_answer("Paris", single, [])
+        self.assertEqual(
+            (scored["answer_correct"], scored["source_covered"],
+             scored["joint_success"]),
+            (True, False, False),
+        )
+        # And a flat facts list names no document, so coverage is not
+        # defined and joint success follows the answer alone.
+        flat = {
+            "question": "What is the capital of France?",
+            "answer": "Paris",
+            "facts": ["The capital of France is Paris."],
+        }
+        scored = memory_eval.score_generated_answer("Paris", flat, [])
+        self.assertTrue(scored["answer_correct"])
+        self.assertIsNone(scored["source_covered"])
+        self.assertTrue(scored["joint_success"])
+
+    def test_json_report_carries_all_three_results(self):
+        import contextlib
+        import io
+        import json
+
+        path = write_factset(
+            _single_doc_four() + _six_failing_multi_doc()
+        )
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = memory_eval.main(["--json", path])
+            self.assertEqual(rc, 0)
+            report = json.loads(buf.getvalue())
+            # All three results, with their denominators, for the
+            # baseline on each axis.
+            for axis in ("single_doc", "multi_doc"):
+                block = report[axis]
+                for key in ("answer_accuracy", "coverage",
+                            "joint_accuracy"):
+                    self.assertIn(key, block)
+                self.assertIn("n", block)
+                self.assertIn("coverage_n", block)
+            self.assertEqual(report["single_doc"]["n"], 4)
+            # The Zorvia distractor crowds the supporting fact out of
+            # the top-3, so the joined output has no answer: answer
+            # accuracy is 0.75 here, the same as top-1 on this set.
+            self.assertEqual(report["single_doc"]["answer_accuracy"], 0.75)
+            self.assertEqual(report["single_doc"]["joint_accuracy"], 0.75)
+            # Flat single-document questions name no document, so
+            # their coverage is missing, not zero.
+            self.assertIsNone(report["single_doc"]["coverage"])
+            self.assertEqual(report["single_doc"]["coverage_n"], 0)
+            self.assertEqual(report["multi_doc"]["n"], 6)
+            self.assertEqual(report["multi_doc"]["answer_accuracy"], 0.0)
+            self.assertEqual(report["multi_doc"]["coverage"], 1 / 6)
+            self.assertEqual(report["multi_doc"]["joint_accuracy"], 0.0)
+            # The memory-model half is still specified, not
+            # implemented: the field stays null until a memory-model
+            # run fills it in.
+            self.assertIsNone(report["source_coverage"]["memory_model"])
+        finally:
+            os.unlink(path)
 
 
 def _single_doc_four():

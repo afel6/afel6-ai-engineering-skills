@@ -36,6 +36,38 @@ def apply_update(fixture):
     return [add if t == remove else t for t in triples]
 
 
+def encode_snapshot(triples):
+    """Stub encoder: one encoded entry per triple, keyed by the full
+    triple itself — two triples sharing a subject and a predicate
+    (Clinic C stocks both Cardionex and Amoxil) are two entries, not
+    one. A stand-in for a real encoder — it proves the pipeline
+    (update -> encode -> answer), not the behaviour of any real
+    model."""
+    return {t: "entry:" + "|".join(t) for t in triples}
+
+
+def reencode_changed(snapshot, remove, add):
+    """Re-encode only the changed entries: drop the removed triple's
+    entry and add the new triple's entry, leaving the rest untouched."""
+    updated = dict(snapshot)
+    del updated[remove]
+    updated[add] = "entry:" + "|".join(add)
+    return updated
+
+
+def which_clinic_stocks(snapshot, drug):
+    """Answer 'Which clinic stocks <drug>?' from the encoded snapshot."""
+    return sorted(s for (s, p, o) in snapshot if p == "stocks" and o == drug)
+
+
+def where_is(snapshot, place):
+    """Answer 'Where is <place>?' from the encoded snapshot."""
+    for (s, p, o) in snapshot:
+        if s == place and p == "located-in":
+            return o
+    return None
+
+
 class TestParametricFixture(unittest.TestCase):
     def test_eight_triples_to_start(self):
         self.assertEqual(len(load_fixture()["triples"]), 8)
@@ -55,6 +87,53 @@ class TestParametricFixture(unittest.TestCase):
         after = apply_update(fixture)
         expected = [tuple(t) for t in fixture["expected_after"]]
         self.assertEqual(after, expected)
+
+
+class TestParametricFixtureEndToEnd(unittest.TestCase):
+    """The update must change what the system answers, not only the
+    graph. Encode the snapshot with the stub encoder, answer before
+    and after the update, and confirm the unchanged question is
+    untouched."""
+
+    def test_answer_before_update(self):
+        fixture = load_fixture()
+        snapshot = encode_snapshot([tuple(t) for t in fixture["triples"]])
+        self.assertEqual(which_clinic_stocks(snapshot, "Cardionex"),
+                         ["Clinic B"])
+        self.assertEqual(where_is(snapshot, "Clinic B"), "Rovaniemi")
+
+    def test_update_changes_the_answer(self):
+        fixture = load_fixture()
+        before = encode_snapshot([tuple(t) for t in fixture["triples"]])
+        after = reencode_changed(
+            before,
+            tuple(fixture["update"]["remove"]),
+            tuple(fixture["update"]["add"]),
+        )
+        self.assertEqual(which_clinic_stocks(after, "Cardionex"),
+                         ["Clinic C"])
+        self.assertEqual(where_is(after, "Clinic B"), "Rovaniemi")
+
+    def test_reencode_touches_only_changed_entries(self):
+        fixture = load_fixture()
+        before = encode_snapshot([tuple(t) for t in fixture["triples"]])
+        after = reencode_changed(
+            before,
+            tuple(fixture["update"]["remove"]),
+            tuple(fixture["update"]["add"]),
+        )
+        remove = tuple(fixture["update"]["remove"])
+        add = tuple(fixture["update"]["add"])
+        untouched_before = {
+            k: v for k, v in before.items()
+            if k not in (remove, add)
+        }
+        untouched_after = {
+            k: v for k, v in after.items()
+            if k not in (remove, add)
+        }
+        self.assertEqual(len(untouched_before), 7)
+        self.assertEqual(untouched_before, untouched_after)
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 - Constrain generated answers to real section titles, and reject any answer that cites a section that does not exist in the tree.
 - Keep the section tree beside the vector index, not instead of it, until measurement shows which one answers the user's questions better.
 - Add a fallback to flat chunk retrieval for queries that match no section well, and log every fallback so the gap stays visible.
+- Add a cited-subsection fallback for a correct section that exceeds the context budget: when the right section is too long to fit, return the cited subsection — the part of the section the citation points to — instead of dropping the section or truncating blindly. The fallback triggers when the retrieved section's length exceeds the context budget for the answer step; it returns the subsection named by the citation, heading path plus the passage around the cited lines, with the section path attached, so the answer stays grounded in the cited part. Log the fallback, because a subsection is narrower evidence than the whole section.
 - Keep the ingestion script that builds the tree in the repo, so the tree is reproducible from the source files alone.
 
 ## Measure before you believe any reported figure

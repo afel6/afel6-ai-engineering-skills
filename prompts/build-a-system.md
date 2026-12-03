@@ -23,7 +23,8 @@ parametric-knowledge, agent-production, agent-harness-safety, agent-control,
 harness-design, harness-anatomy, harness-prompt, loop-engineering, mcp-code-mode,
 vibe-code-safety, launch-security-checklist, vibecode-security,
 product-ai-architecture, real-world-testing, evals-and-testing,
-token-economics-and-caching, air-gapped-deployment, ship-and-signal.
+token-economics-and-caching, air-gapped-deployment, ship-and-signal,
+deterministic-agent-harness.
 
 My idea, in my own words:
 {IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a
@@ -54,6 +55,9 @@ each. As a guide, not a rule:
   air-gapped-deployment.
 - It is an agent that must stay controlled: agent-control — audit the eight
   pillars, build the three-file harness, and treat the prompt as code.
+- It lets an agent change live structured state: deterministic-agent-harness —
+  the model proposes patches, the harness validates, stages, and holds them
+  for human approval, and commits atomically.
 - It must be measured, not just demoed: evals-and-testing, real-world-testing.
 - It will run in production: agent-production, token-economics-and-caching,
   product-ai-architecture.

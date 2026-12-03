@@ -192,6 +192,27 @@ class TestHookEvidence(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
 
+    def test_log_with_hook_id_and_denial_on_different_lines_not_credited(self):
+        # The hook ID on one line and "denied" on another are two
+        # events about possibly different actions, not one denial.
+        files = dict(COMPLETE)
+        files[".claude/hooks.log"] = (
+            "2026-12-03T10:00:00Z PreToolUse hook loaded\n"
+            "2026-12-03T10:01:00Z Bash denied: rm -rf /\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_log_with_hook_id_and_denial_on_same_line_credited(self):
+        # One event naming the hook and its denial counts.
+        files = dict(COMPLETE)
+        files[".claude/hooks.log"] = "2026-12-03T10:00:00Z PreToolUse denied: rm -rf /\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
     def test_log_naming_different_hook_not_credited(self):
         # A denial about a hook that is not registered proves nothing
         # about the registered one — the bare word 'hook' is not an ID.

@@ -72,6 +72,7 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
   "Where is Clinic B?", still returns "Rovaniemi", which is the check
   that the update did not disturb what it should not have touched.
 - Run the trial yourself from the reproducible fixture: parametric-knowledge/trial-fixture.json holds the eight triples and the update, and scripts/tests/test_parametric_fixture.py applies the update and asserts seven triples unchanged, one replaced, and the new triple present. Run it with `python3 -m unittest discover -s scripts/tests` from the repo root. If the fixture and the skill ever disagree, the fixture is the record — fix the skill, not the fixture.
+- The fixture test goes further than the graph edit: it encodes the snapshot with a stub encoder, answers "Which clinic stocks Cardionex?" before the update (Clinic B) and after it (Clinic C), and confirms "Where is Clinic B?" still returns "Rovaniemi". The encoder in the test is a stand-in — a dictionary lookup standing in for a real encoder — because the test is about the pipeline (update, encode, answer), not about a real model. What it proves is the adoption claim: the update changes what the system answers, and nothing else. It does not prove a real encoder behaves this way; run the same pipeline with your real encoder before you commit.
 - Report encoding resources separately from query resources, because
   the paper's reported GPU numbers cover query-time memory and the
   offline encoding cost is not in them. The encoding cost you measure

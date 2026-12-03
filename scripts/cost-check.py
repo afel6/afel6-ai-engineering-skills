@@ -38,9 +38,10 @@ Log format: a JSON list of rows, or {"rows": [...]}. Each row:
      "cached_input_tokens": N, "cost": C, "completed": true}
 cached_input_tokens is optional and defaults to 0. "completed" is
 optional and defaults to true: it says whether the invocation finished
-the task. A row that failed still cost money, so cost per completed
-task divides the total cost of every row by the number of completed
-rows. Prices are per 1,000 tokens; the default prices are the skill's
+the task, and it must be a boolean — null, the string "false", or a
+number is invalid and the row cannot be verified. A row that failed
+still cost money, so cost per completed task divides the total cost of
+every row by the number of completed rows. Prices are per 1,000 tokens; the default prices are the skill's
 worked-example rates (1 unit per 1k input, 3 per 1k output, cached
 input free), and the output always states which prices were used —
 never quote a cost without its prices.
@@ -63,10 +64,10 @@ Checks:
                    WARN when a saving exists but no step's inputs changed,
                    so it cannot be attributed
     COST-05  WARN  a row cannot be verified (missing fields, negative
-                   tokens, cached tokens above input tokens) — in a
-                   single-log audit the row is skipped and reported;
-                   in a savings comparison the skipped row blocks the
-                   verdict (see COST-04)
+                   tokens, cached tokens above input tokens, invalid
+                   'completed' value) — in a single-log audit the row
+                   is skipped and reported; in a savings comparison
+                   the skipped row blocks the verdict (see COST-04)
 
 A passing run means only that the arithmetic in these logs checks out
 against these prices. It does not prove the system is cheap, the saving
@@ -149,6 +150,16 @@ def recompute(row, prices, free_models):
     for field in ("task", "model", "input_tokens", "output_tokens", "cost"):
         if field not in row:
             problems.append(f"missing {field}")
+    if problems:
+        return None, problems
+    # Only a boolean true counts as completed. A missing field counts
+    # as completed, as in older logs — but null, the string "false" or
+    # "true", or a number is not a completion status at all: the row
+    # cannot be verified, so it is skipped and (in a comparison) blocks
+    # the savings verdict. Counting null or "false" as completed would
+    # inflate the denominator and fake a saving.
+    if "completed" in row and not isinstance(row["completed"], bool):
+        problems.append(f"invalid 'completed' value: {row['completed']!r} (must be true or false)")
     if problems:
         return None, problems
     try:
@@ -280,6 +291,10 @@ def aggregate(rows, prices, free_models):
 
     "completed" counts the rows where the invocation finished the task
     (a missing "completed" field counts as completed, as in older logs).
+    Only a boolean true counts: null, the string "false", or a number is
+    invalid and the row is skipped before it reaches this count (see
+    recompute), so the denominator can never be inflated by rows whose
+    completion status is not actually recorded.
     Cost per completed task divides the total cost of EVERY row — a
     failed invocation still cost money — by the number of completed
     rows. That is the number a saving is judged on: a cheaper total
@@ -301,7 +316,7 @@ def aggregate(rows, prices, free_models):
         if expected is None:
             continue
         rows_ok += 1
-        if row.get("completed", True) is not False:
+        if row.get("completed", True) is True:
             completed += 1
         total_cost += expected
         total_in += float(row["input_tokens"])

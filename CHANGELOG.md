@@ -5,6 +5,62 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.8.0 — 2026-12-03
+
+The fifth "make it 10" round: the grader's remaining fixes from the
+91.3/100 review (420/460 across all 23 skills; the original 22 at
+91.8/100, 404/440, up from 89.1/100; deterministic-agent-harness new
+at 16/20).
+
+The highest-priority items in this round: the atomic-commit requirement
+for deterministic-agent-harness (the base-version check, the live-state
+change, the snapshot, and the history entry must succeed as one
+recoverable operation; two approvals against the same base version and
+a restart midway through persistence must leave one accepted change
+with matching live state and history; inspection is enforced in the
+proposal handler using the inspected IDs and version; the harness's
+predicate and arithmetic syntax is distinguished from the standard
+RFC 6902 operations it compiles to), and one scoring rule for both
+memory systems (answer correctness, source coverage, and joint success,
+identically defined for the baseline and the memory model, so a correct
+answer missing one source receives the same scores in both arms).
+
+Checker fixes in this round: the hook audit matches the hook ID and
+the denial in one event, not across the whole log; the golden-set
+loader applies the same validation as the runs (invalid IDs fail
+instead of being skipped, duplicate normalised IDs fail instead of
+being overwritten); cost-check validates completion status before
+dividing — only a boolean true counts as a completed task, null and
+the string "false" do not; the strict security scan counts unreadable
+built JavaScript and CSS and directory traversal errors in its
+coverage verdict. deterministic-agent-harness is added to
+prompts/build-a-system.md with its selection rule, for an agent that
+proposes changes to live structured state.
+
+Ten more skill fixes: loop-engineering includes the unchanged harness
+as a candidate in every round, so the loop can keep it when every new
+candidate scores below it; mcp-code-mode tests that a privileged tool
+call through the code bridge receives the same authorization check as
+a direct call; parametric-knowledge extends the fixture test through
+encoding and the resulting answer — the update must change what the
+system answers, not only the graph — with a stub encoder the skill
+labels a stand-in, not a real model; product-ai-architecture preserves
+the tool responses the answer depended on and the generation settings
+(temperature, max tokens, seed where supported) alongside the trace;
+rag-patterns lets an incremental index update satisfy the freshness
+check when the new text is findable and the obsolete text is gone;
+rag-quality applies the same redaction or local-routing rule to the
+question itself, which can carry the same names or record numbers as
+the documents; real-world-testing reconciles the mobile-browser cases
+with the final selector — a web product users open on phones gets the
+incoming-call test in the mobile browser, a web product never used on
+phones skips it; ship-and-signal lets the intended audience determine
+the channel and timing instead of a mandatory same-week blog plus
+LinkedIn; structured-retrieval adds a cited-subsection fallback for a
+correct section that exceeds the context budget; vibe-code-safety adds
+a logout and password-change test that presents the old session token
+and asserts the system refuses it.
+
 ## 0.7.0 — 2026-12-03
 
 The fourth "make it 10" round: the grader's remaining fixes from the

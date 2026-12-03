@@ -74,48 +74,54 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
 - Run the baseline before you build anything: `python3
   scripts/memory-eval.py facts.jsonl`. It ranks every fact by keyword
   overlap with the question and takes the top facts. Its output is the
-  top facts joined together. A single-document question is scored on its
-  top-1 fact; a multi-document question scores only when BOTH supporting
-  documents are retrieved AND the expected answer appears in the joined
-  top-k output. A joined string that happens to contain the answer with
-  only one supporting document retrieved earns no credit — adjoining
-  strings are not evidence that either document supports the answer.
-  Record three separate numbers, each with its own denominator, on the
-  held-out split — never one pooled figure. Single-document answer
-  accuracy is correct single-document answers at top-1 over
-  single-document questions. Multi-document answer accuracy is correct
-  multi-document answers at top-k over multi-document questions. Source
-  coverage is the share of multi-document questions where both
-  supporting documents were retrieved, whether or not the answer
-  matched. Adding multi-document questions that fail at top-1 must
-  leave the single-document figure untouched: 3 correct answers on 4
-  single-document questions is 75%, and adding 6 multi-document
-  questions that fail at top-1 leaves it at 75% — if the number moves,
-  the denominators are pooled and the report is wrong. The script
-  measures the baseline only — it has no model and no memory, and it
-  does not pretend otherwise.
+  top facts joined together. Score every question, single- or
+  multi-document, on the same three results with the same definitions
+  — one rule for both systems, not a looser one for the memory model.
+  Answer correctness is the shared verbatim rule on the output: the
+  expected answer, normalised, appears verbatim in it. Source coverage
+  is every supporting document named by the question retrieved — both
+  documents for a multi-document question, the one document for a
+  single-document question that names one. Joint success is both
+  together. A joined string that happens to contain the answer with
+  only one supporting document retrieved earns answer credit, but no
+  coverage and no joint success — adjoining strings are not evidence
+  that either document supports the answer. The worked example: a
+  correct answer that cites only one of two supporting documents
+  scores answer correctness 1, source coverage 0, joint success 0 —
+  in BOTH arms of the comparison. A correct answer missing one source
+  must never score better for the memory model than for the baseline.
+  Record the three results separately, each with its own denominator,
+  for single- and multi-document questions separately, on the held-out
+  split — never one pooled figure. Adding multi-document questions
+  that fail at top-1 must leave the single-document figure untouched:
+  3 correct answers on 4 single-document questions is 75%, and adding
+  6 multi-document questions that fail at top-1 leaves it at 75% — if
+  the number moves, the denominators are pooled and the report is
+  wrong. The script measures the baseline only — it has no model and
+  no memory, and it does not pretend otherwise.
 - Run the memory-model variant on the same file and the same held-out
   split, with the language model frozen. Score it on the same frozen
-  questions with the same final-answer rule: a question is correct when
-  the expected answer, normalised to lowercase with punctuation stripped,
-  appears verbatim in the model's answer — one rule for both systems,
-  not a looser one for the memory model. A verbatim match alone is NOT
-  evidence that both sources support the answer: a model can repeat a
-  composite answer it memorised without combining anything. So the
-  memory model must also report source coverage the same way the
-  baseline does: for each multi-document question, name the supporting
-  documents it drew on, and report the share where both are named. A
-  correct answer without both documents cited counts as an answer, not
-  as coverage — report the two numbers separately, so a system that
-  answers well without showing its sources cannot look better than it
-  is.
+  questions with the same three results, defined exactly as for the
+  baseline: answer correctness is the expected answer, normalised to
+  lowercase with punctuation stripped, appearing verbatim in the
+  model's answer; source coverage is every supporting document named
+  by the question cited with the answer; joint success is both
+  together. A verbatim match alone is NOT evidence that both sources
+  support the answer: a model can repeat a composite answer it
+  memorised without combining anything. So for each question, report
+  all three: a correct answer that cites only one of two supporting
+  documents scores answer correctness 1, source coverage 0, joint
+  success 0 — the same scores the baseline gets for the same answer
+  with the same missing evidence. Report the three numbers separately,
+  so a system that answers well without showing its sources cannot
+  look better than it is.
 - The bar is whatever the baseline scores on the frozen set, on each
-  axis separately: its single-document answer accuracy, its
-  multi-document answer accuracy, and its source coverage. The memory
-  model must beat the baseline's answer accuracy on both axes on the
-  same frozen questions, and report its source coverage beside the
-  baseline's — if it answers better while covering fewer sources, the
-  memory advantage it claims is not demonstrated. That target is
+  axis separately — and the bar is joint success, not answer accuracy
+  alone. The memory model must beat the baseline's joint success on
+  both axes on the same frozen questions, and report all three results
+  beside the baseline's — if it answers better while covering fewer
+  sources, the memory advantage it claims is not demonstrated, because
+  joint success is the number that shows the memory advantage. That target is
   possible because the baseline's score is whatever it is — the
   questions were selected before the baseline ran and its misses stayed
   in — not 100% by construction. Report all three numbers, the set size

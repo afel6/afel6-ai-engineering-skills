@@ -363,5 +363,52 @@ class TestLopsidedRegressions(unittest.TestCase):
         self.assertIn("not enough evidence", out)
 
 
+class TestGoldenValidation(unittest.TestCase):
+    """The golden set gets the same validation as the two runs."""
+
+    def test_golden_duplicate_normalised_id_fails_loudly(self):
+        # 7 and "7" in the golden file are the same case twice — the
+        # old loader silently overwrote the earlier row.
+        base, cand = make_run(10, 0, 0, 0)
+        golden = "\n".join([
+            json.dumps({"id": 7, "expected": True}),
+            json.dumps({"id": "7", "expected": True}),
+            json.dumps({"id": "q003", "expected": True}),
+        ]) + "\n"
+        code, out, _ = run_eval({
+            "baseline.jsonl": base, "candidate.jsonl": cand,
+            "golden.jsonl": golden,
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("duplicate id", out)
+
+    def test_golden_invalid_id_fails_loudly_naming_the_row(self):
+        # A float id in the golden file is not an id — it must fail,
+        # naming the row, instead of being silently dropped.
+        base, cand = make_run(10, 0, 0, 0)
+        golden = "\n".join([
+            json.dumps({"id": "q001", "expected": True}),
+            json.dumps({"id": 7.5, "expected": True}),
+        ]) + "\n"
+        code, out, _ = run_eval({
+            "baseline.jsonl": base, "candidate.jsonl": cand,
+            "golden.jsonl": golden,
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("7.5", out)
+
+    def test_golden_valid_ids_still_pass(self):
+        # A golden file with only valid, unique ids changes nothing.
+        base, cand = make_run(10, 0, 0, 0)
+        golden = "\n".join(
+            json.dumps({"id": f"q{i:03d}", "expected": True}) for i in range(1, 11)
+        ) + "\n"
+        code, out, _ = run_eval({
+            "baseline.jsonl": base, "candidate.jsonl": cand,
+            "golden.jsonl": golden,
+        })
+        self.assertEqual(code, 0, out)
+
+
 if __name__ == "__main__":
     unittest.main()
