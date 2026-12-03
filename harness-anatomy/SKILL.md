@@ -19,7 +19,7 @@ The source for this skill is a paper called "Harness Engineering: Anatomy, Archi
 - Map orchestration, and ask how the harness plans, splits work, and coordinates steps or sub-agents.
 - Map safety, and ask what stops a bad action before it runs and what records it after.
 - Map extensions, and ask how a new skill, command, or integration plugs in without changing the core.
-- Score each subsystem as minimal or maximal, and record which parts are hand-rolled and which parts come from a library.
+- Score each subsystem as minimal, adequate, or maximal, and record which parts are hand-rolled and which parts come from a library.
 - Use the seven subsystems as the checklist for any harness audit, and write the findings under the same seven headings.
 
 ## Score with anchors, not by feel

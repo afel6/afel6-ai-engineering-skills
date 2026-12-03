@@ -30,7 +30,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 ## Keys and code
 
-- Limit every API key to your own domain or app ID, so a stolen key is useless elsewhere.
+- Restrict every API key to what the platform allows, and use a credential-specific alternative where domain restriction is not possible. A browser key that the provider can domain-restrict gets a domain or app restriction, so a stolen key is useless elsewhere. A server-side key cannot be domain-restricted, so restrict it by IP allowlisting instead, and give it the least privilege and a short rotation cycle. A mobile key cannot be domain-restricted either, so give it per-key scopes, a short expiry, and a separate key per environment, so a key leaked from one build cannot spend another environment's money. A key used from many origins gets a separate key per origin or per environment, each with only the scopes that origin needs. Record which restriction each key carries in the key list, and a key with no restriction recorded is a finding, not a default.
 
 - Run secret scanning on the repo, so a key that slips into a commit is caught.
 

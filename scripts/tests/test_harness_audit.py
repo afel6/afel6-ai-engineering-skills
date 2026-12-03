@@ -192,6 +192,45 @@ class TestHookEvidence(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
 
+    def test_log_naming_different_hook_not_credited(self):
+        # A denial about a hook that is not registered proves nothing
+        # about the registered one — the bare word 'hook' is not an ID.
+        files = dict(COMPLETE)
+        files[".claude/hooks.log"] = "2026-12-03T10:00:00Z OtherHook Bash denied: rm -rf /\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_result_naming_test_id_without_hook_id_not_credited(self):
+        # The result names the test that ran and shows a denial and a
+        # pass, but never says which hook it exercised.
+        files = dict(COMPLETE)
+        del files[".claude/hooks.log"]
+        files["tests/hooks-test-output.txt"] = (
+            "test_deny_hook (tests.test_hooks) ... ok\n"
+            "Bash denied: rm -rf /\n"
+            "Ran 1 test in 0.02s — OK\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+        self.assertIn("no recorded denial", out)
+
+    def test_log_and_result_naming_same_hook_credited(self):
+        # A denial log and a test result both naming the same registered
+        # hook ID, with matching outcomes, agree on the hook.
+        files = dict(COMPLETE)
+        files[".claude/hooks.log"] = "2026-12-03T10:00:00Z PreToolUse Bash denied: rm -rf /\n"
+        files["tests/hooks-test-output.txt"] = (
+            "test_deny_hook (tests.test_hooks) ... ok\n"
+            "PreToolUse hook denied: rm -rf /\n"
+            "Ran 1 test in 0.02s — OK\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
     def test_empty_hooks_key_is_not_registration(self):
         # "hooks": {} registers nothing.
         files = dict(COMPLETE)

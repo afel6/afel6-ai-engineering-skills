@@ -25,9 +25,13 @@ Before any savings verdict the script verifies BOTH logs row by row:
 it recomputes every row's cost from its token counts and prices in the
 before log and in the after log, and if any row's reported cost differs
 from its recomputation it fails the run and issues no savings verdict at
-all — a log that under-reports its bill cannot pass as a saving. The
-verdict itself is computed from recomputed costs, never from the costs
-the logs report.
+all — a log that under-reports its bill cannot pass as a saving. A row
+that cannot be verified at all — missing fields, non-numeric values,
+negative tokens — blocks the verdict the same way: the run reports
+incomplete coverage (how many rows were skipped and why) and withholds
+the savings verdict, because a saving judged on partial data is not a
+saving. The verdict itself is computed from recomputed costs, never
+from the costs the logs report.
 
 Log format: a JSON list of rows, or {"rows": [...]}. Each row:
     {"task": ..., "model": ..., "input_tokens": N, "output_tokens": N,
@@ -54,10 +58,15 @@ Checks:
                    cache share did; or a claimed saving method (--method)
                    is not supported by the data; or either log failed
                    verification, so no savings verdict is issued at all;
+                   or either log has unverifiable rows, so coverage is
+                   incomplete and the verdict is withheld;
                    WARN when a saving exists but no step's inputs changed,
                    so it cannot be attributed
     COST-05  WARN  a row cannot be verified (missing fields, negative
-                   tokens, cached tokens above input tokens)
+                   tokens, cached tokens above input tokens) — in a
+                   single-log audit the row is skipped and reported;
+                   in a savings comparison the skipped row blocks the
+                   verdict (see COST-04)
 
 A passing run means only that the arithmetic in these logs checks out
 against these prices. It does not prove the system is cheap, the saving
@@ -323,9 +332,12 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     FAILS and no savings verdict is issued at all. A second log that
     reports a lower bill on the same usage and the same prices is a
     discrepancy to flag, not a saving — the bill cannot fall when
-    nothing that determines it changed. The verdict below is then
-    computed from recomputed costs (see aggregate), never from the
-    costs the logs report.
+    nothing that determines it changed. A row that cannot be verified
+    at all blocks the verdict the same way: the run reports incomplete
+    coverage and withholds the verdict, because a saving judged on
+    partial data is not a saving. The verdict below is then computed
+    from recomputed costs (see aggregate), never from the costs the
+    logs report.
 
     The saving is judged on cost per successfully completed task, not
     on the raw totals. Two logs rarely cover the same volume of work,
@@ -341,13 +353,29 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     # Verify both logs first. check_rows recomputes every row and
     # flags COST-01 on any row whose stated cost is wrong; those
     # findings are returned as-is, so the discrepancy is visible with
-    # its file and row. Unverifiable rows stay warnings (COST-05) and
-    # do not block the verdict on their own — only a wrong cost does.
+    # its file and row. A row that cannot be verified at all — missing
+    # fields, non-numeric values, negative tokens — is reported as
+    # COST-05, and it blocks the verdict too: a saving judged on
+    # partial data is not a saving, so incomplete coverage means no
+    # savings verdict, whatever the remaining rows say.
     verify_findings = []
+    skipped_total = 0
+    skipped_detail = []
     for rows, path in ((before_rows, before_path), (after_rows, after_path)):
-        f, _, _, _, _ = check_rows(rows, path, prices, free_models, False)
+        f, _, _, _, skipped = check_rows(rows, path, prices, free_models, False)
         verify_findings.extend(f)
+        skipped_total += skipped
+        if skipped:
+            skipped_detail.append(f"{skipped} in {os.path.basename(path)}")
     findings.extend(verify_findings)
+    if skipped_total:
+        findings.append({
+            "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
+            "message": f"no savings verdict: incomplete coverage — {skipped_total} row(s) could not be verified ({'; '.join(skipped_detail)})",
+            "evidence": "the skipped rows are reported as COST-05 above",
+            "remediation": "fix the unverifiable rows (missing fields, non-numeric values, negative tokens) and re-run — a saving judged on partial data is not a saving",
+        })
+        return findings, None
     if any(f["severity"] == "FAIL" for f in verify_findings):
         findings.append({
             "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,

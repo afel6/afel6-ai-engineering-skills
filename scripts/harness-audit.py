@@ -27,9 +27,10 @@ Checks:
     HAR-06  MCP servers configured (.mcp.json or an mcpServers key)
     HAR-07  Settings present (a settings/permissions file)
     HAR-08  Hooks registered in settings AND a recorded denial tied to
-            the hook (a log entry showing the hook denied an action,
-            naming the hook, or a test result artifact showing the deny
-            test ran and passed — a bare test file does not count)
+            a registered hook ID (a log entry showing the hook denied an
+            action, naming the hook's ID, or a test result artifact
+            showing the deny test ran and passed, naming the test ID and
+            the hook ID it exercised — a bare test file does not count)
     HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
     HAR-10  Progress file present (PROGRESS.md, progress.md)
     HAR-11  Check script present (check*.sh/.py, or a test/check command)
@@ -53,7 +54,11 @@ directory can hold skills the agent never reads. A passing run means
 only that the pieces are present. Read them — presence is the floor,
 not the proof. A hook file that merely exists gets no credit: the audit
 credits enforcement only when the hook is registered in settings and
-there is a recorded denial tied to it. The script reads the record for
+there is a recorded denial tied to a registered hook ID. One record must
+match the hook ID, the test ID, and the outcome together — a denial
+about one hook and a pass about another prove nothing about either, and
+each record stands on its own, so two disagreeing records never combine
+into evidence for a hook neither names. The script reads the record for
 denial language, but it cannot prove the record is genuine — a
 fabricated log file passes, so deciding whether the denial really
 happened is still a human's job.
@@ -205,27 +210,55 @@ def _read_text_capped(path, limit=1_000_000):
         return ""
 
 
-def _names_hook(content, hook_names):
-    """True when the content names a hook: the word 'hook' or a registered hook name."""
+TEST_ID_RE = re.compile(r"\btest[_-][A-Za-z0-9_-]+\b", re.IGNORECASE)
+
+
+def _names_registered_hook(content, hook_names):
+    """Return the registered hook ID named in the content, else None.
+
+    The bare word 'hook' is not an ID: the record must name the hook it
+    is about, so a denial about one hook can never be credited to
+    another. Give each hook a distinct ID (for example 'deny-write-prod')
+    so the match is meaningful — a short generic ID matches too easily.
+    """
     low = content.lower()
-    if "hook" in low:
+    for name in hook_names:
+        if name and name.lower() in low:
+            return name
+    return None
+
+
+def _names_test(content, filename_low):
+    """True when the record names the test that ran: a test ID in the
+    content (for example test_deny_write) or a test-named file."""
+    if TEST_ID_RE.search(content):
         return True
-    return any(name.lower() in low for name in hook_names)
+    return "test" in filename_low
 
 
 def find_hook_evidence(root, hook_names=()):
-    """Return the rel path of a recorded denial tied to a hook, else None.
+    """Return the rel path of a recorded denial tied to a registered hook, else None.
 
-    A hook counts as enforced only with a recorded denial naming it:
-    (a) a hooks log whose content shows the hook denied an action, or
+    One record must match the hook ID, the test ID (for result artifacts),
+    and the outcome together:
+    (a) a hooks log whose content shows the hook denied an action AND
+        names the registered hook's ID;
     (b) a test RESULT artifact whose content shows the deny test ran and
-    passed. A bare test file with no evidence it ran does NOT count — a
-    suitably named test file is a plan, not a run.
+        passed AND names the test ID AND the registered hook ID it
+        exercised.
+    Each record stands on its own — a log about one hook and a result
+    about another never combine into evidence for a third. A bare test
+    file with no evidence it ran does NOT count, and a log with no denial
+    proves nothing. The bare word 'hook' is not an ID.
 
     The check still cannot prove the record is genuine: a fabricated log
     file passes. Reading the record and deciding whether it is real is
     still a human's job.
     """
+    # A settings file registers the hook — it is the claim, not the run
+    # record, so it can never be its own evidence (it names the hook ID
+    # and its deny script path contains the word 'deny').
+    SETTINGS_FILES = {".claude/settings.json", ".claude/settings.local.json", "settings.json"}
     for dirpath, dirnames, filenames in os.walk(root):
         depth = os.path.relpath(dirpath, root).count(os.sep)
         if depth > 3:
@@ -234,20 +267,25 @@ def find_hook_evidence(root, hook_names=()):
         for f in filenames:
             low = f.lower()
             stem, _, ext = low.rpartition(".")
+            if ext not in LOG_EXTS and ext not in RESULT_EXTS:
+                continue
             path = os.path.join(dirpath, f)
-            if "hook" not in low:
+            if os.path.relpath(path, root).replace(os.sep, "/") in SETTINGS_FILES:
                 continue
             if os.path.getsize(path) == 0:
                 continue
             content = _read_text_capped(path)
             if not content:
                 continue
-            # (a) a hooks log showing the hook denied an action, naming the hook
-            if ext in LOG_EXTS and DENIAL_RE.search(content) and _names_hook(content, hook_names):
+            hook_id = _names_registered_hook(content, hook_names)
+            if hook_id is None:
+                continue
+            # (a) a hooks log showing the hook denied an action, naming the hook ID
+            if ext in LOG_EXTS and DENIAL_RE.search(content):
                 return os.path.relpath(path, root)
-            # (b) a test result artifact showing the deny test ran and passed
+            # (b) a test result artifact: test ID + hook ID + denial + pass, in one record
             if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
-                if DENIAL_RE.search(content) and PASS_RE.search(content):
+                if DENIAL_RE.search(content) and PASS_RE.search(content) and _names_test(content, low):
                     return os.path.relpath(path, root)
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return None
@@ -438,10 +476,13 @@ def audit(root):
 
     # HAR-08: hooks (safety pillar — FAIL if missing)
     # A hook counts only when it is registered in settings AND there is a
-    # recorded denial tied to it: a log entry showing the hook denied an
-    # action, naming the hook, or a test result artifact showing the deny
-    # test ran and passed. A bare test file with no evidence it ran does
-    # not count. A hook file that merely exists gets no credit.
+    # recorded denial tied to a registered hook ID: a log entry showing
+    # the hook denied an action, naming the hook's ID, or a test result
+    # artifact showing the deny test ran and passed, naming the test ID
+    # and the hook ID it exercised — one record must match the hook ID,
+    # the test ID, and the outcome together. A bare test file with no
+    # evidence it ran does not count. A hook file that merely exists gets
+    # no credit.
     hook_files = find_md_files(root, "hooks")
     hook_scripts = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -471,12 +512,12 @@ def audit(root):
     evidence = find_hook_evidence(root, hook_names)
     if hooks_registered and evidence:
         add("HAR-08", "PASS", evidence,
-            f"hooks registered in {hooks_registered} with a recorded denial tied to the hook ({evidence})",
+            f"hooks registered in {hooks_registered} with a recorded denial tied to a registered hook ID ({evidence})",
             "keep the run record — a hook with no recorded denial behind it gets no credit next time")
     elif hooks_registered:
         add("HAR-08", "FAIL", hooks_registered,
-            "hooks are registered in settings but no recorded denial tied to the hook — a log entry showing the hook denied an action, or a test result artifact showing the deny test ran and passed",
-            "trigger a denial and keep the log (for example .claude/hooks.log), or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
+            "hooks are registered in settings but no recorded denial tied to a registered hook ID — a log entry naming the hook ID and its denial, or a test result naming the test ID, the hook ID, and the outcome in one record",
+            "trigger a denial and keep the log (for example .claude/hooks.log), naming the hook ID in the record, or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
     elif hook_files or hook_scripts:
         where = (hook_files or hook_scripts)[0]
         add("HAR-08", "FAIL", where,

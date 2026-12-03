@@ -23,7 +23,7 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 
 - Prefer structure aware retrieval for long structured documents, such as books, filings, manuals and reports, where headings already mark the ideas.
 - Prefer it when the question needs a whole section rather than a fragment, for example a chapter summary, a policy explanation or a procedure.
-- Prefer it when flat retrieval keeps failing with "lost in the middle" symptoms, such as good passages ranked low or ignored because they sit deep in the context.
+- Prefer it when flat retrieval keeps failing with "lost in the middle" symptoms, and split that symptom into its two failure modes before choosing a fix, because they need different tests and different fixes. Poor retrieval rank means the evidence was never retrieved: test the passage's rank in the returned list, and fix it by improving retrieval — better chunking, a section tree, or a reranker. A model overlooking evidence already in context means the passage WAS retrieved and the answer ignored it: test it by placing the passage in the context and confirming the answer uses it, and fix it by improving the prompt or the answer step, not the retriever. A rank test cannot catch an in-context miss, and a prompt fix cannot rescue a passage that was never retrieved.
 - Prefer it when the user needs explainable retrieval, where the answer must show which section it came from and why that section was chosen.
 - Prefer it when the document set is stable enough to parse once, so the section tree can be built at ingestion time and reused for every query.
 - Check that the documents actually have reliable headings before committing to this approach, because the whole method rests on the structure being real.

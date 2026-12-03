@@ -287,5 +287,48 @@ class TestNoEvidence(unittest.TestCase):
         self.assertNotIn(self.PRIVATE_NAME, out)
 
 
+class TestStrictCoverage(unittest.TestCase):
+    """--strict and unreadable files: a scan that could not read some
+    files cannot vouch for them, so the release verdict is withheld.
+
+    The unreadable file is a dangling symlink: chmod 0 does not stop
+    root, but open() on a link with no target raises, which is exactly
+    what the checker counts as unreadable.
+    """
+
+    def test_strict_fails_on_unreadable_file(self):
+        code, out = run_check_with_broken_link(args=["--strict"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("INCOMPLETE", out)
+        self.assertIn("WITHHELD", out)
+
+    def test_non_strict_warns_but_passes(self):
+        # The default keeps working: warn, report the gap, exit 0.
+        code, out = run_check_with_broken_link()
+        self.assertEqual(code, 0, out)
+        self.assertIn("INCOMPLETE", out)
+        self.assertNotIn("WITHHELD", out)
+
+    def test_strict_json_fails_on_unreadable_file(self):
+        code, out = run_check_with_broken_link(args=["--strict", "--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(data["unreadable_files"], 1)
+
+
+def run_check_with_broken_link(args=None):
+    """Create a clean app plus one code file that cannot be read, run the
+    check, return (code, out)."""
+    with tempfile.TemporaryDirectory() as root:
+        src = os.path.join(root, "src")
+        os.makedirs(src)
+        with open(os.path.join(src, "app.js"), "w") as f:
+            f.write("console.log('hello');\n")
+        os.symlink("missing-target.js", os.path.join(src, "broken.js"))
+        cmd = [sys.executable, SCRIPT, root] + (args or [])
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        return proc.returncode, proc.stdout
+
+
 if __name__ == "__main__":
     unittest.main()

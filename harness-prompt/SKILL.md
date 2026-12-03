@@ -14,10 +14,17 @@ The template comes from a research note the user saved, titled "Research Note - 
 ## Set the goal and the role
 
 - State the goal in the harness: complete the task inside a harness, not one long chat, where the harness is the plan, the context, the tools, the checks and the rules around the model.
-- Leave three things at the end: a usable result, a verification report and an updated CLAUDE.md.
+- Leave three things at the end of a build: a usable result, a verification report and an updated CLAUDE.md. A read-only review leaves the review report and checks.md instead — see the assignment section below.
 - Stop when every check passes or the agreed limit is reached, and say which of the two stopped the run.
 - Act as the lead that builds, runs and maintains the harness, not as a worker that only writes code.
 - Plan and merge the work yourself, give bounded work to subagents, and record every decision that changes the harness.
+
+## Make the outputs depend on the assignment
+
+- A build and a read-only review are different assignments with different outputs, and the harness must not force review work through build steps.
+- For a build, the outputs are a usable result, a verification report and an updated CLAUDE.md; the plan approval step applies, and the deliverables are the output, plan.md, checks.md, progress.md and the CLAUDE.md diff.
+- For a read-only review, there is nothing to edit, so there is no plan approval step and no plan.md and no CLAUDE.md change. The deliverables are the review report — findings with file and line and the check each one failed — plus checks.md and progress.md. A lesson from a review still runs the permanence test in Layer 6 before it becomes a rule, and a one-off review fix stays in the session notes.
+- Decide the assignment type when you fill in the inputs, write it down beside {TASK}, and let it choose which outputs the run must produce. Do not demand a build output from a review, and do not skip the plan approval step on a build.
 
 ## Follow the principles
 
@@ -32,7 +39,7 @@ The template comes from a research note the user saved, titled "Research Note - 
 - Name the files each step reads and the files each step writes, so no step works blind.
 - Mark the steps that can run in parallel, and keep dependent steps in order.
 - Write the checks before the work, not after, so the work is judged against checks that were not shaped to fit it.
-- Save the plan to plan.md and pause for approval before running it.
+- Save the plan to plan.md and pause for approval before running it — for a build. A read-only review has no plan approval step and no plan.md, because nothing will be edited.
 
 ## Layer 2: context
 
@@ -79,7 +86,7 @@ The template comes from a research note the user saved, titled "Research Note - 
 - Write a completion checklist from the checks before execution starts, and give each item an observable piece of evidence it must point to.
 - Confirm every output exists and can be opened at its stated path.
 - Confirm every check ran against the saved version, and that failures are fixed or explicitly reported.
-- Confirm CLAUDE.md holds every rule from this run that passed the permanence test, and that one-off fixes stayed in progress.md instead.
+- Confirm CLAUDE.md holds every rule from this run that passed the permanence test, and that one-off fixes stayed in progress.md instead — for a build; a read-only review produces no CLAUDE.md change.
 - Return a partial status with the exact steps left when a limit or a blocker stops the run, instead of presenting it as finished.
 
 ## Run the execution loop
@@ -98,7 +105,7 @@ The template comes from a research note the user saved, titled "Research Note - 
 
 ## Deliver and reuse
 
-- Return the output, plan.md, checks.md, progress.md and the CLAUDE.md diff at the end of the run.
+- Return the output, plan.md, checks.md, progress.md and the CLAUDE.md diff at the end of a build run. For a read-only review, return the review report, checks.md and progress.md instead — no plan.md and no CLAUDE.md diff.
 - State what was checked and what remains unresolved, in the same delivery.
 - Save the harness as a reusable template after review, so the next run starts from this one instead of from scratch.
 - Report measured usage only when it is available, and never infer savings from the prompt itself.
@@ -110,7 +117,9 @@ HARNESS PROMPT
 
 Goal: complete {TASK} inside a harness, not one long chat. The harness is the
 plan, the context, the tools, the checks and the rules around the model. Leave
-a usable result, a verification report and an updated CLAUDE.md. Stop when
+a usable result, a verification report and an updated CLAUDE.md. For a
+read-only review, leave the review report and checks.md instead: no plan
+approval step, no plan.md, no CLAUDE.md change. Stop when
 every check passes or the agreed limit is reached.
 
 Role: act as the lead that builds, runs and maintains the harness. Read the
@@ -132,7 +141,8 @@ outcome, ask one focused question.
 Layer 1 plan: enter plan mode before any edit. Write the plan as steps with
 one output and one check each. Name the files each step reads and writes.
 Mark steps that can run in parallel. Write the checks before the work, not
-after. Save the plan to plan.md and pause for approval.
+after. Save the plan to plan.md and pause for approval (build only; a
+read-only review skips this step).
 
 Layer 2 context: load only the context each step needs. Read CLAUDE.md and
 the files named in the step. Pass subagents the step, its inputs and its
@@ -169,7 +179,8 @@ Layer 7 completion: before execution, write a completion checklist from the
 checks. Each item must point to observable evidence. Every output exists
 and can be opened. Every check ran against the saved version. Failures are
 fixed or explicitly reported. CLAUDE.md holds every rule from this run that
-passed the permanence test, and one-off fixes stayed in progress.md.
+passed the permanence test, and one-off fixes stayed in progress.md (build
+only; a read-only review produces no CLAUDE.md change).
 If a limit or blocker stops the run, return a partial status with the exact
 steps left.
 
@@ -187,7 +198,8 @@ resumption, read CLAUDE.md, plan.md and progress.md first, then continue
 from the recorded next step.
 
 Delivery: return the output, plan.md, checks.md, progress.md and the
-CLAUDE.md diff. State what was checked and what remains unresolved. Save
+CLAUDE.md diff. For a read-only review return the review report, checks.md
+and progress.md instead. State what was checked and what remains unresolved. Save
 the harness as a reusable template after review. Report measured usage only
 when available, and do not infer savings from the prompt.
 ```

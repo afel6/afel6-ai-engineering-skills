@@ -5,6 +5,68 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.7.0 — 2026-12-03
+
+The fourth "make it 10" round: the grader's remaining fixes from the
+89.1/100 review (up from 85.7/100, 392/440 across the 22 skills graded
+then — the 23rd skill, deterministic-agent-harness, was added after
+that grade and was not part of it).
+
+agent-harness-safety and agent-production now earn 20/20. memory-as-model
+recovered 12 → 14: questions are frozen before the baseline is measured
+and baseline failures are retained, and the comparison now reports
+single-document answer accuracy, multi-document answer accuracy, and
+source coverage as separate denominators, with the same answer rule
+applied to both systems. product-ai-architecture fell one point: its
+replay procedure promised an exact answer from a trace that omits the
+question — the fix requires the question, or an authorized test fixture
+preserving it, demonstrated with two different questions over the same
+passages ("When is it due?" vs "How much is due?") and stating what the
+operator can verify in each case. `deterministic-agent-harness` was also
+rewritten in this round to be fully general: the worked example is now a
+fictional bookstore instead of the source repo's demo store, and no
+sentence in the skill names or describes that repo — its role as the
+pattern's inspiration is credited in SOURCES.md instead, where
+attribution belongs.
+
+Checker fixes in this round: eval-check.py validates numeric IDs by
+normalising them instead of silently dropping mixed-ID cases, and the
+lopsided-regression rule fails a candidate with eight regressions and
+one gain instead of warning under the small-sample rule; cost-check.py
+withholds the savings verdict when rows were skipped and reports the
+incomplete coverage; harness-audit.py matches the hook ID, the test ID
+and the outcome in one result, so denial and pass wording must describe
+the same registered hook; audit-vibecode.py and airgap-check.py fail
+in strict mode when files could not be read, so incomplete coverage
+affects the release verdict. The parametric-knowledge counting error is
+fixed with a reproducible fixture: replacing one of eight original
+triples leaves seven unchanged.
+
+Ten more skill fixes: agent-harness-safety gains the simultaneous-use
+stress case — two parallel uses of one approval, only one honoured;
+agent-production gains the overlapping-retry idempotency case — a retry
+sent while the first request is still in flight must still produce
+exactly one effect downstream; air-gapped-deployment gains a runtime
+test of all four flag-and-consent combinations, only flag-on plus
+consent-given may fall back; launch-security-checklist replaces the
+blanket domain-restriction instruction with credential-specific
+alternatives (IP allowlisting for server keys, per-key scopes and short
+expiry for mobile keys, separate keys per environment or origin);
+rag-patterns distinguishes formatting variants (X-117 is X117) from a
+different valid identifier (X118 is never normalised into X117);
+rag-quality states the local-first boundary field by field, with a
+destination and a redaction rule for each; real-world-testing gains
+mobile-browser interruption cases (incoming call during a save, tab
+closed mid-checkout, network drop on mobile data); ship-and-signal
+applies the same scope judgement to the demo's citation requirement —
+a result with no citations to show marks it not applicable with a
+reason, never fake citations; structured-retrieval separates poor
+retrieval rank from a model overlooking evidence already in context,
+with its own test and fix for each; vibe-code-safety brings the opening
+ban in line with the later guidance — secret keys never ship in a
+client, publishable identifiers may, with the rule for telling them
+apart.
+
 ## 0.6.0 — 2026-12-03
 
 New skill, the 23rd: `deterministic-agent-harness`, built from the public

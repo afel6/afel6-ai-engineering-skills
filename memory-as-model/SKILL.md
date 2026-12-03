@@ -80,27 +80,48 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   top-k output. A joined string that happens to contain the answer with
   only one supporting document retrieved earns no credit — adjoining
   strings are not evidence that either document supports the answer.
-  Record the top-1 accuracy and the multi-document accuracy on the
-  held-out split. The script measures the baseline
-  only — it has no model and no memory, and it does not pretend otherwise.
+  Record three separate numbers, each with its own denominator, on the
+  held-out split — never one pooled figure. Single-document answer
+  accuracy is correct single-document answers at top-1 over
+  single-document questions. Multi-document answer accuracy is correct
+  multi-document answers at top-k over multi-document questions. Source
+  coverage is the share of multi-document questions where both
+  supporting documents were retrieved, whether or not the answer
+  matched. Adding multi-document questions that fail at top-1 must
+  leave the single-document figure untouched: 3 correct answers on 4
+  single-document questions is 75%, and adding 6 multi-document
+  questions that fail at top-1 leaves it at 75% — if the number moves,
+  the denominators are pooled and the report is wrong. The script
+  measures the baseline only — it has no model and no memory, and it
+  does not pretend otherwise.
 - Run the memory-model variant on the same file and the same held-out
   split, with the language model frozen. Score it on the same frozen
   questions with the same final-answer rule: a question is correct when
   the expected answer, normalised to lowercase with punctuation stripped,
-  appears verbatim in the model's answer. Because the expected answer is
-  built from both supporting facts, a verbatim match is the evidence that
-  both sources support it — the same evidence the baseline must show by
-  retrieving both documents.
-- The bar is whatever the baseline scores on the frozen set: its top-1
-  accuracy on single-document questions and its multi-document accuracy
-  (both sources retrieved and the answer matched) on multi-document
-  questions. The memory model must beat both on the same frozen
-  questions. That target is possible because the baseline's score is
-  whatever it is — the questions were selected before the baseline ran
-  and its misses stayed in — not 100% by construction. Report both
-  numbers, the set size and the commit, side by side. If it cannot beat
-  a keyword baseline, it has not earned its place — fix the memory model
-  or drop it, and say which.
+  appears verbatim in the model's answer — one rule for both systems,
+  not a looser one for the memory model. A verbatim match alone is NOT
+  evidence that both sources support the answer: a model can repeat a
+  composite answer it memorised without combining anything. So the
+  memory model must also report source coverage the same way the
+  baseline does: for each multi-document question, name the supporting
+  documents it drew on, and report the share where both are named. A
+  correct answer without both documents cited counts as an answer, not
+  as coverage — report the two numbers separately, so a system that
+  answers well without showing its sources cannot look better than it
+  is.
+- The bar is whatever the baseline scores on the frozen set, on each
+  axis separately: its single-document answer accuracy, its
+  multi-document answer accuracy, and its source coverage. The memory
+  model must beat the baseline's answer accuracy on both axes on the
+  same frozen questions, and report its source coverage beside the
+  baseline's — if it answers better while covering fewer sources, the
+  memory advantage it claims is not demonstrated. That target is
+  possible because the baseline's score is whatever it is — the
+  questions were selected before the baseline ran and its misses stayed
+  in — not 100% by construction. Report all three numbers, the set size
+  and the commit, side by side. If it cannot beat a keyword baseline, it
+  has not earned its place — fix the memory model or drop it, and say
+  which.
 - Worked example, invented and fictional: a small clinic fact set with
   two documents. The prescriptions document holds one fact: "Dr. Amara
   prescribed Cardionex." The clinics document holds two facts: "Clinic B

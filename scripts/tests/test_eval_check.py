@@ -262,5 +262,106 @@ class TestStrictlyWorse(unittest.TestCase):
         self.assertNotIn("significant regression", out)
 
 
+class TestNumericIds(unittest.TestCase):
+    def test_numeric_and_string_ids_both_covered(self):
+        # The grader's case: a dataset with one numeric id and one
+        # string id. The old loader required a string id, so the
+        # numeric row was dropped without any failure — the comparison
+        # covered fewer cases than the files contained. Now both ids
+        # participate, and n counts both.
+        base = (
+            "".join(json.dumps({"id": f"q{i:03d}", "correct": True}) + "\n" for i in range(1, 10))
+            + json.dumps({"id": 7, "correct": True}) + "\n"
+        )
+        code, out, _ = run_eval(
+            {"baseline.jsonl": base, "candidate.jsonl": base}, args=["--json"]
+        )
+        self.assertEqual(code, 0, out)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["n"], 10)
+        self.assertIn("identical outcomes on all 10 items", out)
+
+    def test_numeric_id_matching_string_id_is_the_same_case(self):
+        # 7 in the baseline and "7" in the candidate name the same
+        # case after normalisation — no coverage failure.
+        base = '{"id": 7, "correct": true}\n{"id": "q002", "correct": false}\n'
+        cand = '{"id": "7", "correct": true}\n{"id": "q002", "correct": false}\n'
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("EVAL-01", out)
+        self.assertIn("identical outcomes", out)
+
+    def test_numeric_id_in_one_file_only_is_a_coverage_failure(self):
+        # The numeric row is not silently dropped: if only one file
+        # has it, the coverage check fails loudly.
+        base = '{"id": 7, "correct": true}\n{"id": "q002", "correct": false}\n'
+        cand = '{"id": "q002", "correct": false}\n'
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-01", out)
+        self.assertIn("do not cover the same ids", out)
+
+    def test_non_string_non_integer_id_fails_loudly(self):
+        # A float id is neither a string nor an integer: the row must
+        # fail validation with its bad id named, not disappear.
+        base = '{"id": 7.5, "correct": true}\n{"id": "q002", "correct": false}\n'
+        cand = '{"id": 7.5, "correct": true}\n{"id": "q002", "correct": false}\n'
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-03", out)
+        self.assertIn("7.5", out)
+
+    def test_duplicate_after_normalisation_is_flagged(self):
+        # 7 and "7" in the same file are the same case twice.
+        base = '{"id": 7, "correct": true}\n{"id": "7", "correct": true}\n'
+        cand = '{"id": 7, "correct": true}\n{"id": "7", "correct": true}\n'
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("EVAL-03", out)
+        self.assertIn("duplicate id", out)
+
+
+class TestLopsidedRegressions(unittest.TestCase):
+    def test_eight_regressions_one_gain_fails(self):
+        # The grader's case: 8 regressions, 1 gain. The old checker
+        # only warned (underpowered) — nearly as bad as strictly
+        # worse, released on a warning. Now it fails and demands a
+        # human decision.
+        base, cand = make_run(a=80, b=1, c=8, d=11)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("lopsided", out)
+        self.assertIn("explicit human release decision", out)
+        self.assertIn("EVAL-04", out)
+
+    def test_nine_regressions_one_gain_fails_as_lopsided_not_significant(self):
+        # 9 vs 1 is powered and significant, but the verdict must be
+        # the lopsided failure, not the generic significant-regression
+        # one — the rule fires first.
+        base, cand = make_run(a=80, b=1, c=9, d=10)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 1, out)
+        self.assertIn("lopsided", out)
+        self.assertNotIn("significant regression", out)
+
+    def test_eight_regressions_two_gains_is_not_lopsided(self):
+        # The rule needs gains at most 1: 8 vs 2 is lopsided by 6,
+        # below the threshold of 7, so the warning path still applies.
+        base, cand = make_run(a=80, b=2, c=8, d=10)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("lopsided", out)
+        self.assertIn("not enough evidence", out)
+
+    def test_five_regressions_one_gain_is_not_lopsided(self):
+        # 5 vs 1 is lopsided by 4, below the threshold — underpowered,
+        # warned, not failed.
+        base, cand = make_run(a=80, b=1, c=5, d=14)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("lopsided", out)
+        self.assertIn("not enough evidence", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -166,6 +166,19 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   `vibecode-security`, as cited in the video. Status: **as cited in the
   skill — not independently verified** — no arXiv ID is quoted.
 
+## Public repositories
+
+- **Khadoom agent harness** — https://github.com/ahmedharib/khadoom-agent-harness
+  (commit bfbefdb), a TypeScript store-agent harness by Ahmed Harib. The
+  pattern behind `deterministic-agent-harness` was learned from reading
+  this repo's code (RFC 6902 patches, Zod validation with self-correction,
+  reversible staging, human approval, immutable high-water-mark versions);
+  the skill itself is written in general terms with a fictional worked
+  example and copies no code from the repo. The repo carries no licence.
+  Status: read and verified in the code for the design parameters the
+  skill states; no performance numbers are quoted from it, because the
+  repo commits no eval results.
+
 ## Own-project evidence
 
 These are the author's own measured results, used as worked examples. Copy

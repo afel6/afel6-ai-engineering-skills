@@ -62,7 +62,7 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
 - The update changes one triple: (Clinic B, stocks, Cardionex) is
   removed and (Clinic C, stocks, Cardionex) is added. What is
   re-encoded is only the two changed triples' entries. What is left
-  alone is the other six triples, which are not re-encoded and not
+  alone is the other seven triples, which are not re-encoded and not
   re-read. What the update cost, in this fictional trial, is under a
   second, a fraction of the original encoding, because the work scales
   with the change and not with the graph.
@@ -71,6 +71,7 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
   query latency as before. A second question about an unchanged triple,
   "Where is Clinic B?", still returns "Rovaniemi", which is the check
   that the update did not disturb what it should not have touched.
+- Run the trial yourself from the reproducible fixture: parametric-knowledge/trial-fixture.json holds the eight triples and the update, and scripts/tests/test_parametric_fixture.py applies the update and asserts seven triples unchanged, one replaced, and the new triple present. Run it with `python3 -m unittest discover -s scripts/tests` from the repo root. If the fixture and the skill ever disagree, the fixture is the record — fix the skill, not the fixture.
 - Report encoding resources separately from query resources, because
   the paper's reported GPU numbers cover query-time memory and the
   offline encoding cost is not in them. The encoding cost you measure

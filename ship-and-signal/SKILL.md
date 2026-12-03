@@ -81,7 +81,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Turn the project into an interview story
 
-- Record a two minute demo that shows the system working on a real input, with the answer and its citations visible.
+- Record a two minute demo that shows the system working on a real input, with the answer and its citations visible — where the result has citations to show. A result with no retrieved sources, such as a single-user tool's computed answer, has no citations to show: mark the citation requirement not applicable with the reason written down, instead of adding fake citations to satisfy the demo. The same scope judgement that marks retrieval, tool and tenant checks not applicable for a single-user project applies to the demo's citations.
 - Prepare one real failure to tell, naming the stage that caused it, what changed and how much the test results improved.
 - Put the measured improvement on the resume with the metric, the set size and the date beside it, and never as a bare percentage.
 - Rehearse the story out loud before the interview, using the same numbers that are committed in the repo.

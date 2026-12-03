@@ -17,7 +17,9 @@ Usage:
     python3 airgap-check.py /path/to/your/app --no-evidence   # findings without excerpts
 
 Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run. Standard library only.
+With --strict, any warning also fails the run, and so does any file the
+scan could not read — a scan with incomplete coverage cannot vouch for
+what it never saw, so the release verdict is withheld. Standard library only.
 
 Checks:
     AIR-01  FAIL  outbound call to a known hosted-model/API host,
@@ -512,7 +514,7 @@ def main(argv=None):
             "findings": findings,
         }
         print(json.dumps(out, indent=2))
-        return 1 if failed or (args.strict and warned) else 0
+        return 1 if failed or (args.strict and warned) or (args.strict and stats["unreadable_files"]) else 0
 
     print(f"airgap check — {root}")
     if allow_hosts:
@@ -531,10 +533,12 @@ def main(argv=None):
     print(f"{failed} failed, {warned} warnings.")
     if stats["unreadable_files"]:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
+    if args.strict and stats["unreadable_files"]:
+        print(f"WITHHELD — the release verdict is withheld: {stats['unreadable_files']} file(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
     print("A clean result means only that no outbound calls were found by these patterns.")
     print("It does NOT mean this system is air-gapped — run the network-off test and")
     print("read the egress logs, as the air-gapped-deployment skill says.")
-    if failed or (args.strict and warned):
+    if failed or (args.strict and warned) or (args.strict and stats["unreadable_files"]):
         return 1
     return 0
 

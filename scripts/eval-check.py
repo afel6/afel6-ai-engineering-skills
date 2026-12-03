@@ -18,6 +18,11 @@ Usage:
 Input format (one JSON object per line):
     {"id": "q-001", "correct": true}
 
+Case ids may be strings or integers: a numeric id is a legitimate case
+identifier, normalised to a string, so 7 and "7" name the same case.
+A row whose id is missing, empty, or neither a string nor an integer
+fails loudly — no case is ever dropped silently from the comparison.
+
 The two files must cover the same items. Each row is one paired outcome:
 baseline correct or not, candidate correct or not. The script computes
 accuracy for each run, runs a McNemar test on the paired outcomes, and
@@ -25,9 +30,10 @@ reports a Newcombe (1998) method 10 confidence interval for the
 accuracy difference.
 
 Exit code 0 means no failing check; 1 means at least one check failed
-(bad data, a significant regression, or a candidate that regresses on
-cases and improves on none). With --strict, warnings also fail.
-Standard library only.
+(bad data, a significant regression, a candidate that regresses on
+cases and improves on none, or a candidate whose regressions
+outnumber its gains by at least 7 with at most one gain). With
+--strict, warnings also fail the run. Standard library only.
 
 Statistics, kept honest and simple:
 - McNemar chi-square with 1 degree of freedom on the discordant pairs:
@@ -56,6 +62,10 @@ Statistics, kept honest and simple:
   worse on the sampled cases: it fails the run whatever the p-value
   says, because releasing it would be a decision made by silence —
   a human must decide explicitly whether the regressions are acceptable.
+  The same applies to a lopsided candidate: regressions outnumbering
+  gains by at least 7, with at most one gain (eight regressions
+  against one gain, for example), fails the run the same way — nearly
+  as bad as strictly worse is not a warning.
 
 A passing run means only that the implemented checks passed. It is not
 proof the system is good, and a non-significant result is not proof the
@@ -207,10 +217,30 @@ def read_jsonl(path):
     return rows, problems
 
 
+def normalise_id(rid):
+    """Normalise a case id to the string the comparison uses.
+
+    String ids are used as-is; integer ids are converted, so 7 and
+    "7" name the same case and a numeric id is a legitimate case
+    identifier, never silently dropped. Anything else — a boolean, a
+    float, a list — is not an id and returns None, so the caller fails
+    the row loudly instead of losing it quietly.
+    """
+    if isinstance(rid, bool):
+        return None
+    if isinstance(rid, str):
+        return rid
+    if isinstance(rid, int):
+        return str(rid)
+    return None
+
+
 def validate_rows(rows, filename):
     """Check each row has an id and a boolean correct. Returns problems.
 
     Each problem is (line_no, message). Also flags duplicate ids.
+    Ids are compared after normalisation, so 7 and "7" in the same
+    file are the same case twice, not two different cases.
     """
     problems = []
     seen = {}
@@ -219,14 +249,18 @@ def validate_rows(rows, filename):
         if rid is None or rid == "":
             problems.append((line_no, "row has no id"))
             continue
-        if rid in seen:
-            problems.append((line_no, f"duplicate id {rid!r} (first seen on line {seen[rid]})"))
+        nid = normalise_id(rid)
+        if nid is None:
+            problems.append((line_no, f"row has an id that is not a string or an integer: {rid!r}"))
             continue
-        seen[rid] = line_no
+        if nid in seen:
+            problems.append((line_no, f"duplicate id {nid!r} (first seen on line {seen[nid]})"))
+            continue
+        seen[nid] = line_no
         if "correct" not in obj:
-            problems.append((line_no, f"row {rid!r} has no 'correct' field"))
+            problems.append((line_no, f"row {nid!r} has no 'correct' field"))
         elif not isinstance(obj["correct"], bool):
-            problems.append((line_no, f"row {rid!r} has a non-boolean 'correct' value: {obj['correct']!r}"))
+            problems.append((line_no, f"row {nid!r} has a non-boolean 'correct' value: {obj['correct']!r}"))
     return problems
 
 
@@ -262,8 +296,9 @@ def load_run(path, label):
     ]
     outcomes = {}
     for _, obj in rows:
-        if isinstance(obj.get("id"), str) and isinstance(obj.get("correct"), bool):
-            outcomes[obj["id"]] = obj["correct"]
+        nid = normalise_id(obj.get("id"))
+        if nid is not None and isinstance(obj.get("correct"), bool):
+            outcomes[nid] = obj["correct"]
     return outcomes, problems
 
 
@@ -413,6 +448,23 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "message": f"strictly worse: the candidate regresses on {c} cases and improves on none — an explicit human release decision is required",
             "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, b={b} improvements, c={c} regressions, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
             "remediation": "Do not merge or release on this evidence. A human must decide explicitly whether these regressions are acceptable — the checker will not pass a candidate that is worse on every discordant case.",
+        })
+    elif c - b >= 7 and b <= 1:
+        # Lopsided: the candidate regresses far more often than it
+        # improves. Eight regressions against one gain is nearly as
+        # bad as strictly worse, and the small-sample rule must not
+        # turn it into a warning. The threshold is stated plainly:
+        # regressions outnumber gains by at least 7, with at most one
+        # gain. A human must decide explicitly whether these
+        # regressions are acceptable.
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "FAIL",
+            "file": "comparison",
+            "line": 0,
+            "message": f"lopsided: the candidate regresses on {c} cases and improves on only {b} — an explicit human release decision is required",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, b={b} improvements, c={c} regressions, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
+            "remediation": "Do not merge or release on this evidence. A human must decide explicitly whether these regressions are acceptable — the checker will not pass a candidate that regresses on nearly every discordant case.",
         })
     elif b + c < 10:
         findings.append({
@@ -678,8 +730,9 @@ def main(argv=None):
             })
         golden = {}
         for _, obj in gold_rows:
-            if isinstance(obj.get("id"), str):
-                golden[obj["id"]] = obj
+            nid = normalise_id(obj.get("id"))
+            if nid is not None:
+                golden[nid] = obj
 
     if not any(f["severity"] == "FAIL" for f in findings):
         more, summary = compare(

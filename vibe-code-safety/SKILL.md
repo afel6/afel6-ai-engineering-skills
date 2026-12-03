@@ -4,9 +4,9 @@ Use this skill whenever you build, change, review or ship software with an AI co
 
 ## Keep secrets out of shipped code
 
-- Never put an API key in frontend JavaScript, because anyone can open DevTools, read the Network tab and copy the key from an Authorization header.
+- Never put a secret API key in frontend JavaScript, because anyone can open DevTools, read the Network tab and copy the key from an Authorization header. This ban covers secret keys only — a publishable identifier that only names your project is different, and the rule below tells them apart.
 
-- Never put an API key in a mobile app bundle, because a key inside a shipped .ipa file can be extracted from main.jsbundle.
+- Never put a secret API key in a mobile app bundle, because a key inside a shipped .ipa file can be extracted from main.jsbundle. Again, secret keys only: a publishable identifier designed to ship in the client is not covered by this ban, provided the restrictions below are in place.
 
 - Never treat a .env file as hiding a key, because a .env file only keeps the key out of the repo and does nothing once the key ships in client code.
 

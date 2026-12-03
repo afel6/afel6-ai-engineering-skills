@@ -71,6 +71,7 @@ The worked example running through this skill comes from Anthropic's engineering
 - Confirm the answer contains every record the task asked for, including records past the five-row preview — ask for the sixth row by name and check it is there
 - Confirm no private value appears in any prompt or log
 - Confirm every script ran inside the sandbox with its caps in place
+- Confirm polling actually stops when the event never arrives: run the polling loop against a job id that will never complete, start a timer, and assert the loop exits at the deadline — 5 minutes by default, or the timeout the event's own documentation gives — and that it reports the timeout with what was waited for, how long it waited, and the last state seen, then hands off. If the loop is still polling past the deadline, the deadline is not enforced and the check fails.
 
 ## Use the prompt template
 

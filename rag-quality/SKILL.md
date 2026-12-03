@@ -35,7 +35,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Cite every factual claim with the snippet it came from, and check that each citation actually supports the claim it is attached to.
 - Say the answer was not found in the sources when the retrieved snippets do not contain it, instead of writing a plausible answer.
 - Draw a chart only from numbers present in the retrieved snippets, and label the chart with the source of each number.
-- Keep the question and the retrieved snippets as the only input that leaves the machine when the system is local first, and send no document text, no database rows and no user data to the model.
+- Keep the question and the retrieved snippets as the only input that leaves the machine when the system is local first, and state the boundary field by field, with a destination and a redaction rule for each: the question text may go to the hosted model, because it is the query itself; retrieved snippets may go to the hosted model only after redaction — names, dates of birth and record numbers removed — and only the snippets the answer needs, never the whole document; document text, database rows and raw user text beyond the question itself never leave the machine, to any destination. No field leaves without its destination and its redaction rule stated beside it.
 - Cap the context passed to the model, and prefer fewer highly ranked snippets over many weak ones.
 - Quote numbers exactly as they appear in the source, with units, and never round a number into a different claim.
 

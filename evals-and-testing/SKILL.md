@@ -29,6 +29,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 ## Compare changes on the same tests
 
 - Run the golden set on the old version and the new version with the same inputs, the same prompts and the same data, and compare the two runs.
+- Give every case an id that is a string or an integer — a numeric id is a valid case identifier, normalised to a string, so 7 and "7" name the same case — and check the comparison covers every row in both files, because a case the checker drops silently is a case the verdict never saw. A row with a missing, empty, or neither-string-nor-integer id must fail loudly, never disappear.
 - Change one thing at a time, such as the prompt, the model, the chunking or the retrieval, and name the change in the run record.
 - Never judge a change by reading a few answers and deciding they sound better, because that is testing by feel and it drifts with mood.
 - In the user's own learning material, Level 1 engineers test a few questions and assume the system works when the answers sound right, while Level 2 engineers build test cases to measure whether changes actually improve results.
@@ -73,6 +74,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Set a threshold for each rate before the change lands, and write the thresholds in the repo where the team can see them.
 - Block a merge when the retrieval rate, the answer correctness rate or the citation accuracy drops below its threshold on the golden set.
 - Block a merge when the candidate regresses on cases and improves on none, even if the difference is not significant: a candidate that is worse on every discordant case is strictly worse on the sampled cases, and releasing it needs an explicit human decision, not a silent pass.
+- Block a merge when the candidate's regressions outnumber its gains by at least 7 with at most one gain — eight regressions against one gain is nearly as bad as strictly worse, and it fails the run with the same explicit human release decision, even when the sample is small. The threshold is stated plainly: regressions minus gains of 7 or more, with gains at most 1.
 - Block a merge when the verify script fails, when latency p95 rises above its threshold, or when any safety test fails.
 - Run the full gate on the pull request branch, not on main after the merge.
 - Keep the gate small enough that the team runs it, and keep every threshold next to the reason it was chosen.

@@ -17,7 +17,7 @@ The worked example running through this skill comes from the November 2026 harne
 - Write contract.md before any code is written for the sprint
 - State what gets built and how it is tested in the contract
 - Send the contract to the evaluator for review before building starts
-- Iterate on the contract until planner and evaluator agree on what done means
+- Iterate on the contract until planner and evaluator agree on what done means, at most three rounds. After three rounds without agreement, stop the negotiation and hand the disagreement to a human with both positions written down — the planner's definition of done and the evaluator's objections — so the human decides instead of the two agents looping forever.
 - Treat the agreed contract as the definition of done for the sprint
 
 ## Let the generator build one sprint at a time
@@ -80,7 +80,8 @@ List features user stories and design at product level only
 Split the spec into sprints with no implementation details
 02 Contract: write contract.md before any code is written
 State what gets built and how it is tested
-Iterate with the evaluator until both agree on done
+Iterate with the evaluator until both agree on done, at most three rounds;
+after three rounds without agreement, stop and hand both positions to a human
 03 Generator: build one feature per sprint
 Commit with git self-check and hand off to QA
 Never sign off on your own work

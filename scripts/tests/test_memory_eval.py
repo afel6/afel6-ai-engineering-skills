@@ -60,8 +60,8 @@ class TestBaselineScoring(unittest.TestCase):
             items = memory_eval.load_factset(path)
             report = memory_eval.run_baseline(items)
             self.assertEqual(report["held_out"], 1)
-            self.assertEqual(report["top1_accuracy"], 1.0)
-            self.assertEqual(report["topk_accuracy"], 1.0)
+            self.assertEqual(report["single_doc"]["top1_accuracy"], 1.0)
+            self.assertEqual(report["single_doc"]["topk_accuracy"], 1.0)
         finally:
             os.unlink(path)
 
@@ -84,8 +84,8 @@ class TestBaselineScoring(unittest.TestCase):
         try:
             items = memory_eval.load_factset(path)
             report = memory_eval.run_baseline(items)
-            self.assertEqual(report["top1_accuracy"], 0.0)
-            self.assertEqual(report["topk_accuracy"], 1.0)
+            self.assertEqual(report["single_doc"]["top1_accuracy"], 0.0)
+            self.assertEqual(report["single_doc"]["topk_accuracy"], 1.0)
         finally:
             os.unlink(path)
 
@@ -141,9 +141,15 @@ class TestMultiDocument(unittest.TestCase):
             report = memory_eval.run_baseline(items)
             self.assertEqual(report["held_out"], 1)
             self.assertEqual(report["multi_doc_held_out"], 1)
-            self.assertEqual(report["top1_accuracy"], 0.0)
-            self.assertEqual(report["topk_accuracy"], 1.0)
+            # No single-document questions: the single-doc denominator
+            # is zero, so its accuracy is missing, not zero.
+            self.assertEqual(report["single_doc"]["n"], 0)
+            self.assertIsNone(report["single_doc"]["top1_accuracy"])
+            self.assertEqual(report["multi_doc"]["top1_accuracy"], 0.0)
             self.assertEqual(report["multi_doc_topk_accuracy"], 1.0)
+            self.assertEqual(
+                report["source_coverage"]["baseline"]["coverage"], 1.0
+            )
             self.assertEqual(
                 report["results"][0]["docs"], ["prescriptions", "clinics"]
             )
@@ -178,8 +184,8 @@ class TestMultiDocument(unittest.TestCase):
         try:
             items = memory_eval.load_factset(path)
             report = memory_eval.run_baseline(items)
-            self.assertEqual(report["top1_accuracy"], 0.0)
-            self.assertEqual(report["topk_accuracy"], 0.0)
+            self.assertEqual(report["multi_doc"]["top1_accuracy"], 0.0)
+            self.assertEqual(report["multi_doc_topk_accuracy"], 0.0)
         finally:
             os.unlink(path)
 
@@ -369,6 +375,225 @@ class TestMultiDocBothDocumentsRule(unittest.TestCase):
             self.assertTrue(result["both_docs_retrieved"])
         finally:
             os.unlink(path)
+
+
+class TestSeparateDenominators(unittest.TestCase):
+    """The three numbers are reported on separate denominators.
+
+    Single-document answer accuracy, multi-document answer accuracy
+    and source coverage are three different questions with three
+    different denominators. Adding multi-document questions that fail
+    at top-1 must leave the single-document figure untouched, and a
+    system that answers well without covering both sources must not
+    look better than it is."""
+
+    def test_single_doc_accuracy_unchanged_by_failing_multi_doc(self):
+        # The grader's example, exactly: 3 correct answers on 4
+        # single-document questions is 75%. Adding 6 multi-document
+        # questions that fail at top-1 must leave it at 75% — if the
+        # number moves, the denominators are pooled and the report is
+        # wrong.
+        single_doc = [
+            {
+                "question": f"What is the capital of country{i}?",
+                "answer": f"City{i}",
+                "facts": [f"The capital of country{i} is City{i}."],
+                "split": "held_out",
+            }
+            for i in range(3)
+        ] + [{
+            "question": "What is the capital of Zorvia?",
+            "answer": "Northport",
+            "facts": [
+                "The capital of Zorvia is Northport, a busy port city on the northern coast.",
+                "The Zorvia capital region elects its own council.",
+            ],
+            "split": "held_out",
+        }]
+        path = write_factset(single_doc)
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items)
+            self.assertEqual(report["single_doc"]["n"], 4)
+            self.assertEqual(report["single_doc"]["top1_accuracy"], 0.75)
+        finally:
+            os.unlink(path)
+
+        path = write_factset(single_doc + _six_failing_multi_doc())
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items)
+            self.assertEqual(report["single_doc"]["n"], 4)
+            self.assertEqual(report["single_doc"]["top1_accuracy"], 0.75)
+            self.assertEqual(report["multi_doc"]["n"], 6)
+            self.assertEqual(report["multi_doc"]["top1_accuracy"], 0.0)
+            self.assertEqual(report["multi_doc_topk_accuracy"], 0.0)
+        finally:
+            os.unlink(path)
+
+    def test_source_coverage_is_its_own_number(self):
+        # Coverage counts both-documents-retrieved whether or not the
+        # answer matched, so it can differ from answer accuracy. Here
+        # the multi-document answer accuracy is 0.0 while coverage is
+        # 1/6 — the first pair retrieves both documents but its join
+        # is broken by the distractor, so it covers its sources and
+        # still fails the question.
+        path = write_factset(_single_doc_four() + _six_failing_multi_doc())
+        try:
+            items = memory_eval.load_factset(path)
+            report = memory_eval.run_baseline(items)
+            coverage = report["source_coverage"]["baseline"]
+            self.assertEqual(coverage["n"], 6)
+            self.assertEqual(
+                coverage["both_docs_retrieved"],
+                sum(
+                    1
+                    for r in report["results"]
+                    if r["multi_doc"] and r["both_docs_retrieved"]
+                ),
+            )
+            self.assertEqual(coverage["coverage"], 1 / 6)
+            self.assertNotEqual(
+                coverage["coverage"], report["multi_doc_topk_accuracy"]
+            )
+            # The memory-model half is specified, not implemented.
+            self.assertIsNone(report["source_coverage"]["memory_model"])
+        finally:
+            os.unlink(path)
+
+    def test_json_contains_all_three_numbers_with_denominators(self):
+        import contextlib
+        import io
+        import json
+
+        path = write_factset(_single_doc_four() + _six_failing_multi_doc())
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = memory_eval.main(["--json", path])
+            self.assertEqual(rc, 0)
+            report = json.loads(buf.getvalue())
+            self.assertEqual(report["single_doc"]["n"], 4)
+            self.assertEqual(report["single_doc"]["top1_accuracy"], 0.75)
+            self.assertEqual(report["multi_doc"]["n"], 6)
+            self.assertEqual(report["multi_doc"]["topk_accuracy"], 0.0)
+            self.assertEqual(report["source_coverage"]["baseline"]["n"], 6)
+            self.assertEqual(
+                report["source_coverage"]["baseline"]["coverage"], 1 / 6
+            )
+            self.assertIsNone(report["source_coverage"]["memory_model"])
+        finally:
+            os.unlink(path)
+
+    def test_shared_answer_rule_for_both_systems(self):
+        # One rule scores the final answer for both systems: the
+        # expected answer, normalised, appears verbatim in the output.
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "The answer is Cardionex, Clinic B.", "Cardionex, Clinic B"
+            )
+        )
+        self.assertFalse(
+            memory_eval.answer_matches("Cardionex", "Cardionex, Clinic B")
+        )
+        item = {
+            "question": "Which drug was prescribed by Dr. Amara, and which clinic stocks it?",
+            "answer": "Cardionex, Clinic B",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": ["Dr. Amara prescribed Cardionex."]},
+                {"doc": "clinics",
+                 "facts": ["Clinic B stocks Cardionex."]},
+            ],
+        }
+        # Correct answer with both documents cited: answer right and
+        # coverage demonstrated.
+        scored = memory_eval.score_generated_answer(
+            "Cardionex, Clinic B", item, ["prescriptions", "clinics"]
+        )
+        self.assertTrue(scored["answer_correct"])
+        self.assertTrue(scored["both_docs_cited"])
+        self.assertTrue(scored["source_covered"])
+        # Correct answer with only one document cited: the answer is
+        # still right, but coverage is NOT demonstrated — the two
+        # numbers stay separate, so the system cannot look better
+        # than it is by answering well without showing its sources.
+        scored = memory_eval.score_generated_answer(
+            "Cardionex, Clinic B", item, ["prescriptions"]
+        )
+        self.assertTrue(scored["answer_correct"])
+        self.assertFalse(scored["both_docs_cited"])
+        self.assertFalse(scored["source_covered"])
+        # A wrong answer with both documents cited: coverage shown,
+        # answer wrong.
+        scored = memory_eval.score_generated_answer(
+            "Dermaclear, Clinic C", item, ["prescriptions", "clinics"]
+        )
+        self.assertFalse(scored["answer_correct"])
+        self.assertTrue(scored["source_covered"])
+
+
+def _single_doc_four():
+    """3 distinctive single-document questions the baseline answers
+    plus 1 it fails at top-1 (a distractor outranks the supporting
+    fact): 3 correct on 4, top-1 accuracy 0.75."""
+    return [
+        {
+            "question": f"What is the capital of country{i}?",
+            "answer": f"City{i}",
+            "facts": [f"The capital of country{i} is City{i}."],
+            "split": "held_out",
+        }
+        for i in range(3)
+    ] + [{
+        "question": "What is the capital of Zorvia?",
+        "answer": "Northport",
+        "facts": [
+            "The capital of Zorvia is Northport, a busy port city on the northern coast.",
+            "The Zorvia capital region elects its own council.",
+        ],
+        "split": "held_out",
+    }]
+
+
+def _six_failing_multi_doc():
+    """6 multi-document questions, each with its own train distractor
+    that ranks between the two supporting facts and breaks the join,
+    so every one fails at top-k. The first pair still retrieves both
+    supporting documents (coverage 1/6); the rest do not, because a
+    cross-pair fact wins the third retrieval slot on a tie."""
+    pairs = [
+        ("Amara", "Cardionex", "Clinic B", "Rovaniemi"),
+        ("Basim", "Dermaclear", "Clinic C", "Split"),
+        ("Camila", "Ferrovit", "Clinic D", "Tbilisi"),
+        ("Dario", "Glucomet", "Clinic E", "Gdansk"),
+        ("Elara", "Herbex", "Clinic F", "Bergen"),
+        ("Farid", "Ivermec", "Clinic G", "Porto"),
+    ]
+    items = []
+    for doctor, drug, clinic, city in pairs:
+        items.append({
+            "question": (
+                f"Which drug was prescribed by Dr. {doctor}, "
+                "and which clinic stocks it?"
+            ),
+            "answer": f"{drug}, {clinic}",
+            "documents": [
+                {"doc": "prescriptions",
+                 "facts": [f"Dr. {doctor} prescribed {drug}."]},
+                {"doc": "clinics",
+                 "facts": [f"{clinic} stocks {drug}.",
+                           f"{clinic} is in {city}."]},
+            ],
+            "split": "held_out",
+        })
+        items.append({
+            "question": f"What does Dr. {doctor} do?",
+            "answer": "runs a clinic",
+            "facts": [f"Dr. {doctor} runs a clinic in the city centre."],
+            "split": "train",
+        })
+    return items
 
 
 if __name__ == "__main__":

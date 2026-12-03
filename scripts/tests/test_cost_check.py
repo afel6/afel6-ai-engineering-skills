@@ -360,6 +360,73 @@ class TestSavingsLogVerification(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("Savings: before", out)
 
+    def test_unverifiable_row_in_after_log_withholds_the_verdict(self):
+        # Nine rows show a real caching saving, but the tenth row is
+        # missing its cost, so it cannot be verified. The old checker
+        # skipped it and issued the verdict on the other nine. Now the
+        # run reports incomplete coverage and withholds the verdict.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(9)
+        ] + [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000}
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-05", findings_of(out))
+        self.assertIn("COST-04", findings_of(out))
+        self.assertIn("incomplete coverage", out)
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_unverifiable_row_in_before_log_withholds_the_verdict_too(self):
+        # A negative token count in the before log cannot be verified
+        # either — the block applies to both logs, not just the after.
+        before = list(self.BEFORE[:9]) + [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": -2000,
+             "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        ]
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": before, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-05", findings_of(out))
+        self.assertIn("incomplete coverage", out)
+        self.assertIn("no savings verdict", out)
+        self.assertNotIn("Savings: before", out)
+
+    def test_skipped_row_count_is_reported(self):
+        # The verdict message must say how many rows were skipped and
+        # in which log, so the reader knows what is missing.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(8)
+        ] + [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000},
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000},
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("2 row(s) could not be verified", out)
+        self.assertIn("after.json", out)
+
 
 if __name__ == "__main__":
     unittest.main()

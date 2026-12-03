@@ -23,7 +23,7 @@ Maturity labels:
 | Skill | Executable standard | Checks | Maturity | Coverage |
 | --- | --- | --- | --- | --- |
 | `vibecode-security` | `audit-vibecode.py` | VIB-01–VIB-09 (9) | Beta | Checks 9 greppable security items: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL, `Math.random` tokens, JWT `alg: none`, views without `security_invoker`, shipped source maps, exposed `.git`, hardcoded secrets. Does not check IDOR, prompt injection, price-from-browser, SSRF allowlists or rate limits — those need the manual audit in the skill. |
-| `memory-as-model` | `memory-eval.py` | Baseline runner, no pass/fail checks | Experimental | Runs a deterministic keyword-overlap retrieval baseline over a JSONL fact set and scores top-1 and top-k accuracy on a held-out split. Measures the baseline only — it does not implement or score a memory model. The memory model must beat the baseline top-1 accuracy on the same set with the same scoring. |
+| `memory-as-model` | `memory-eval.py` | Baseline runner, no pass/fail checks | Experimental | Runs a deterministic keyword-overlap retrieval baseline over a JSONL fact set and reports three separate numbers, each with its own denominator: single-document answer accuracy, multi-document answer accuracy, and source coverage. Measures the baseline only — it does not implement or score a memory model. The memory model must beat the baseline answer accuracy on both axes on the same set with the same scoring, and report its source coverage in the same shape. |
 | `air-gapped-deployment` | `airgap-check.py` | AIR-01–AIR-05 (5) | Experimental | Lists outbound call sites and the hosts they reach, and flags hosted-model calls on the default path. Does not prove a system is air-gapped: a call built at runtime, a dependency phoning home, or traffic the patterns miss will not be found. |
 | `evals-and-testing` | `eval-check.py` | EVAL-01–EVAL-05 (5) | Experimental | Compares two paired evaluation runs: accuracy per run, McNemar test on the paired outcomes, confidence interval for the difference. A p-value above 0.05 means "not enough evidence", never "no difference". Does not judge whether an answer is correct — it trusts the per-row labels it is given. |
 | `agent-control` | `harness-audit.py` | HAR-01–HAR-12 (12) | Experimental | Reports each of the 8 pillars, the three files and prompt-as-code as PRESENT or MISSING, with the path found or what to create. Covers the safety pillars from `agent-harness-safety` too (settings and hooks). Presence is not quality — a present CLAUDE.md can still be wrong. |
@@ -91,7 +91,7 @@ The six checkers follow the same conventions:
 - A positional path is the thing to audit: `python3 scripts/<name>.py
   /path/to/your/app`.
 - `--json` prints findings as JSON instead of text.
-- `--strict` makes warnings fail the run as well as failures.
+- `--strict` makes warnings fail the run as well as failures — and any file the scan could not read fails the run too, with the release verdict withheld.
 - `--no-evidence` (audit-vibecode.py and airgap-check.py only) strips
   evidence excerpts from text and JSON output, for sharing findings by
   rule, file, line, and field name alone; excerpts may hold unrelated

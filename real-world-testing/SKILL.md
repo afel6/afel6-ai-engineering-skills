@@ -34,6 +34,13 @@ Use this skill whenever the user tests an app before shipping it, in any project
 
 - This section applies only when the product ships on a phone. A web-only product skips it entirely and runs the web equivalents from the selection rules in the pre-release gate below.
 
+## Test a web app in a mobile browser
+
+- A web product used on phones still needs interruption coverage, even though it ships no phone app — a phone running a browser is a web platform, not a phone-app platform, so these cases run for web products too and are never skipped as phone checks.
+- Interrupt a save with an incoming call in the mobile browser, and confirm the save is either complete or cleanly rolled back on return, with no lost data.
+- Close the browser tab mid-checkout, reopen it, and confirm the payment provider's records show exactly one charge for the order — the same one-charge rule as the phone checkout, checked in the provider's records, not on the success screen.
+- Drop the network on mobile data during a task, and confirm the task either completes when the connection returns or fails with a clear message and no lost or half-written data.
+
 - Run the full flow on a real phone before shipping, and treat emulator only results as untested.
 
 - Drive a real Android phone with an automated testing tool in the style of Google's Artemis open source tool, so taps and flows run on real hardware.

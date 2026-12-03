@@ -32,6 +32,8 @@ Use this skill whenever you give an AI agent tools, keys or access to act on you
 
 - Treat every approval as single-use: replaying the identical approval a second time must be refused, even when every field matches, because the first use consumed it. Test this: run the approved action once, then replay the same approval unchanged and confirm the harness refuses it.
 
+- Test the simultaneous case too, because sequential replay is the easy one: present the identical approval twice at the same time, with both requests in flight before either completes, and confirm only one is honoured and the second is refused. Test this: start two parallel requests carrying the same approval id, hold both open until both have been presented, and confirm the downstream record shows exactly one effect. Approvals are single-use, including simultaneously — a race between two uses is still a second use.
+
 - Bind the approval to the amount as well as the actor, target and action: an approval for a $50 refund on order 123 does not authorise a $500 refund on order 123. Test this: capture an approval for a $50 refund, change only the amount to $500, and confirm the harness refuses it.
 
 - Default to refusing the action when approval is missing, expired or unclear.

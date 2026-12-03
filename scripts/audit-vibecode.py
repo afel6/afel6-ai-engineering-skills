@@ -15,7 +15,9 @@ Usage:
     python3 audit-vibecode.py /path/to/your/app --waivers scripts/waivers.json
 
 Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run. Standard library only.
+With --strict, any warning also fails the run, and so does any file the
+scan could not read — a scan with incomplete coverage cannot vouch for
+what it never saw, so the release verdict is withheld. Standard library only.
 
 A finding is a signal to look, not a verdict: read the flagged line before
 you fix or waive it. To record a justified exception, put an ignore comment
@@ -578,7 +580,7 @@ def main(argv=None):
             "findings": findings,
         }
         print(json.dumps(out, indent=2))
-        return 1 if failed or (args.strict and warned) else 0
+        return 1 if failed or (args.strict and warned) or (args.strict and unreadable) else 0
 
     print(f"vibecode-security audit — {root}\n")
     for cid in sorted(CHECKS):
@@ -609,9 +611,11 @@ def main(argv=None):
     print(summary + ".")
     if unreadable:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
+    if args.strict and unreadable:
+        print(f"WITHHELD — the release verdict is withheld: {unreadable} file(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
     print("Not checked here (needs a human): IDOR console test, prompt injection,")
     print("price-from-browser, SSRF allowlist, rate limits — see vibecode-security/SKILL.md.")
-    if failed or (args.strict and warned):
+    if failed or (args.strict and warned) or (args.strict and unreadable):
         return 1
     return 0
 

@@ -60,6 +60,7 @@ The worked example running through this skill is a local-first financial AI engi
 ## Prove nothing leaves the machine
 
 - Run a network-off test: disconnect the machine and run the full eval set. In the STRICT profile, confirm every answer still arrives. In the LOCAL-FIRST profile, confirm the system does what the trust boundary says it does when the fallback is unavailable — refuse, answer from local retrieval only, or queue the request — and confirm it never reaches a hosted endpoint.
+- Test all four combinations of the deployment flag and per-request consent at runtime, because the rule only holds if every combination behaves: flag on with consent given, flag on with consent absent, flag off with consent given, and flag off with consent absent. Only flag on with consent given may fall back to the hosted model; the other three must stay local — refuse, answer from local retrieval only, or queue — and the fallback log must show no request for them. Record the expected result for each combination before you run the test, and a pass needs all four, not just the one that falls back.
 - Check the egress logs after the test, and confirm the only traffic is the traffic you expected, which should be none.
 - Search the application logs for any outbound request, any API key in use, and any error that mentions a hosted endpoint.
 - Run the same test after every dependency update, because a new library can add a call home.
