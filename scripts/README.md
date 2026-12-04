@@ -49,6 +49,7 @@ Maturity labels:
 | `real-world-testing` | None (not applicable) | — | None | Needs real phones, real interruptions and human eyes; a script cannot tap a phone or judge a screen. |
 | `ship-and-signal` | None (not applicable) | — | None | A shipping and signalling playbook, not a checkable system. |
 | `incident-response` | None (not applicable) | — | None | Running an incident needs judgement, roles and communication; a script cannot declare severity, assign a commander, write a status update, or decide to roll back. |
+| `agent-frameworks` | None (not applicable) | — | None | Choosing a framework needs judgement about requirements, determinism and safety in code; no script can pick the framework for you. |
 
 ## Test suites
 

@@ -42,6 +42,7 @@ SKILLS=(
   load-testing
   incident-response
   database-design
+  agent-frameworks
 )
 
 echo "afel6-ai-engineering-skills — installer"

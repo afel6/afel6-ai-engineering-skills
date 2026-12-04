@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.sh)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.sh)
 
-29 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
+30 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -43,6 +43,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `load-testing` | Generate realistic load, read percentiles instead of means, find the actual breaking point, and say what a passing test does not prove: pre-registered thresholds, open versus closed workload models, test types from smoke to breakpoint, the four golden signals, and production-like data and environments. | Intermediate |
 | `incident-response` | Run a production incident calmly: declare severity by user impact, assign command roles, communicate without silence, mitigate first, keep a live timeline, and turn it into a blameless postmortem with owned action items. | Intermediate |
 | `database-design` | Design Postgres schemas, migrations, queries, pools and transactions that survive production: normalisation, constraints, enums and JSONB, timestamptz, expand-and-contract migrations, EXPLAIN tuning, pool sizing, isolation levels and safe denormalisation, with a worked check for each. | Intermediate |
+| `agent-frameworks` | Choose the agent framework that fits the job: LangGraph, LangChain agents, CrewAI, AutoGen and AG2, OpenAI Agents SDK, Google ADK, LlamaIndex Workflows, Haystack, Semantic Kernel, Pydantic AI, Mastra, hand-rolled routing, and model-native tool calling, with the trade-off, the failure mode, and a worked check for each. | Intermediate |
 
 Level is a maturity judgement: Foundation means start here, Intermediate and Advanced mean working knowledge you can apply today, Research means paper-based and experimental, and Production Critical means the skill gates a launch or a release.
 

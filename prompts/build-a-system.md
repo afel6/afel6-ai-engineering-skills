@@ -80,6 +80,11 @@ each. As a guide, not a rule:
   and blameless postmortems with owned action items.
 - It stores data in Postgres: database-design — schema, migrations,
   EXPLAIN tuning, pooling, isolation levels, and safe denormalisation.
+- It needs an agent framework chosen, not guessed: agent-frameworks —
+  LangGraph, LangChain agents, CrewAI, AutoGen and AG2, OpenAI Agents
+  SDK, Google ADK, LlamaIndex Workflows, Haystack, Semantic Kernel,
+  Pydantic AI, Mastra, hand-rolled routing, and model-native tool
+  calling, with the trade-off and the failure mode for each.
 - It is a whole app from a short idea: harness-design — plan it, build one
   feature per sprint, and let a separate evaluator check each sprint.
   Audit the harness itself with harness-anatomy, run a long task with

@@ -383,6 +383,87 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   behind the EXPLAIN section. Cited in: `database-design`. Status:
   **no link given in the skill** — the planner costs and defaults
   cited in the skill come from the PostgreSQL docs, not the book.
+- **LangChain documentation, LangGraph overview, LangChain overview,
+  and the LangGraph repository README** — LangGraph as a low-level
+  orchestration runtime for long-running, stateful agents, LangChain
+  agents as a minimal harness built on LangGraph, and the docs' own
+  guidance to use LangChain agents for a quick agent loop and LangGraph
+  for explicit control over state and flow. Cited in:
+  `agent-frameworks`. Status: **no link given in the skill** — the
+  failure modes in the skill are reasoned from the documented
+  architecture, not quoted from the docs, and the docs state no
+  latency, cost or benchmark numbers for either framework.
+- **CrewAI documentation, version 1.15.32** — Flows as the structured
+  event-driven backbone and Crews as role-playing agent teams, when to
+  choose each, and the complexity-precision guidance. Cited in:
+  `agent-frameworks`. Status: **no link given in the skill** — the
+  failure modes in the skill are reasoned from the documented design,
+  and the docs state no latency, cost, accuracy or benchmark figures.
+- **Microsoft AutoGen repository README, archived** — AutoGen is no
+  longer actively maintained by Microsoft, with no bug fixes, security
+  fixes, new features or support, and Microsoft advises against
+  production use, directing new users to Microsoft Agent Framework 1.0.
+  Cited in: `agent-frameworks`. Status: **no link given in the
+  skill**.
+- **AG2 repository README, version 1.0** — AG2 as a separate community
+  fork from AutoGen, the Network and Hub design with a write-ahead log
+  and audit trail, the Classic split, and the compaction warning to
+  subscribe to both the completed and the failed compaction events.
+  Cited in: `agent-frameworks`. Status: **no link given in the
+  skill**.
+- **OpenAI Agents SDK documentation** — the SDK as a lightweight
+  Python-first toolkit, the guardrail parallel-run behaviour, the
+  max-turns and unknown-tool-name errors, and the 60-minute websocket
+  limit. Cited in: `agent-frameworks`. Status: **no link given in the
+  skill** — the docs state no latency, cost or benchmark numbers.
+- **Google ADK documentation** — the Agent Development Kit for
+  building, debugging and deploying agents at enterprise scale, the
+  in-memory session loss on restart, and the deprecation of the
+  sequential, parallel and loop workflow agents in favour of graph
+  workflows. Cited in: `agent-frameworks`. Status: **no link given in
+  the skill** — the docs state no latency, cost or benchmark numbers.
+- **LlamaIndex Workflows documentation** — event-driven orchestration
+  with typed steps, the ephemeral-by-default behaviour, at-least-once
+  resume, snapshot failure on unencodable values, and the 45-second
+  default timeout. Cited in: `agent-frameworks`. Status: **no link
+  given in the skill** — the docs state no latency, cost or benchmark
+  numbers.
+- **Haystack documentation by deepset** — explicit modular pipelines
+  with typed sockets, the Pipeline versus Agent choice, the 100-step
+  default agent cap, tool failures swallowed by default, and sync
+  components completing their side effects after cancellation. Cited
+  in: `agent-frameworks`. Status: **no link given in the skill** — the
+  docs state no latency, cost or benchmark numbers.
+- **Semantic Kernel documentation and the Microsoft Agent Framework
+  blog post, 8 October 2025** — Semantic Kernel as a lightweight kit
+  for C#, Python and Java enterprise codebases, and Agent Framework as
+  its successor, with most new features going there and Semantic Kernel
+  version 1.x receiving critical and security fixes. Cited in:
+  `agent-frameworks`. Status: **no link given in the skill** — the
+  failure modes in the skill are reasoned from the documented design,
+  and the docs state no latency, cost or benchmark numbers.
+- **Pydantic AI documentation, including the Retries page** — the typed
+  Python agent loop, the seven retry layers and their multiplication,
+  the docs' own worked example of 18 wire requests for one logical
+  call, the request-limit blind spot, and unbounded durable retry on
+  Temporal by default. Cited in: `agent-frameworks`. Status: **no link
+  given in the skill** — the docs state no latency benchmark or pricing
+  numbers.
+- **Mastra documentation** — the open-source TypeScript framework for
+  agents, workflows, memory and observability, model routing to more
+  than 90 providers, and the default in-memory store losing data on
+  restart. Cited in: `agent-frameworks`. Status: **no link given in the
+  skill** — the docs state no latency, cost or benchmark numbers.
+- **Google Research blog, Introducing MedGemma 2, 3 December 2026,
+  and the Google blog post of the same date** — MedGemma 2 as an open
+  model for health AI developers built on Gemma 4, native tool calling
+  with SQL and FHIR queries, code generation for clinical scores and
+  cited sources, the benchmark gains relative to Gemma 4 from Google's
+  own tests, the deployment sizes, and the disclaimer that the outputs
+  are not intended to inform clinical decisions directly. Cited in:
+  `agent-frameworks`. Status: **no link given in the skill** — no
+  accuracy scores are published for the 4-bit phone build, and the
+  published gains are for the 16-bit models.
 
 ## Public repositories
 

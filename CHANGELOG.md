@@ -5,6 +5,42 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.13.0 — 2026-12-04
+
+One new skill, the 30th, closing the gap the repo itself left open: it
+had seven skills about building, controlling and auditing agents, and
+none that chose between the frameworks agents are built on. Built from
+six parallel research briefs, each read from the framework's own docs,
+against the same grader lessons: sourced numbers or explicitly labelled
+estimates, worked checks that name the exact command, file, metric or
+log to look at, thresholds pre-registered before the run, one outcome
+per failure path, and no empty evaluation passing.
+
+- New skill: `agent-frameworks`, the 30th. LangGraph, LangChain agents,
+  CrewAI, AutoGen and AG2, OpenAI Agents SDK, Google ADK, LlamaIndex
+  Workflows, Haystack, Semantic Kernel, Pydantic AI, Mastra,
+  hand-rolled routing in plain Python, and model-native tool calling
+  with MedGemma 2 as the worked example, each with what it is, when to
+  use it, when not to use it, the trade-off, and failure modes with
+  production symptoms, plus a decision procedure that asks the
+  questions in order and a worked example showing why SovereignFin-3M
+  and AegisMed-4M picked LangGraph. Two verdicts matter most: Microsoft
+  AutoGen's repository is archived, with no maintenance or security
+  fixes and Microsoft advising against production use, so it is covered
+  only as a legacy codebase to migrate away from, with AG2 as the
+  separate community fork; and Semantic Kernel is the predecessor of
+  Microsoft Agent Framework, with most new features going there. This
+  skill ships with no script, like incident-response: choosing a
+  framework is a judgement call, and no script can make it, so the
+  skill says so instead of inventing a checker. No executable standard
+  is added in this release, and the test suite is unchanged at 317
+  tests. Honest limits: the failure modes are reasoned from the
+  documented architecture where the docs publish no failure-mode list,
+  and several frameworks publish no latency, cost or benchmark numbers
+  at all, so the skill quotes none for them; MedGemma 2's benchmark
+  gains are all relative to Gemma 4 from Google's own tests, with no
+  accuracy scores published for the 4-bit phone build.
+
 ## 0.12.0 — 2026-12-04
 
 Five new skills, the 25th to 29th, built in one round from the gaps the
