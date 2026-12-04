@@ -5,6 +5,76 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.16.0 — 2026-12-05
+
+TypeScript and JavaScript reach parity with Python in the two
+scanners, and the egress checker follows hosted calls into helper
+functions. A new shared module joins each JavaScript or TypeScript
+statement across lines before the checks read it, so a query, a
+secret, or a fetch split over lines is read as one statement with
+the line it starts on, and a hosted call inside a helper passes only
+when every call site of that helper sits inside an opt-in if, in the
+same file or another file in the scanned tree.
+
+- New shared module scripts/js_statements.py (stdlib only, no
+  dependency): joins parenthesised, bracketed and braced expressions
+  and template literals across lines into logical statements, keeping
+  the original start line; blanks string, template-text, comment and
+  regex contents for code-pattern matching; reports which statements
+  sit inside an opt-in if and which statements define a function. It
+  is not a parser: aliased and dynamically built constructs can still
+  evade it, and the skill text states that limit plainly.
+- audit-vibecode.py VIB-03 and VIB-12 now read joined statements for
+  JavaScript and TypeScript: multiline SQL concatenation, SQL in a
+  template literal with an interpolated value, a secret split over
+  lines, a secret in a template literal, and a secret in an object
+  literal value are caught, while a static template literal and a
+  static concatenation stay quiet. The script still runs on its own
+  without the helper module, falling back to the old line matching.
+- airgap-check.py AIR-01 and AIR-05 now read joined statements for
+  JavaScript and TypeScript: a multiline fetch is one call with its
+  URL instead of a dynamic-URL warning plus a bare URL, and the
+  opt-in guard is structural, as Python already had — an opt-in word
+  in a comment no longer guards a JavaScript or TypeScript call.
+- airgap-check.py AIR-05 now tracks helper functions across the
+  scanned tree: a hosted call inside a helper passes only when every
+  call site of that helper is itself guarded by an opt-in if,
+  following chains of helpers (and plain functions between them) to
+  a fixed point; an unguarded call site fails at its own line, and a
+  helper the tree never calls fails at the hosted call inside it.
+  Matching is by name, not by import, and dynamic dispatch,
+  decorators, and re-exports across packages are not tracked. Direct
+  hosted calls keep the old behaviour: a flag in a comment or another
+  function still does not guard, and an early-return guard is still
+  not recognised.
+- vibecode-security and air-gapped-deployment skill text updated to
+  state what the normalizer and the helper tracking do and do not
+  prove, with the same limits as the scripts.
+- New runtime pre-tool guard for agent-harness-safety:
+  `scripts/pre-tool-guard.py` reads a Claude Code `PreToolUse` or
+  Gemini CLI `BeforeTool` JSON payload from stdin, blocks `rm` with
+  recursive and force flags, `curl`/`wget` and fetch calls to hosts
+  outside the allowlist, reads of `.env` files, and bare environment
+  dumps, writes the structured JSON denial event to
+  `.claude/hooks.log`, exits 2 on block and 0 on allow, and ships
+  with `--self-test` (15 cases) and 40 tests in
+  `scripts/tests/test_pre_tool_guard.py`. The allowlist starts empty
+  and the operator edits it. A call the guard cannot judge is allowed
+  and logged as a gap, never guessed at.
+- `agent-harness-safety/SKILL.md` now wires the guard in as the
+  runtime defense behind HAR-08, with the exact `settings.json`
+  snippet.
+- Grader claim checked and rejected: agent-harness-safety does not
+  have HMAC-SHA256 payload-bound approvals with a 300s TTL — the
+  reference approval store has no HMAC and no expiry — so nothing of
+  that kind was added.
+- The combined grading file generator now appends all 19 executable
+  standard scripts and the 6 reference example files; the previous
+  bundle stopped after `scripts/pipeline-check.py` and omitted 8
+  checkers and every example. The combined file is regenerated at
+  18,603 lines with every skill, script, and example verified
+  verbatim.
+
 ## 0.15.0 — 2026-12-05
 
 Five new skills, the 31st to the 35th, plus the gap expansions from the

@@ -61,7 +61,18 @@ Checks (IDs match the skill's sections):
                   concatenation, triple-quoted f-strings, %-formatting
                   and .format(), and it does NOT flag a static f-string
                   with no interpolation. A file Python cannot parse
-                  falls back to the old line regex.
+                  falls back to the old line regex. For JavaScript and
+                  TypeScript files the check joins each statement
+                  across lines first (js_statements.py): it catches
+                  SQL built by concatenation over several lines and
+                  SQL in a template literal with an interpolated
+                  value, and it does NOT flag a static template
+                  literal with no interpolation. The joiner is not a
+                  parser: SQL built through an alias, a helper, or a
+                  computed property can still evade it. When the
+                  script is copied on its own without
+                  js_statements.py, the JavaScript and TypeScript
+                  checks fall back to the old line matching.
     VIB-04  FAIL  Math.random / random.* used to make a token or secret
     VIB-05  WARN  JWT accepted with alg none (heuristic — confirm it is
                   real verification config, not a test or comment)
@@ -75,7 +86,12 @@ Checks (IDs match the skill's sections):
                   authenticated reverse proxy, or bind 127.0.0.1)
     VIB-12  WARN  hardcoded secret assigned across lines, or built by
                   string concatenation, in a Python file — the cases
-                  the VIB-09 line regex cannot see (ast module)
+                  the VIB-09 line regex cannot see (ast module). The
+                  same check runs on JavaScript and TypeScript files
+                  on joined statements (js_statements.py): a secret
+                  built by concatenation over several lines, a secret
+                  in a template literal (which VIB-09 cannot see at
+                  all), or a secret in an object literal value.
 """
 
 import argparse
@@ -85,6 +101,32 @@ import os
 import re
 import sys
 from datetime import date
+
+try:
+    from js_statements import (
+        js_string_spans,
+        normalize_js_statements,
+        strip_js_strings,
+    )
+
+    _JS_STATEMENTS = True
+except ImportError:
+    # The script is also run on its own, copied into a project, and
+    # loaded by path in the tests: in both cases the helper module
+    # may not sit on sys.path yet. Without it the JavaScript and
+    # TypeScript checks fall back to the old line matching instead of
+    # failing the run.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from js_statements import (
+            js_string_spans,
+            normalize_js_statements,
+            strip_js_strings,
+        )
+
+        _JS_STATEMENTS = True
+    except ImportError:
+        _JS_STATEMENTS = False
 
 CODE_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".sql"}
 SKIP_DIRS = {
@@ -500,6 +542,21 @@ def _regex_python_sql_findings(lines):
     return findings
 
 
+def _template_sql_interpolation(text):
+    """True when a template literal holds SQL with an interpolated value.
+
+    A static template literal is the query text a parameterised call
+    needs, so it is not flagged; a ${...} inside it builds the query
+    from a value. A template literal nested inside another template's
+    ${...} ends the match early, so that shape is not followed.
+    """
+    for m in re.finditer(r"`(?:[^`\\]|\\.)*`", text, re.DOTALL):
+        lit = m.group(0)
+        if "${" in lit and _SQL_KEYWORD_RE.search(lit):
+            return True
+    return False
+
+
 def check_vib03(path, text):
     """SQL built from strings.
 
@@ -529,14 +586,37 @@ def check_vib03(path, text):
             findings.append((i, "$queryRawUnsafe does not parameterise — verify its arguments are placeholders, not interpolated values", redact_evidence(line.strip())))
         if "Prisma.raw(" in line:
             findings.append((i, "Prisma.raw builds a raw SQL fragment — safe only for trusted, fixed fragments, never user input", redact_evidence(line.strip())))
-    # JavaScript/TypeScript: SQL keyword inside a string joined by +.
+    # JavaScript/TypeScript: SQL keyword inside a string joined by +,
+    # or inside a template literal with an interpolated value. The
+    # statements are joined across lines first, so a query built over
+    # several lines is read as one statement with the line it starts
+    # on; without the helper module the old line matching stands.
     if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
         sql_in_string = re.compile(r"""['"`][^'"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b""", re.IGNORECASE)
-        for i, line in enumerate(lines, 1):
-            if ignored(line, "VIB-03"):
-                continue
-            if sql_in_string.search(line) and re.search(r"\+\s*[A-Za-z_$]", line):
-                findings.append((i, "SQL built by string concatenation — use parameterised queries", redact_evidence(line.strip())))
+        if _JS_STATEMENTS:
+            for stmt in normalize_js_statements(text):
+                if "$queryRaw" in stmt.text:
+                    continue  # the tagged template parameterises; $queryRawUnsafe is handled above
+                if not sql_in_string.search(stmt.text):
+                    continue
+                code = strip_js_strings(stmt.text)
+                message = None
+                if re.search(r"\+\s*[A-Za-z_$]", code):
+                    message = "SQL built by string concatenation — use parameterised queries"
+                elif _template_sql_interpolation(stmt.text):
+                    message = "SQL built by template-literal interpolation — use parameterised queries"
+                if message is None:
+                    continue
+                if any(ignored(lines[n - 1], "VIB-03") for n in range(stmt.first_line, stmt.end_line + 1)):
+                    continue
+                if not any(f[0] == stmt.start_line for f in findings):
+                    findings.append((stmt.start_line, message, redact_evidence(lines[stmt.start_line - 1].strip())))
+        else:
+            for i, line in enumerate(lines, 1):
+                if ignored(line, "VIB-03"):
+                    continue
+                if sql_in_string.search(line) and re.search(r"\+\s*[A-Za-z_$]", line):
+                    findings.append((i, "SQL built by string concatenation — use parameterised queries", redact_evidence(line.strip())))
     # Python: parse the file; fall back to the line regex on a syntax error.
     if path.endswith(".py"):
         try:
@@ -730,8 +810,104 @@ def _static_secret_text(node):
     return None
 
 
+_JS_STRING_RE = re.compile(
+    r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`""",
+    re.DOTALL,
+)
+_JS_ASSIGN_RE = re.compile(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?![=>])")
+_JS_KEY_RE = re.compile(r"[{,]\s*[\"']?([A-Za-z_$][A-Za-z0-9_$-]*)[\"']?\s*:")
+
+
+def _js_value_end(code_value):
+    """Index where an assigned value ends in stripped code: the first
+    semicolon, comma, or closing bracket at the value's own bracket
+    depth, or the end of the value. Strings are already blanked in
+    stripped code, so a comma inside a string does not cut the value
+    short, and a comma inside a nested call or array does not either.
+    """
+    depth = 0
+    for i, ch in enumerate(code_value):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return i
+            depth -= 1
+        elif ch in ";," and depth == 0:
+            return i
+    return len(code_value)
+
+
+def _js_secret_findings(path, text):
+    """VIB-12 for JavaScript/TypeScript, on joined statements.
+
+    Finds an assignment to a sensitive-named variable, or a sensitive
+    key in an object literal, whose value is a secret no single line
+    holds whole: string fragments joined by + over several lines, or
+    a template literal (which VIB-09 cannot see at all). A value with
+    an interpolated ${...} is not purely hardcoded, so it is not
+    flagged; a value read from the environment is not flagged either.
+    Only the shapes the line regex cannot see are flagged, and a
+    finding VIB-09 already fires on the first line is not repeated.
+    Without the helper module there is no joined statement to read,
+    so the check stays quiet instead of guessing from lines.
+    """
+    findings = []
+    if not _JS_STATEMENTS:
+        return findings
+    lines = text.splitlines()
+    for stmt in normalize_js_statements(text):
+        code = strip_js_strings(stmt.text)
+        target = None
+        value_at = None
+        for m in _JS_ASSIGN_RE.finditer(code):
+            if _SENSITIVE_NAME_RE.search(m.group(1)):
+                target, value_at = m.group(1), m.end()
+                break
+        if target is None:
+            # Quoted keys are blanked in stripped code, so the key
+            # pattern runs on the raw text — and a match whose opening
+            # brace or comma sits inside a string (JSON text in a
+            # string, for example) is not a key at all, so it is
+            # skipped. A quoted key is fine: its brace is code, even
+            # though its name sits in quotes.
+            spans = js_string_spans(stmt.text)
+            for m in _JS_KEY_RE.finditer(stmt.text):
+                if any(s <= m.start() < e for s, e in spans):
+                    continue
+                if _SENSITIVE_NAME_RE.search(m.group(1)):
+                    target, value_at = m.group(1), m.end()
+                    break
+        if target is None:
+            continue
+        code_value = code[value_at:]
+        raw_value = stmt.text[value_at:value_at + _js_value_end(code_value)]
+        if re.search(r"process\.env|getenv\(|os\.environ", raw_value):
+            continue
+        literals = _JS_STRING_RE.findall(raw_value)
+        if not literals:
+            continue
+        if any(lit.startswith("`") and "${" in lit for lit in literals):
+            continue  # an interpolated value is not purely hardcoded
+        joined = "".join(lit[1:-1] for lit in literals)
+        if len(joined) < 8:
+            continue
+        if any(p in joined.lower() for p in _SECRET_PLACEHOLDERS):
+            continue
+        multi_line = stmt.end_line > stmt.start_line
+        has_template = any(lit.startswith("`") for lit in literals)
+        if not multi_line and not has_template:
+            continue  # a single-line plain string belongs to VIB-09
+        if _SECRET_VALUE_RE.search(lines[stmt.start_line - 1]):
+            continue  # VIB-09 already fires on the first line
+        if any(ignored(lines[n - 1], "VIB-12") for n in range(stmt.first_line, stmt.end_line + 1)):
+            continue
+        findings.append((stmt.start_line, "hardcoded secret assigned across lines — move it to a server-side environment variable", redact_evidence(lines[stmt.start_line - 1].strip())))
+    return findings
+
+
 def check_vib12(path, text):
-    """Hardcoded secret assigned across lines (Python AST).
+    """Hardcoded secret assigned across lines (Python AST, JS/TS statements).
 
     The VIB-09 line regex cannot see a secret whose value no single
     line holds whole — a parenthesised implicit concatenation split
@@ -741,12 +917,22 @@ def check_vib12(path, text):
     so one secret is never reported twice. Dict values with a
     sensitive key are covered the same way. A value read from the
     environment, or a placeholder, is not flagged.
+
+    JavaScript and TypeScript files get the same check on joined
+    statements (js_statements.py): a secret built by concatenation
+    over several lines, a secret in a template literal — which VIB-09
+    cannot see at all — or a secret in an object literal value. The
+    joiner is not a parser: a secret built through an alias, a
+    helper, or .join is not followed, and a template literal nested
+    inside another template's ${...} ends the match early.
     """
     findings = []
     if is_test_file(path):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
+    if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+        return _js_secret_findings(path, text)
     if not path.endswith(".py"):
         return findings
     try:

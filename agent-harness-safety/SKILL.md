@@ -12,6 +12,37 @@ Use this skill whenever you give an AI agent tools, keys or access to act on you
 
 - Give the agent a tool allow-list, and refuse any tool call that is not on the list.
 
+## Run the pre-tool guard at runtime
+
+- Register scripts/pre-tool-guard.py as a PreToolUse hook, because it is the runtime defense behind HAR-08: it reads the tool call before it runs and blocks the destructive ones, instead of trusting the model to refuse.
+- The guard reads one JSON object on stdin, in the shape Claude Code documents for PreToolUse: hook_event_name, tool_name, tool_input, tool_use_id, session_id, transcript_path, cwd and permission_mode, with tool_input.command for Bash and tool_input.file_path for Read, Write and Edit. Gemini CLI sends the same shape under the BeforeTool event, with run_shell_command as the shell tool and read_file, write_file and replace as the file tools, and the same command and file_path fields.
+- It blocks a shell command that runs rm with recursive and force flags, a curl or wget call to a host outside your allowlist, a read or copy of a file whose name starts with .env, and a bare env, printenv, export or set that would dump the environment. It blocks a WebFetch or web_fetch call to a host outside your allowlist too.
+- It allows a call it cannot judge and says so in the log, instead of guessing: a missing tool name, a missing command or file path, an unknown tool, or a curl with no literal URL, which happens when the URL comes from a variable. A variable URL is a hole in the guard, so treat an unresolved-host log line as a prompt to pin the URL down, not as a clean bill of health.
+- The allowlist starts empty, so every outbound curl and fetch is blocked until you add hosts: edit ALLOWED_HOSTS at the top of the script, or set PRE_TOOL_GUARD_ALLOWED_HOSTS to a comma-separated list. Add only the hosts your project actually fetches from, and nothing else.
+- A blocked call exits 2 with the reason on stderr, and an allowed call exits 0 with no output. The guard never prints the command or the file contents anywhere: the log carries only the hook id, the event, the tool name, the session and tool use ids, the decision, the rule and the reason, so a secret inside a blocked command never lands in the log.
+- Every denial, and every allowed call the guard could not judge, is written as one JSON line to .claude/hooks.log under the working directory from the payload. A denial names the hook id pre-tool-guard and the event PreToolUse in the same line, with decision denied, which is exactly the evidence HAR-08 asks for. A routine allow is not logged, so the log stays a record of blocks and gaps.
+- Register it in .claude/settings.json like this, with the matcher left wide on purpose: the guard decides per tool and allows what it does not judge, so narrowing the matcher to Bash alone would silently skip the Read and WebFetch checks.
+  ```json
+  {
+    "hooks": {
+      "PreToolUse": [
+        {
+          "matcher": "*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "python3 ${CLAUDE_PROJECT_DIR}/scripts/pre-tool-guard.py"
+            }
+          ]
+        }
+      ]
+    }
+  }
+  ```
+- In Gemini CLI the same script registers under BeforeTool in .gemini/settings.json, with the matcher left wide and the command set to the real path of the script on your machine.
+- Test it before you trust it: pipe a sample payload at it and check the exit code, then run the deny case once for real and confirm .claude/hooks.log holds the denial and harness-audit.py passes HAR-08. Run its tests with python3 -m unittest discover -s scripts/tests, test file test_pre_tool_guard.py, and run the script itself with --self-test for its built-in block and allow cases.
+- What the guard does not prove: it reads the command string, so a command that builds the destructive string at runtime, like eval with a variable, slips past it. It also cannot stop a hook that never runs, so set onFailure to block in settings if a failed hook must stop the call instead of letting it through.
+
 ## Give every agent its own identity
 
 - Give every agent its own key and identity from day one, and never share one key between agents or people.
@@ -56,7 +87,7 @@ Use this skill whenever you give an AI agent tools, keys or access to act on you
 - Attenuate capabilities at every handoff. When one agent hands work to another, the receiver gets only the capabilities the next step needs, short-lived and narrowly scoped — never the sender's full scope. OWASP ASI03 Identity and Privilege Abuse requires task-scoped, time-bound permissions, short-lived narrowly scoped tokens per delegation, and detection of delegated and transitive permissions: its example is a finance agent delegating to a database-query agent while passing all of its own privileges along, which is exactly the handoff to refuse.
 - Worked check: change one pinned tool description by one character in a test copy of the server, restart the agent, and confirm the harness refuses the tool and reports hash drift instead of calling it. Hand a task from a high-privilege agent to a low-privilege one and confirm the receiver cannot reach the sender's tools — list the tools the receiver can see and compare them with the sender's list.
 
-- This skill ships with no dedicated checker script of its own: harness-audit.py covers only the settings and hooks pillars, and the approval-binding rules above are enforced by the reference store, not by a checker. Do not claim a passing audit proves the approval rules hold.
+- This skill ships with a runtime guard script, scripts/pre-tool-guard.py, but no dedicated checker script of its own: harness-audit.py covers only the settings and hooks pillars, and the approval-binding rules above are enforced by the reference store, not by a checker. Do not claim a passing audit proves the approval rules hold.
 
 ## Log every action and try to break the rules
 

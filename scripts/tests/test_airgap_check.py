@@ -211,14 +211,26 @@ class TestOptInGuard(unittest.TestCase):
         })
         self.assertIn("AIR-05", findings_of(out))
 
-    def test_non_python_file_keeps_the_file_text_check(self):
-        # JavaScript cannot be parsed here, so the old rule stands: an
-        # opt-in word anywhere in the file guards the call.
+    def test_js_file_needs_a_structural_guard(self):
+        # JavaScript and TypeScript now get the same structural check
+        # Python has: an opt-in word in a comment does not guard the
+        # call — the call must sit inside an if that names the flag.
         code, out = run_check({
             "src/app.js": (
                 "const r = await fetch('http://localhost:11434/api/generate');\n"
                 "// set USE_HOSTED_FALLBACK to enable the hosted fallback\n"
                 "const r2 = await fetch('https://api.anthropic.com/v1/messages');\n"
+            ),
+        })
+        self.assertIn("AIR-05", findings_of(out))
+
+    def test_js_call_inside_optin_if_is_guarded(self):
+        code, out = run_check({
+            "src/app.js": (
+                "const r = await fetch('http://localhost:11434/api/generate');\n"
+                "if (process.env.USE_HOSTED_FALLBACK) {\n"
+                "  const r2 = await fetch('https://api.anthropic.com/v1/messages');\n"
+                "}\n"
             ),
         })
         self.assertNotIn("AIR-05", findings_of(out))
@@ -245,6 +257,231 @@ class TestOptInGuard(unittest.TestCase):
             ),
         })
         self.assertNotIn("AIR-05", findings_of(out))
+
+
+class TestTsStatements(unittest.TestCase):
+    """AIR-01 and AIR-05 for TypeScript/JavaScript read joined statements.
+
+    A fetch split over lines is one call with its URL, not a call with
+    a dynamic URL plus a bare URL on the next line.
+    """
+
+    LOCAL_TS = "const r = await fetch('http://localhost:11434/api/generate');\n"
+
+    def test_multiline_fetch_to_hosted_host_is_flagged_once(self):
+        code, out = run_check({
+            "src/app.ts": (
+                self.LOCAL_TS +
+                "const r2 = await fetch(\n"
+                "  'https://api.openai.com/v1/chat/completions',\n"
+                "  { method: 'POST' }\n"
+                ");\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        air01 = [f for f in data["findings"] if f["id"] == "AIR-01"]
+        self.assertEqual(len(air01), 1)
+        self.assertEqual(air01[0]["line"], 2)
+        self.assertFalse(any(f["id"] == "AIR-02" for f in data["findings"]))
+        self.assertTrue(any(f["id"] == "AIR-05" for f in data["findings"]))
+        self.assertEqual(code, 1, out)
+
+    def test_multiline_fetch_inside_optin_if_is_guarded(self):
+        code, out = run_check({
+            "src/app.ts": (
+                self.LOCAL_TS +
+                "if (process.env.USE_HOSTED_FALLBACK) {\n"
+                "  const r2 = await fetch(\n"
+                "    'https://api.openai.com/v1/chat/completions',\n"
+                "    { method: 'POST' }\n"
+                "  );\n"
+                "}\n"
+            ),
+        })
+        self.assertIn("AIR-01", findings_of(out))  # the host still needs --allow-host
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_multiline_fetch_to_local_host_passes(self):
+        code, out = run_check({
+            "src/app.ts": (
+                "const r = await fetch(\n"
+                "  'http://localhost:11434/api/generate',\n"
+                "  { method: 'POST' }\n"
+                ");\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-05", findings_of(out))
+
+
+class TestHelperTaint(unittest.TestCase):
+    """AIR-05 follows hosted calls into helper functions, across files.
+
+    A hosted call inside a helper is on the default path only when
+    some call site of that helper is unguarded. The call sites are
+    matched by name, in the same file or another file in the scanned
+    tree.
+    """
+
+    LOCAL = "import requests\nr = requests.post('http://localhost:11434/api/generate', json={})\n"
+    HELPER = (
+        "import requests\n"
+        "def _call_openai(prompt):\n"
+        "    return requests.post('https://api.openai.com/v1/chat/completions', json={'prompt': prompt})\n"
+    )
+
+    def test_helper_called_from_guarded_site_passes(self):
+        code, out = run_check({
+            "src/llm_client.py": self.HELPER,
+            "src/router.py": (
+                self.LOCAL +
+                "import os\n"
+                "from llm_client import _call_openai\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    answer = _call_openai('hi')\n"
+            ),
+        })
+        self.assertIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_helper_called_from_unguarded_site_fails_at_the_call_site(self):
+        code, out = run_check({
+            "src/llm_client.py": self.HELPER,
+            "src/router.py": (
+                self.LOCAL +
+                "from llm_client import _call_openai\n"
+                "answer = _call_openai('hi')\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        air05 = [f for f in data["findings"] if f["id"] == "AIR-05"]
+        self.assertEqual(len(air05), 1)
+        self.assertEqual(air05[0]["file"], "src/router.py")
+        self.assertEqual(air05[0]["line"], 4)
+        self.assertEqual(code, 1, out)
+
+    def test_helper_guarded_in_the_same_file_passes(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "import os\n"
+                "def _call_openai(prompt):\n"
+                "    return requests.post('https://api.openai.com/v1/chat/completions', json={'prompt': prompt})\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    answer = _call_openai('hi')\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_helper_never_called_fails_at_the_hosted_call(self):
+        code, out = run_check({
+            "src/llm_client.py": self.HELPER,
+            "src/app.py": self.LOCAL,
+        }, args=["--json"])
+        data = json.loads(out)
+        air05 = [f for f in data["findings"] if f["id"] == "AIR-05"]
+        self.assertEqual(len(air05), 1)
+        self.assertEqual(air05[0]["file"], "src/llm_client.py")
+        self.assertEqual(air05[0]["line"], 3)
+        self.assertEqual(code, 1, out)
+
+    def test_helper_chain_through_a_plain_function_passes(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "import os\n"
+                "def _call_openai(prompt):\n"
+                "    return requests.post('https://api.openai.com/v1/chat/completions', json={'prompt': prompt})\n"
+                "def ask(prompt):\n"
+                "    return _call_openai(prompt)\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    answer = ask('hi')\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_helper_with_one_unguarded_call_site_fails_there_only(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "import os\n"
+                "def _call_openai(prompt):\n"
+                "    return requests.post('https://api.openai.com/v1/chat/completions', json={'prompt': prompt})\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    a = _call_openai('hi')\n"
+                "b = _call_openai('hi')\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        air05 = [f for f in data["findings"] if f["id"] == "AIR-05"]
+        self.assertEqual(len(air05), 1)
+        self.assertEqual(air05[0]["line"], 8)
+        self.assertEqual(code, 1, out)
+
+    def test_helper_guarded_inside_its_own_body_passes(self):
+        # The hosted call inside the helper is itself wrapped in an
+        # opt-in if, so the helper is covered whatever calls it.
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "import os\n"
+                "def _call_openai(prompt):\n"
+                "    if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "        return requests.post('https://api.openai.com/v1/chat/completions', json={'prompt': prompt})\n"
+                "answer = _call_openai('hi')\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_helper_called_through_a_module_attribute_is_tracked(self):
+        code, out = run_check({
+            "src/llm_client.py": self.HELPER,
+            "src/router.py": (
+                self.LOCAL +
+                "import os\n"
+                "import llm_client\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    answer = llm_client._call_openai('hi')\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_js_helper_called_from_guarded_site_passes(self):
+        code, out = run_check({
+            "src/llm_client.js": (
+                "async function callOpenai(prompt) {\n"
+                "  return fetch('https://api.openai.com/v1/chat/completions', { method: 'POST' });\n"
+                "}\n"
+            ),
+            "src/router.js": (
+                "const r = await fetch('http://localhost:11434/api/generate');\n"
+                "if (process.env.USE_HOSTED_FALLBACK) {\n"
+                "  const answer = await callOpenai('hi');\n"
+                "}\n"
+            ),
+        })
+        self.assertIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_js_helper_called_from_unguarded_site_fails(self):
+        code, out = run_check({
+            "src/llm_client.js": (
+                "async function callOpenai(prompt) {\n"
+                "  return fetch('https://api.openai.com/v1/chat/completions', { method: 'POST' });\n"
+                "}\n"
+            ),
+            "src/router.js": (
+                "const r = await fetch('http://localhost:11434/api/generate');\n"
+                "const answer = await callOpenai('hi');\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        air05 = [f for f in data["findings"] if f["id"] == "AIR-05"]
+        self.assertEqual(len(air05), 1)
+        self.assertEqual(air05[0]["file"], "src/router.js")
+        self.assertEqual(air05[0]["line"], 2)
+        self.assertEqual(code, 1, out)
 
 
 class TestOutput(unittest.TestCase):

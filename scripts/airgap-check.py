@@ -37,11 +37,24 @@ Checks:
                   parses the file (ast module) and requires the call
                   to sit inside an if whose condition names an opt-in
                   flag — a flag mentioned anywhere else in the file
-                  does not guard the call. Other files, and Python
-                  files that cannot be parsed, keep the old check:
-                  an opt-in word anywhere in the file. WARN when
+                  does not guard the call. JavaScript and TypeScript
+                  files get the same check on joined statements (see
+                  js_statements.py): the call must sit inside an if
+                  whose condition names the opt-in flag, and a call
+                  split over lines is read as one statement with its
+                  URL, so a multiline fetch is no longer reported as
+                  a call with a dynamic URL. A hosted call inside a
+                  helper function passes only when every call site of
+                  that helper sits inside such an if, in the same file
+                  or another file in the scanned tree. Other files,
+                  and Python files that cannot be parsed, keep the old
+                  check: an opt-in word anywhere in the file. WARN when
                   hosted calls exist but no local runtime is
-                  configured at all
+                  configured at all. Limits: a guard by early return
+                  is not recognised; helpers are matched by name, not
+                  by import, so two helpers sharing a name count as
+                  one; dynamic dispatch, decorators, and re-exports
+                  across packages are not tracked.
 
 A finding is a signal to look, not a verdict. A call the script cannot
 classify — a dynamic URL, a host built from variables — is reported as a
@@ -78,7 +91,36 @@ import os
 import re
 import sys
 
+try:
+    from js_statements import (
+        function_frames,
+        guarded_lines,
+        normalize_js_statements,
+        strip_js_strings,
+    )
+
+    _JS_STATEMENTS = True
+except ImportError:
+    # The script is also run on its own, copied into a project, and
+    # loaded by path in the tests: in both cases the helper module
+    # may not sit on sys.path yet. Without it the JavaScript and
+    # TypeScript checks fall back to the old line matching instead of
+    # failing the run.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from js_statements import (
+            function_frames,
+            guarded_lines,
+            normalize_js_statements,
+            strip_js_strings,
+        )
+
+        _JS_STATEMENTS = True
+    except ImportError:
+        _JS_STATEMENTS = False
+
 CODE_EXTS = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".sh", ".bash"}
+JS_TS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 CONFIG_EXTS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
 SKIP_DIRS = {
     "node_modules", ".git", ".venv", "venv", "__pycache__",
@@ -222,6 +264,211 @@ def guarded_lines_for_python(text):
             for stmt in node.body:
                 guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
     return guarded
+
+
+def _call_units(path, text):
+    """(line_no, text, first_line, end_line) units the call scan reads.
+
+    JavaScript and TypeScript files are read as joined statements when
+    the helper module is available, so a call split over lines is one
+    unit with its URL; other files, and JavaScript and TypeScript
+    without the helper, are read line by line. first_line and end_line
+    are the unit's line range, for ignore comments that sit on a line
+    other than the one the call starts on.
+    """
+    if _JS_STATEMENTS and path.endswith(tuple(JS_TS_EXTS)):
+        units = []
+        for stmt in normalize_js_statements(text):
+            units.append((stmt.start_line, stmt.text, stmt.first_line, stmt.end_line))
+        return units, True
+    lines = text.splitlines()
+    return [(i, line, i, i) for i, line in enumerate(lines, 1)], False
+
+
+def _site_guarded(rel, line_no, file_guards, files_text):
+    """True when a call site at line_no sits inside a guarded if.
+
+    file_guards holds, per file, the set of guarded lines from the
+    structural check (Python AST, or joined statements for
+    JavaScript and TypeScript), or None when the file has no
+    structural check — an unparseable Python file, a JavaScript or
+    TypeScript file without the helper module, or any other language
+    — in which case an opt-in word anywhere in the file still guards,
+    as before.
+    """
+    guarded = file_guards.get(rel)
+    if guarded is not None:
+        return line_no in guarded
+    return bool(OPT_IN_RE.search(files_text.get(rel, "")))
+
+
+def _innermost(ranges, line):
+    """Name of the innermost (start, end, name) range holding line, or None."""
+    best = None
+    for start, end, name in ranges:
+        if start <= line <= end and (best is None or start > best[0]):
+            best = (start, end, name)
+    return best[2] if best else None
+
+
+def _index_helpers(files_text, hosted_sites):
+    """Index helper functions that contain hosted calls, and their call sites.
+
+    Returns (helpers, call_sites, internal, all_names):
+    - helpers: name -> {"defs": [(rel, start, end)], "hosted": [(rel, line)]}
+    - call_sites: [(name, rel, line, enclosing_name_or_None, first_line, end_line)]
+    - internal: {(rel, line)} hosted-site keys inside a helper definition.
+    - all_names: every function name defined in the scanned tree, so
+      coverage can follow a chain through a plain function that holds
+      no hosted call of its own.
+
+    A helper is a function definition whose body holds a hosted call.
+    Call sites are matched by the callee's name, not by its import:
+    two helpers sharing a name count as one, and a call through a
+    module attribute (llm_client._call_openai) counts the same as a
+    bare call. What is not tracked: dynamic dispatch (a function held
+    in a variable, getattr), decorators that wrap the call, and
+    re-exports across packages. A file that cannot be parsed (Python)
+    or has no helper module (JavaScript and TypeScript) contributes
+    no definitions and no call sites, so a helper called only from
+    such a file is reported as never called.
+    """
+    defs_by_name = {}
+    for rel, text in files_text.items():
+        if rel.endswith(".py"):
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defs_by_name.setdefault(node.name, []).append(
+                        (rel, node.lineno, node.end_lineno or node.lineno)
+                    )
+        elif _JS_STATEMENTS and rel.endswith(tuple(JS_TS_EXTS)):
+            for frame in function_frames(normalize_js_statements(text)):
+                defs_by_name.setdefault(frame.name, []).append(
+                    (rel, frame.start_line, frame.end_line)
+                )
+
+    helpers = {}
+    internal = set()
+    for rel, line_no, host in hosted_sites:
+        ranges = [
+            (start, end, name)
+            for name, defs in defs_by_name.items()
+            for (drel, start, end) in defs
+            if drel == rel
+        ]
+        enclosing = _innermost(ranges, line_no)
+        if enclosing is None:
+            continue
+        helpers.setdefault(enclosing, {"defs": [], "hosted": []})
+        helpers[enclosing]["hosted"].append((rel, line_no))
+        internal.add((rel, line_no))
+    for name, defs in defs_by_name.items():
+        if name in helpers:
+            helpers[name]["defs"] = defs
+
+    call_sites = []
+    for rel, text in files_text.items():
+        file_ranges = [
+            (start, end, name)
+            for name, defs in defs_by_name.items()
+            for (drel, start, end) in defs
+            if drel == rel
+        ]
+        if rel.endswith(".py"):
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                callee = None
+                if isinstance(func, ast.Name):
+                    callee = func.id
+                elif isinstance(func, ast.Attribute):
+                    callee = func.attr
+                if callee is None or callee not in defs_by_name:
+                    continue
+                call_sites.append((
+                    callee, rel, node.lineno,
+                    _innermost(file_ranges, node.lineno),
+                    node.lineno, node.end_lineno or node.lineno,
+                ))
+        elif _JS_STATEMENTS and rel.endswith(tuple(JS_TS_EXTS)):
+            stmts = normalize_js_statements(text)
+            frames = function_frames(stmts)
+            for stmt in stmts:
+                code = strip_js_strings(stmt.text)
+                for name in defs_by_name:
+                    if not re.search(r"\b" + re.escape(name) + r"\s*\(", code):
+                        continue
+                    # The statement that defines the helper is not a
+                    # call site of it.
+                    if any(
+                        f.name == name and f.start_line == stmt.start_line
+                        for f in frames
+                    ):
+                        continue
+                    call_sites.append((
+                        name, rel, stmt.start_line,
+                        _innermost(
+                            [(f.start_line, f.end_line, f.name) for f in frames],
+                            stmt.start_line,
+                        ),
+                        stmt.first_line, stmt.end_line,
+                    ))
+    return helpers, call_sites, internal, set(defs_by_name)
+
+
+def _covered_helpers(all_names, helpers, call_sites, file_guards, files_text):
+    """Names of functions whose hosted calls cannot run on the default path.
+
+    A function is covered when it has at least one call site and every
+    call site is covered — directly guarded by an opt-in if, or sitting
+    inside a covered function — or, for a helper, when every hosted
+    call inside it is itself wrapped in an opt-in if. The rule is
+    applied to a fixed point, so a chain (a guarded call into one
+    function, which calls the next) is covered end to end, including a
+    chain through a plain function that holds no hosted call of its
+    own. A function with no call sites is not covered: nothing in the
+    scanned tree shows it guarded, so a helper that is never called is
+    reported at the hosted call inside it.
+    """
+    by_name = {}
+    for site in call_sites:
+        by_name.setdefault(site[0], []).append(site)
+
+    def site_covered(site):
+        _, rel, line_no, enclosing, _, _ = site
+        if _site_guarded(rel, line_no, file_guards, files_text):
+            return True
+        return enclosing is not None and enclosing in covered
+
+    covered = set()
+    changed = True
+    while changed:
+        changed = False
+        for name in all_names:
+            if name in covered:
+                continue
+            sites = by_name.get(name, [])
+            if sites and all(site_covered(site) for site in sites):
+                covered.add(name)
+                changed = True
+                continue
+            helper = helpers.get(name)
+            if helper and helper["hosted"] and all(
+                _site_guarded(rel, line_no, file_guards, files_text)
+                for rel, line_no in helper["hosted"]
+            ):
+                covered.add(name)
+                changed = True
+    return covered
 
 
 # A credential value must never reach the output: not in text mode, not in
@@ -526,6 +773,10 @@ def scan(root, allow_hosts):
     local_runtime = False
     hosted_sites = []  # (rel path, line no, host) for AIR-05
     files_text = {}
+    # Per file, the set of guarded lines from the structural check
+    # (Python AST, or joined statements for JavaScript and TypeScript),
+    # or None when the file has no structural check. See _site_guarded.
+    file_guards = {}
 
     for path in walk_files(root, traversal_errors):
         text = read_text(path)
@@ -541,57 +792,69 @@ def scan(root, allow_hosts):
         if "ollama" in low or "ollama_host" in low or "local_model" in low:
             local_runtime = True
 
-        for i, line in enumerate(lines, 1):
-            is_call = any(p.search(line) for p in CALL_PATTERNS)
-            has_url = bool(URL_RE.search(line) or WSS_RE.search(line))
+        units, is_js = _call_units(path, text)
+        if rel.endswith(".py"):
+            file_guards[rel] = guarded_lines_for_python(text)
+        elif is_js:
+            file_guards[rel] = guarded_lines(
+                normalize_js_statements(text), OPT_IN_RE
+            )
+
+        for line_no, unit_text, first_line, end_line in units:
+            # Call patterns match code, not words inside a string:
+            # a string that mentions fetch( is not a call.
+            code_text = strip_js_strings(unit_text) if is_js else unit_text
+            is_call = any(p.search(code_text) for p in CALL_PATTERNS)
+            has_url = bool(URL_RE.search(unit_text) or WSS_RE.search(unit_text))
             if not is_call and not has_url:
                 continue
-            host, kind = extract_host(line)
+            host, kind = extract_host(unit_text)
+            evidence = redact_evidence(lines[line_no - 1].strip())[:160]
             if kind == "relative":
                 continue  # same-origin path, not an outbound call
             if is_call and kind == "dynamic" and not has_url:
-                if not ignored(line, "AIR-02"):
+                if not any(ignored(lines[n - 1], "AIR-02") for n in range(first_line, end_line + 1)):
                     findings.append({
-                        "id": "AIR-02", "severity": "WARN", "file": rel, "line": i,
+                        "id": "AIR-02", "severity": "WARN", "file": rel, "line": line_no,
                         "message": "outbound call with a dynamic URL — the target cannot be checked statically; confirm it is local",
-                        "evidence": redact_evidence(line.strip())[:160],
+                        "evidence": evidence,
                         "remediation": "make the target explicit (a named constant or config value) so it can be audited, or waive it in writing",
                     })
                 continue
             if not host:
                 continue
             if is_local_host(host):
-                if host in ("localhost", "127.0.0.1") and ":11434" in line:
+                if host in ("localhost", "127.0.0.1") and ":11434" in unit_text:
                     local_runtime = True
                 findings.append({
-                    "id": "AIR-03", "severity": "PASS", "file": rel, "line": i,
+                    "id": "AIR-03", "severity": "PASS", "file": rel, "line": line_no,
                     "message": f"outbound call to local host {host}",
-                    "evidence": redact_evidence(line.strip())[:160],
+                    "evidence": evidence,
                     "remediation": "",
                 })
                 continue
             if is_hosted_host(host):
-                hosted_sites.append((rel, i, host))
+                hosted_sites.append((rel, line_no, host))
                 if host in allow_hosts:
                     findings.append({
-                        "id": "AIR-01", "severity": "PASS", "file": rel, "line": i,
+                        "id": "AIR-01", "severity": "PASS", "file": rel, "line": line_no,
                         "message": f"outbound call to hosted host {host} — allowed with --allow-host",
-                        "evidence": redact_evidence(line.strip())[:160],
+                        "evidence": evidence,
                         "remediation": "",
                     })
-                elif not ignored(line, "AIR-01"):
+                elif not any(ignored(lines[n - 1], "AIR-01") for n in range(first_line, end_line + 1)):
                     findings.append({
-                        "id": "AIR-01", "severity": "FAIL", "file": rel, "line": i,
+                        "id": "AIR-01", "severity": "FAIL", "file": rel, "line": line_no,
                         "message": f"outbound call to hosted-model/API host {host} — the question, the snippets or the key leaves the machine",
-                        "evidence": redact_evidence(line.strip())[:160],
+                        "evidence": evidence,
                         "remediation": f"remove the call, point it at the local runtime, or pass --allow-host {host} only if the call is intended",
                     })
                 continue
-            if not ignored(line, "AIR-02"):
+            if not any(ignored(lines[n - 1], "AIR-02") for n in range(first_line, end_line + 1)):
                 findings.append({
-                    "id": "AIR-02", "severity": "WARN", "file": rel, "line": i,
+                    "id": "AIR-02", "severity": "WARN", "file": rel, "line": line_no,
                     "message": f"outbound call to external host {host}",
-                    "evidence": redact_evidence(line.strip())[:160],
+                    "evidence": evidence,
                     "remediation": "confirm the host is an intended service; if it is a model API, add it to the hosted list or allow it explicitly",
                 })
 
@@ -603,31 +866,75 @@ def scan(root, allow_hosts):
             })
 
     # AIR-05: the hosted fallback must be off by default. A hosted call
-    # is on the default path unless an explicit opt-in wraps it. For
-    # Python files the wrap is checked by parsing: the call must sit
-    # inside an if whose condition names the opt-in flag. Other files,
-    # and Python files that cannot be parsed, keep the old check — an
-    # opt-in word anywhere in the file.
+    # is on the default path unless an explicit opt-in wraps it. A
+    # direct call is checked where it sits: inside an if whose
+    # condition names the opt-in flag (Python AST, or joined statements
+    # for JavaScript and TypeScript), or an opt-in word anywhere in
+    # the file for other files and unparseable Python. A hosted call
+    # inside a helper function is checked at the helper's call sites
+    # instead: it passes only when every call site is itself guarded,
+    # in the same file or another file in the scanned tree, following
+    # chains of helpers to a fixed point. A helper that is never
+    # called in the scanned tree is reported at the hosted call inside
+    # it, because nothing in the tree shows it guarded.
     if hosted_sites and local_runtime:
+        helpers, call_sites, internal, all_names = _index_helpers(files_text, hosted_sites)
         by_file = {}
         for rel, line_no, host in hosted_sites:
+            if (rel, line_no) in internal:
+                continue  # checked at the helper's call sites, below
             by_file.setdefault(rel, []).append((line_no, host))
         for rel, sites in by_file.items():
             text = files_text.get(rel, "")
-            guarded = guarded_lines_for_python(text) if rel.endswith(".py") else None
-            if guarded is None and OPT_IN_RE.search(text):
-                continue
+            lines = text.splitlines()
             for line_no, host in sites:
-                if guarded is not None and line_no in guarded:
+                if _site_guarded(rel, line_no, file_guards, files_text):
                     continue
-                if ignored(text.splitlines()[line_no - 1], "AIR-05"):
+                if ignored(lines[line_no - 1], "AIR-05"):
                     continue
                 findings.append({
                     "id": "AIR-05", "severity": "FAIL", "file": rel, "line": line_no,
                     "message": f"hosted call to {host} on the default path — no if naming an explicit opt-in flag wraps this call; the skill requires the hosted fallback to be off by default",
-                    "evidence": redact_evidence(text.splitlines()[line_no - 1].strip())[:160],
+                    "evidence": redact_evidence(lines[line_no - 1].strip())[:160],
                     "remediation": "wrap the call in an if that checks an explicit opt-in (for example if os.getenv('USE_HOSTED_FALLBACK'):) and keep it off by default",
                 })
+        covered = _covered_helpers(all_names, helpers, call_sites, file_guards, files_text)
+        sites_by_helper = {}
+        for site in call_sites:
+            sites_by_helper.setdefault(site[0], []).append(site)
+        for name, helper in helpers.items():
+            if name in covered:
+                continue
+            sites = sites_by_helper.get(name, [])
+            if sites:
+                def_files = sorted({drel for drel, _, _ in helper["defs"]})
+                for _, rel, line_no, enclosing, first_line, end_line in sites:
+                    if _site_guarded(rel, line_no, file_guards, files_text):
+                        continue
+                    if enclosing is not None and enclosing in covered:
+                        continue
+                    lines = files_text[rel].splitlines()
+                    if any(ignored(lines[n - 1], "AIR-05") for n in range(first_line, end_line + 1)):
+                        continue
+                    findings.append({
+                        "id": "AIR-05", "severity": "FAIL", "file": rel, "line": line_no,
+                        "message": f"hosted call inside helper {name} ({', '.join(def_files)}) reaches the default path through this unguarded call site — no if naming an explicit opt-in flag wraps this call",
+                        "evidence": redact_evidence(lines[line_no - 1].strip())[:160],
+                        "remediation": "wrap this call site in an if that checks an explicit opt-in (for example if os.getenv('USE_HOSTED_FALLBACK'):), or guard every call site of the helper",
+                    })
+            else:
+                for rel, line_no in helper["hosted"]:
+                    if _site_guarded(rel, line_no, file_guards, files_text):
+                        continue
+                    lines = files_text[rel].splitlines()
+                    if ignored(lines[line_no - 1], "AIR-05"):
+                        continue
+                    findings.append({
+                        "id": "AIR-05", "severity": "FAIL", "file": rel, "line": line_no,
+                        "message": f"hosted call inside helper {name}, which is never called inside the scanned tree — nothing in the tree shows it guarded; the skill requires the hosted fallback to be off by default",
+                        "evidence": redact_evidence(lines[line_no - 1].strip())[:160],
+                        "remediation": "wrap the call in an if that checks an explicit opt-in (for example if os.getenv('USE_HOSTED_FALLBACK'):), or remove the helper",
+                    })
     elif hosted_sites and not local_runtime:
         rel, line_no, host = hosted_sites[0]
         findings.append({

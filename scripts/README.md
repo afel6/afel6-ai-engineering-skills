@@ -22,12 +22,12 @@ Maturity labels:
 
 | Skill | Executable standard | Checks | Maturity | Coverage |
 | --- | --- | --- | --- | --- |
-| `vibecode-security` | `audit-vibecode.py` | VIB-01–VIB-10, VIB-12 (11) | Beta | Checks 11 security items: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL (parsed with Python's AST, so SQL built by concatenation across lines, f-strings, percent formatting and `.format()` is caught), `Math.random` tokens, JWT `alg: none`, views without `security_invoker`, shipped source maps, an exposed `.git`, hardcoded secrets (including secrets split across lines), and servers bound to `0.0.0.0` (warning). Does not check IDOR, prompt injection, price-from-browser, SSRF allowlists or rate limits — those need the manual audit in the skill. |
+| `vibecode-security` | `audit-vibecode.py` | VIB-01–VIB-10, VIB-12 (11) | Beta | Checks 11 security items: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL (parsed with Python's AST, so SQL built by concatenation across lines, f-strings, percent formatting and `.format()` is caught), `Math.random` tokens, JWT `alg: none`, views without `security_invoker`, shipped source maps, an exposed `.git`, hardcoded secrets (including secrets split across lines), and servers bound to `0.0.0.0` (warning). For JavaScript and TypeScript, a shared statement normalizer joins multiline statements first, so VIB-03 and VIB-12 read a query or secret split over lines as one statement; it is not a parser, so aliased or dynamically built constructs can still evade it. Does not check IDOR, prompt injection, price-from-browser, SSRF allowlists or rate limits — those need the manual audit in the skill. |
 | `memory-as-model` | `memory-eval.py` | Baseline runner, no pass/fail checks | Experimental | Runs a deterministic keyword-overlap retrieval baseline over a JSONL fact set and reports three results — answer correctness, source coverage, and joint success — for single- and multi-document questions separately, each with its own denominator. Measures the baseline only — it does not implement or score a memory model. The memory model must beat the baseline joint success on both axes on the same set with the same scoring, and report all three results in the same shape. |
-| `air-gapped-deployment` | `airgap-check.py` | AIR-01–AIR-05 (5) | Experimental | Lists outbound call sites and the hosts they reach, and flags hosted-model calls on the default path. AIR-05 parses Python files and requires each hosted call to sit inside an `if` whose condition names the opt-in flag — a flag mentioned elsewhere in the file no longer guards the call. Does not prove a system is air-gapped: a call built at runtime, a dependency phoning home, or traffic the patterns miss will not be found. |
+| `air-gapped-deployment` | `airgap-check.py` | AIR-01–AIR-05 (5) | Experimental | Lists outbound call sites and the hosts they reach, and flags hosted-model calls on the default path. AIR-05 parses Python files and requires each hosted call to sit inside an `if` whose condition names the opt-in flag — a flag mentioned elsewhere in the file no longer guards the call. JavaScript and TypeScript calls get the same structural guard, and AIR-05 tracks hosted calls through helper functions across the scanned tree — a helper passes only when every call site sits inside an opt-in if; matching is by name, and dynamic dispatch, decorators and re-exports are not tracked. Does not prove a system is air-gapped: a call built at runtime, a dependency phoning home, or traffic the patterns miss will not be found. |
 | `evals-and-testing` | `eval-check.py` | EVAL-01–EVAL-05 (5) | Experimental | Compares two paired evaluation runs: accuracy per run, McNemar test on the paired outcomes, confidence interval for the difference. A p-value above 0.05 means "not enough evidence", never "no difference". EVAL-S6 checks the skill states the paired counts (b, c) and sample sizes behind its worked p values. Does not judge whether an answer is correct — it trusts the per-row labels it is given. |
 | `agent-control` | `harness-audit.py` | HAR-01–HAR-12 (12) | Experimental | Reports each of the 8 pillars, the three files and prompt-as-code as PRESENT or MISSING, with the path found or what to create. Covers the safety pillars from `agent-harness-safety` too (settings and hooks). Presence is not quality — a present CLAUDE.md can still be wrong. |
-| `agent-harness-safety` | `harness-audit.py` (partial) | HAR-07, HAR-08 | Experimental | The settings and hooks pillars only. Deny hooks, per-agent identities, human approval and the audit log still need their own standard. The atomic approval store is a reference implementation in `examples/agent-harness-safety/`, not a checker. |
+| `agent-harness-safety` | `harness-audit.py` (partial) | HAR-07, HAR-08 | Experimental | The settings and hooks pillars only. Deny hooks, per-agent identities, human approval and the audit log still need their own standard. The atomic approval store is a reference implementation in `examples/agent-harness-safety/`, not a checker. The runtime defense is `scripts/pre-tool-guard.py`, a PreToolUse/BeforeTool hook that blocks destructive shell commands, outbound calls to non-allowlisted hosts and `.env` reads, and writes the denial event the audit credits. |
 | `rag-quality` | `rag-eval.py` | RAG-01–RAG-08 (8) | Experimental | Computes Recall@k, MRR and Precision@5 and checks citation mechanics — whether citations point at documents actually retrieved, and whether numeric claims carry a citation. RAG-08 checks claim support two ways: a lexical claim-coverage proxy, and an optional NLI hook whose verdicts stand only when a judge-eval.py calibration report vouches for the judge (see `--judge-report`). Does not judge whether an answer is true or a passage truly relevant — it only has the doc ids it is given. |
 | `token-economics-and-caching` | `cost-check.py` | COST-01–COST-06 (6) | Experimental | Recomputes every logged cost from its token counts and prices, aggregates cost by task and model, and checks a claimed saving against the inputs that actually changed. COST-06 prices cache-write tokens at the write rate and fails a caching claim when the write surcharge exceeds the read saving. A passing run means only that the arithmetic checks out against those prices — it does not prove the system is cheap, the saving is real, or the prices are right. Verify the prices against the bill. |
 | `data-pipelines` | `pipeline-check.py` | PIP-01–PIP-07 (7) | Experimental | Validates a pipeline run manifest: at least one row and at least one quality check scored, rows written matching rows read minus deduped and quarantined rows within the declared tolerance, and no failed check inside a run marked success. Reads the manifest, not the data — it cannot catch a wrong transform or a threshold chosen after the run. |
@@ -64,12 +64,12 @@ Every standard has a regression suite in `scripts/tests/`. Run them all
 from the repo root with `python3 -m unittest discover -s scripts/tests
 -v` — CI runs the same command on every push and pull request.
 
-- `test_audit_vibecode.py` — 57 tests for `audit-vibecode.py`.
+- `test_audit_vibecode.py` — 72 tests for `audit-vibecode.py`.
 - `test_memory_eval.py` — 26 tests for `memory-eval.py`.
 - `test_rag_eval.py` — 30 tests for `rag-eval.py`.
 - `test_eval_check.py` — 40 tests for `eval-check.py`.
 - `test_harness_audit.py` — 33 tests for `harness-audit.py`.
-- `test_airgap_check.py` — 37 tests for `airgap-check.py`.
+- `test_airgap_check.py` — 51 tests for `airgap-check.py`.
 - `test_cost_check.py` — 47 tests for `cost-check.py`.
 - `test_parametric_fixture.py` — 6 tests for the parametric-knowledge trial fixture.
 - `test_pipeline_check.py` — 23 tests for `pipeline-check.py`.
@@ -86,8 +86,10 @@ from the repo root with `python3 -m unittest discover -s scripts/tests
 - `test_judge_eval.py` — 18 tests for `judge-eval.py`.
 - `test_launch_gate_check.py` — 29 tests for `launch-gate-check.py`.
 - `test_verify_template.py` — 23 tests for the `verify-template.py` template in `examples/ship-and-signal/`.
+- `test_js_statements.py` — 28 tests for the shared `js_statements.py` statement normalizer.
+- `test_pre_tool_guard.py` — 40 tests for the `pre-tool-guard.py` runtime hook.
 
-549 tests in total. A suite proves what its standard catches and what it
+646 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

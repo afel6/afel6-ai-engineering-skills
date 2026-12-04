@@ -734,6 +734,160 @@ class TestAstSecrets(unittest.TestCase):
         self.assertNotIn("VIB-12", findings_of(out))
 
 
+class TestTsStatements(unittest.TestCase):
+    """VIB-03 and VIB-12 for TypeScript/JavaScript read joined statements.
+
+    Python gets a real parser; TypeScript and JavaScript get the
+    statement normalizer, so a query or a secret split over lines is
+    read as one statement with the line it starts on.
+    """
+
+    def test_multiline_ts_sql_concat_is_flagged(self):
+        code, out = run_audit({
+            "src/db.ts": (
+                'const q = "SELECT * FROM users WHERE id = " +\n'
+                "  userId;\n"
+                "await db.query(q);\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_multiline_ts_sql_concat_plus_on_next_line_is_flagged(self):
+        code, out = run_audit({
+            "src/db.ts": (
+                'const q = "SELECT * FROM users WHERE id = "\n'
+                "  + userId;\n"
+                "await db.query(q);\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_template_literal_sql_with_interpolation_is_flagged(self):
+        code, out = run_audit({
+            "src/db.ts": "const q = `SELECT * FROM users WHERE id = ${userId}`;\n",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_multiline_template_literal_sql_is_flagged(self):
+        code, out = run_audit({
+            "src/db.ts": (
+                "const q = `SELECT * FROM users\n"
+                "  WHERE id = ${userId}`;\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_static_template_literal_sql_is_not_flagged(self):
+        # A static template literal has no interpolation: it is the
+        # query text a parameterised call needs.
+        code, out = run_audit({
+            "src/db.ts": "const q = `SELECT * FROM users WHERE active = 1`;\n",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-03", findings_of(out))
+
+    def test_static_concatenated_sql_is_not_flagged(self):
+        # Two string literals joined by + hold no value from outside.
+        code, out = run_audit({
+            "src/db.ts": (
+                'const q = "SELECT * FROM users "\n'
+                '  + "WHERE active = 1";\n'
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-03", findings_of(out))
+
+    def test_multiline_ts_secret_is_flagged(self):
+        code, out = run_audit({
+            "src/config.ts": (
+                'const API_KEY = "sk-" +\n'
+                '  "live-abcdefgh12345678";\n'
+            ),
+        })
+        self.assertIn("VIB-12", findings_of(out))
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+
+    def test_template_literal_secret_is_flagged(self):
+        # VIB-09 cannot see backticks at all, so a template secret is
+        # VIB-12's, even on one line.
+        code, out = run_audit({
+            "src/config.ts": "const API_KEY = `sk-live-abcdefgh12345678`;\n",
+        })
+        self.assertIn("VIB-12", findings_of(out))
+        self.assertNotIn("VIB-09", findings_of(out))
+
+    def test_secret_in_object_literal_is_flagged(self):
+        code, out = run_audit({
+            "src/config.ts": (
+                "const cfg = {\n"
+                '  "api_key": "sk-" +\n'
+                '    "live-abcdefgh12345678",\n'
+                "};\n"
+            ),
+        })
+        self.assertIn("VIB-12", findings_of(out))
+
+    def test_plain_single_line_secret_is_vib09_only(self):
+        # One secret, one finding: VIB-12 must not duplicate VIB-09.
+        code, out = run_audit({
+            "src/config.ts": 'const API_KEY = "sk-live-abcdefgh12345678";\n',
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertTrue(any(f["id"] == "VIB-09" for f in data["findings"]))
+        self.assertFalse(any(f["id"] == "VIB-12" for f in data["findings"]))
+
+    def test_env_secret_is_not_flagged(self):
+        code, out = run_audit({
+            "src/config.ts": (
+                "const API_KEY = process.env.API_KEY\n"
+                "  || \"sk-live-abcdefgh12345678\";\n"
+            ),
+        })
+        self.assertNotIn("VIB-12", findings_of(out))
+
+    def test_interpolated_template_secret_is_not_flagged(self):
+        # A template with an interpolated value is not purely hardcoded.
+        code, out = run_audit({
+            "src/config.ts": "const API_KEY = `sk-live-${suffix}12345678`;\n",
+        })
+        self.assertNotIn("VIB-12", findings_of(out))
+
+    def test_json_text_in_a_string_is_not_a_secret_assignment(self):
+        # {"api_key": ...} inside a string is text, not a key.
+        code, out = run_audit({
+            "src/config.ts": (
+                "const s = `{\"api_key\": \"sk-live-abcdefgh12345678\"}`;\n"
+            ),
+        })
+        self.assertNotIn("VIB-12", findings_of(out))
+
+    def test_ignore_comment_on_first_line_suppresses_finding(self):
+        code, out = run_audit({
+            "src/db.ts": (
+                'const q = "SELECT * FROM users WHERE id = " +  // audit-vibecode: ignore VIB-03\n'
+                "  userId;\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-03", findings_of(out))
+
+    def test_finding_points_at_the_statement_start_line(self):
+        code, out = run_audit({
+            "src/db.ts": (
+                'const q = "SELECT * FROM users WHERE id = " +\n'
+                "  userId;\n"
+            ),
+        }, args=["--json"])
+        data = json.loads(out)
+        vib03 = [f for f in data["findings"] if f["id"] == "VIB-03"]
+        self.assertTrue(vib03)
+        self.assertEqual(vib03[0]["line"], 1)
+
+
 def run_audit_with_broken_link(args=None):
     """Create a clean app plus one code file that cannot be read, run the
     audit, return (code, out)."""

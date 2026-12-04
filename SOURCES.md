@@ -627,6 +627,9 @@ the method, not the numbers.
   projects the skills are grounded in. Cited in: README, and across the
   skills as worked examples. Status: the author's own work.
 
+- **Claude Code hooks reference** — Anthropic, code.claude.com/docs/en/hooks.md. The source for the `PreToolUse` stdin JSON shape (`hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`, `session_id`, `transcript_path`, `cwd`, `permission_mode`), the Bash `tool_input.command` and file-tool `tool_input.file_path` fields, the `"*"` matcher, the `onFailure: "block"` setting, and the exit-code rules (2 blocks with stderr as the reason, 0 with no output means no decision). Cited in: `agent-harness-safety`. Status: **verified** — read from the official docs 2026-12-04.
+- **Gemini CLI hooks reference** — Google, github.com/google-gemini/gemini-cli, `docs/hooks/reference.md` (main branch). The source for the `BeforeTool` stdin JSON shape (`session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, plus `tool_name` and `tool_input`), the `run_shell_command` and `read_file` tool names, and the exit-code rules (2 blocks with stderr as the reason). The `run_shell_command` `command` field and the file-tool `file_path` field were checked against the Gemini CLI tools reference. Cited in: `agent-harness-safety`. Status: **verified** — read from the official repo docs 2026-12-04.
+
 ## Creators credited in the README without a skill-level citation
 
 The README credits public advice from Bashiri Smith, Hayden Smith, Jake
