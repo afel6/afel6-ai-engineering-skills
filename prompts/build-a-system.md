@@ -61,6 +61,10 @@ each. As a guide, not a rule:
 - It must be measured, not just demoed: evals-and-testing, real-world-testing.
 - It will run in production: agent-production, token-economics-and-caching,
   product-ai-architecture.
+- It must keep working as more people use it: system-design-fundamentals —
+  load balancing, caching, replication, sharding, queues, idempotency,
+  circuit breaking, and observability, with the trade-off and the failure
+  mode for each.
 - It is a whole app from a short idea: harness-design — plan it, build one
   feature per sprint, and let a separate evaluator check each sprint.
   Audit the harness itself with harness-anatomy, run a long task with

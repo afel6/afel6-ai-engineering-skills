@@ -5,6 +5,34 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.11.0 — 2026-12-04
+
+New skill: `system-design-fundamentals`, the 24th skill. It covers the
+fifteen concepts from a short reel by Abdulrahman Gaoba that names each
+one in one sentence, and goes deeper than the reel: load balancing, CDN,
+caching, rate limiting, horizontal scaling, indexing, replication,
+sharding, consistent hashing, eventual consistency, message queues,
+idempotency, microservices, circuit breaking, and observability. Each
+concept carries the decision it answers, the trade-off it forces, the
+failure modes and how they show up in production, and a worked check the
+reader can run, plus a scale guide (about 100 users, 10,000, and
+1,000,000, labelled as estimates) and a build order for a solo builder,
+including what to defer and what to take as a managed service.
+
+The research was done from primary sources only where possible: the
+Google SRE Book and Workbook, AWS, Google Cloud, and Cloudflare docs,
+Stripe docs and engineering posts, PostgreSQL and Kubernetes docs, the
+Discord and PlanetScale engineering blogs, Azure Cosmos DB and Microsoft
+Learn patterns, the Fowler and Lewis microservices article, and the
+OpenTelemetry primer. Figures are attributed to their source in the
+skill or labelled illustrative or estimate. Two honest limits: the
+Dynamo paper and Kleppmann's Designing Data-Intensive Applications were
+consulted through MIT 6.824 lecture-note summaries, not read in the
+originals, and the SQS retention, message-size, and FIFO-throughput
+figures were cross-checked against AWS docs through search results, not
+read in the full quotas text. Both are flagged in SOURCES.md. No
+executable standard ships with this skill yet.
+
 ## 0.10.0 — 2026-12-03
 
 The seventh "make it 10" round: the grader's remaining fixes from the

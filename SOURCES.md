@@ -67,6 +67,15 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   harness upgrade alone solved 26 percent more tasks. Cited in:
   `agent-control`. Status: **as cited in the skill — not independently
   verified**.
+- **Dynamo: Amazon's Highly Available Key-Value Store (DeCandia and
+  colleagues, SOSP 2007) and Martin Kleppmann, Designing Data-Intensive
+  Applications, chapters 5 and 11** — the source for the replication
+  taxonomy (single-leader, multi-leader, leaderless), the consistent-hash
+  ring with N equal to 3, R equal to 2, W equal to 2, and the
+  effectively-once argument. Cited in: `system-design-fundamentals`.
+  Status: **as cited in the skill — not independently verified** — both
+  were consulted through MIT 6.824 lecture-note summaries, not read in the
+  originals; read the paper and the book before quoting them.
 
 ## Creator videos, posts and notes
 
@@ -123,6 +132,16 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   cited as the style to follow for real-device testing. Cited in:
   `real-world-testing`. Status: **as cited in the skill — not
   independently verified**.
+- **Abdulrahman Gaoba, Facebook reel on 15 system-design concepts** — the
+  list of fifteen concepts (load balancing, CDN, caching, rate limiting,
+  horizontal scaling, indexing, replication, sharding, consistent
+  hashing, eventual consistency, message queues, idempotency,
+  microservices, circuit breaker, observability) that the skill is built
+  around. The depth in the skill, the trade-offs, failure modes, and
+  numbers, comes from the primary sources below, not from the reel, which
+  names each concept in one sentence. Cited in:
+  `system-design-fundamentals`. Status: **as cited in the skill — not
+  independently verified**.
 
 ## Framework, standards and vendor documentation
 
@@ -165,6 +184,71 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   AI-invented package names (6.1 percent as shown on screen). Cited in:
   `vibecode-security`, as cited in the video. Status: **as cited in the
   skill — not independently verified** — no arXiv ID is quoted.
+- **Google SRE Book and Workbook (sre.google)** — chapters Handling
+  Overload, Addressing Cascading Failures, Managing Critical State,
+  Monitoring Distributed Systems, and Service-Level Objectives, plus the
+  Workbook chapters Alerting on SLOs and Implementing SLOs. The source for
+  the load-balancing capacity and queue examples, the cascading-failure
+  and retry-budget math, the CAP and critical-state warnings, the four
+  golden signals, and the SLI, SLO, error-budget, and burn-rate numbers.
+  Cited in: `system-design-fundamentals`. Status: **no link given in the
+  skill**.
+- **AWS documentation** — Network Load Balancer health checks and
+  Application Load Balancer limits; CloudFront expiration and managed
+  cache policies; SQS visibility timeout and quotas; RDS Multi-AZ DB
+  clusters and failover. The source for the health-check defaults,
+  fail-open behaviour, TTL ranges, visibility-timeout and in-flight
+  limits, and failover times. Cited in:
+  `system-design-fundamentals`. Status: **no link given in the skill** —
+  the SQS retention, message-size, and FIFO-throughput figures were
+  cross-checked against AWS docs through search results, not read in the
+  full quotas text.
+- **Google Cloud CDN caching docs and Cloudflare edge and browser cache
+  TTL docs** — the source for the CDN TTL defaults and limits. Cited in:
+  `system-design-fundamentals`. Status: **no link given in the skill**.
+- **Stripe documentation and engineering blog** — the rate-limiters post,
+  the rate-limits docs, the idempotency post, and the idempotent-requests
+  API reference. The source for the token-bucket and fail-open rules, the
+  per-endpoint limits, and the idempotency-key retention and replay
+  behaviour. Cited in: `system-design-fundamentals`. Status: **no link
+  given in the skill**.
+- **PostgreSQL documentation** — indexes introduction and types, and
+  building indexes concurrently. The source for the B-tree, Hash, GIN,
+  and BRIN operator coverage and the write-blocking build warning.
+  Cited in: `system-design-fundamentals`. Status: **no link given in the
+  skill**.
+- **Kubernetes HorizontalPodAutoscaler docs** — the source for the
+  control-loop interval, the replica formula, the tolerance, and the
+  downscale stabilisation and readiness windows. Cited in:
+  `system-design-fundamentals`. Status: **no link given in the skill**.
+- **Discord engineering blog** — How Discord Stores Trillions of Messages
+  and How Discord Scaled Elixir to 5,000,000 Concurrent Users. The source
+  for the partition-key and hot-partition numbers, the node migrations,
+  and the fan-out bottleneck. Cited in:
+  `system-design-fundamentals`. Status: **no link given in the skill**.
+- **PlanetScale blog, Hot Shards, Hotter Tenants** — the source for the
+  Slack workspace-to-channel re-shard, the whale-tenant isolation order,
+  and the vertical-scaling ladder. Cited in:
+  `system-design-fundamentals`. Status: **no link given in the skill**.
+- **Azure Cosmos DB consistency levels and Microsoft Learn circuit
+  breaker and bulkhead patterns** — the source for the five consistency
+  levels and their request-unit costs, the three breaker states, the
+  half-open flood warning, and the per-shard breaker advice. Cited in:
+  `system-design-fundamentals`. Status: **no link given in the skill**.
+- **Martin Fowler and James Lewis, Microservices (2014)** — the source
+  for the microservices characteristics and the remote-call costs. Cited
+  in: `system-design-fundamentals`. Status: **no link given in the skill**.
+- **Prime Video engineering post on scaling the audio-video monitoring
+  service** — the source for the 5 percent scaling limit and the over
+  90 percent cost cut after consolidating into a single process. Cited
+  in: `system-design-fundamentals`. Status: **as cited in the skill —
+  not independently verified** — the original post has since been removed
+  from the Prime Video site and the text was verified through
+  search-result copies.
+- **OpenTelemetry observability primer** — the source for the three
+  pillars, logs, metrics, and traces, and the observability definition.
+  Cited in: `system-design-fundamentals`. Status: **no link given in the
+  skill**.
 
 ## Public repositories
 
