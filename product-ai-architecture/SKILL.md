@@ -95,6 +95,22 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 - Preserve the tool responses the answer depended on and the generation settings alongside the trace, the document versions, the prompt version, and the model version, because a replay without them can produce a different answer from the same trace: a tool that returned different data, or a temperature that was 0.7 instead of 0, changes the answer even when the passages, prompt, and model are identical. Keep the tool responses the answer depended on — targets and outcomes, redacted like the trace — and the generation settings — temperature, max tokens, and the seed where the provider supports one — in the versioned evidence, so the replay runs with the same inputs and the same settings.
 - Keep raw request content out of the trace itself: the question arrives from the user or from an authorised fixture at replay time, it is never written into the trace, and the trace stays ids and outcomes only.
 
+- Map every trace field to the OpenTelemetry GenAI attribute that defines it, so any backend can read your traces: the source is the OpenTelemetry GenAI semantic conventions in the open-telemetry/semantic-conventions-genai repository, Development status, read 4 December 2026, and the names there can still change, so re-check them before you build a dashboard on them.
+- Emit one span per model call, named with the operation name followed by the model you asked for, such as chat followed by the model name, with the operation name in gen_ai.operation.name and the model you asked for in gen_ai.request.model. That span is gen_ai.client.inference.
+- Record the provider in gen_ai.provider.name, and never emit the old gen_ai.system name: the current conventions replaced it with gen_ai.provider.name.
+- Record the model version you asked for in gen_ai.request.model and the model the provider actually served in gen_ai.response.model, since the two differ when you ask for an alias and get pinned to a dated variant.
+- Record the prompt version in gen_ai.prompt.version together with the prompt name in gen_ai.prompt.name.
+- Record the generation settings on the same span: temperature in gen_ai.request.temperature, max tokens in gen_ai.request.max_tokens, seed in gen_ai.request.seed, top_p in gen_ai.request.top_p, and top_k in gen_ai.request.top_k.
+- Record the outcome in gen_ai.response.finish_reasons, the provider response id in gen_ai.response.id, and any failure in error.type.
+- Record token counts in gen_ai.usage.input_tokens and gen_ai.usage.output_tokens, with the cached split in gen_ai.usage.cache_read.input_tokens and gen_ai.usage.cache_write.input_tokens.
+- Record the retrieved passages on a separate span named retrieval, with the retrieved documents in gen_ai.retrieval.documents, where each document carries its id and its relevance score. That span is gen_ai.retrieval and its operation name is retrieval.
+- Record citation ids as the id inside gen_ai.retrieval.documents: the conventions define no separate citation attribute, so a citation is the id of the retrieved document it cites.
+- Record each tool call on its own span named execute_tool followed by the tool name, with the tool name in gen_ai.tool.name, the provider tool call id in gen_ai.tool.call.id, and the outcome in error.type when the call fails. That span is gen_ai.execute_tool and its operation name is execute_tool.
+- Keep tool arguments and tool results out of the trace by default: gen_ai.tool.call.arguments and gen_ai.tool.call.result exist in the conventions but are opt-in, and they can carry personal data, so leave them off unless an authorised reviewer needs them for a replay.
+- Keep the question and the answer out of the trace too: gen_ai.input.messages and gen_ai.output.messages exist but are opt-in, and content capture stays off unless the configuration enables it, so leave them off and supply the question from an authorised source at replay time, as the replay rule above already requires.
+- Group a request by its conversation with gen_ai.conversation.id, which the conventions define for the conversation or thread the messages belong to.
+- Do not invent a gen_ai attribute for the fields the conventions do not define: there is no gen_ai attribute for the request id, the question id, or the tenant. Identify a request by the trace id OpenTelemetry assigns it, and keep the tenant as a resource attribute outside the gen_ai namespace, never as a gen_ai attribute.
+
 - Keep logs that let you replay a bad answer step by step, and fix the stage that failed instead of tuning the prompt first.
 
 - Run evals on a fixed question set after every change, and compare the new scores with the old ones before shipping.
@@ -126,6 +142,9 @@ Use this skill whenever the user builds a company AI assistant or any AI product
 - Confirm every tool is scoped and tested, risky actions need approval and traces exist for every request.
 
 - Confirm caching and routing rules are measured, evals pass at the head commit and the limits are stated in the release notes.
+
+- This skill ships with no script. There is no genuine automated check for a product architecture: a script cannot judge whether the layers fit the company, whether the identity sounds like the brand, or whether the access rules match the data, and a script that pretended to do those things would be dishonest. The checks in this skill are human checks: read the trace, replay the bad answer, run the evals.
+- For the full instrumentation behind the trace mapping above — span setup, sampling, redaction processors and exporter config — follow the otel-genai-tracing skill.
 
 ## Available connectors
 

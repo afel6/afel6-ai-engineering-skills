@@ -117,7 +117,10 @@ def normalize(text):
 # thousands-separated number — "10" inside "10,000" is not the number
 # 10, and "100" is the number 100, not a "10" with a spare digit. A
 # comma followed by a space is prose punctuation, not a separator:
-# "10, not 20" still contains the number 10.
+# "10, not 20" still contains the number 10. Thousands separators
+# ARE understood, on both sides of the comparison: "10,000" parses
+# as the number 10000, in the expected answer and in the output, so
+# "10,000 mg" earns credit for "10 g" as the skill says it does.
 #
 # A number carries a sign and a unit. The sign is an explicit + or -
 # before the number (a bare number has no sign). The unit is a $ before
@@ -143,22 +146,35 @@ UNIT_TO_DIMENSION = {
 UNCONVERTIBLE_UNITS = {"%", "$"}
 KNOWN_UNITS = set(UNIT_TO_DIMENSION) | UNCONVERTIBLE_UNITS
 # A number in output text: optional $ prefix, optional sign, the
-# number itself, and the word after it (its candidate unit).
+# number itself, and the word after it (its candidate unit). The
+# number may carry thousands separators — "10,000" is the number
+# 10000, not the number 10 followed by ",000". The grouped form
+# comes first in the alternation so the lookahead that rejects a
+# number followed by a comma and a digit does not cut a grouped
+# number short; a comma followed by a space is prose punctuation,
+# so "10, not 20" still yields the number 10.
 OUTPUT_NUMBER_RE = re.compile(
-    r"(?<![\d,])([$])?\s*([+-]?)\s*(\d+(?:\.\d+)?)(?!\d)(?!,[\d])(?:\s*([a-z%]+))?",
+    r"(?<![\d,])([$])?\s*([+-]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d)(?!,[\d])(?:\s*([a-z%]+))?",
     re.IGNORECASE,
 )
 # A numeric expected answer: one number with an optional $ prefix,
 # an optional sign, and an optional unit after it — "10", "-10",
-# "+10", "10 mg", "10.5", "$10", "10%". Two numbers, a range, or a
-# sentence is not numeric, and the substring rule applies to it
-# instead.
+# "+10", "10 mg", "10.5", "$10", "10%", "10,000 mg". Two numbers, a
+# range, or a sentence is not numeric, and the substring rule
+# applies to it instead. Thousands separators are stripped before
+# matching (see _parse_expected_number), so "10,000" is the number
+# 10000 here.
 NUMERIC_ANSWER_RE = re.compile(
     r"^\s*([$])?\s*([+-])?\s*(\d+(?:\.\d+)?)\s*([a-z%]+)?\s*$",
     re.IGNORECASE,
 )
 NEGATION_WORDS = {"not", "no", "never"}
-CLAUSE_SPLIT_RE = re.compile(r"[.!?;,\n:]+")
+# Clause boundaries for the negation check: sentence ends, and
+# commas — except a comma between two digits, which is a
+# thousands separator inside one number, not a boundary. "10,000"
+# stays one clause so the number survives the split; "10, not 20"
+# still splits, so the negation belongs to the 20, not the 10.
+CLAUSE_SPLIT_RE = re.compile(r"[.!?;\n:]+|(?<!\d),|,(?!\d)")
 
 
 def _parse_expected_number(text):
@@ -166,14 +182,18 @@ def _parse_expected_number(text):
 
     "10" is (10.0, None, None); "-10" is (10.0, "-", None);
     "+10" is (10.0, "+", None); "10 mg" is (10.0, None, "mg");
-    "$10" is (10.0, None, "$"). Thousands separators are not
-    understood: "10,000" is neither the number 10 nor the number
-    10000 here, and an answer written out as words ("ten") is not
-    numeric either. A trailing word the scorer does not know
-    ("tablets") is kept as a literal unit: it must match exactly,
-    it never converts. A $ prefix is the unit; a word after a $
-    number is ignored.
+    "$10" is (10.0, None, "$"); "10,000 mg" is (10000.0, None,
+    "mg"). Thousands separators are stripped before matching: a
+    comma between two digits is a group separator, so "10,000"
+    parses as the number 10000. A comma followed by a space is
+    prose punctuation, not a separator, and is left alone — an
+    expected answer of "10, not 20" is not one number. An answer
+    written out as words ("ten") is not numeric either. A trailing
+    word the scorer does not know ("tablets") is kept as a literal
+    unit: it must match exactly, it never converts. A $ prefix is
+    the unit; a word after a $ number is ignored.
     """
+    text = re.sub(r"(?<=\d),(?=\d)", "", text)
     match = NUMERIC_ANSWER_RE.match(text)
     if not match:
         return None
@@ -194,7 +214,7 @@ def _extract_numbers(text):
         prefix, sign, digits, word = match.groups()
         unit = prefix or (word.lower() if word else None)
         found.append(
-            {"value": float(digits), "sign": sign or None, "unit": unit}
+            {"value": float(digits.replace(",", "")), "sign": sign or None, "unit": unit}
         )
     return found
 

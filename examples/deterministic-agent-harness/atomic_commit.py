@@ -1,0 +1,311 @@
+"""Standalone reference implementation of the atomic commit from the
+deterministic-agent-harness skill, with the four crash and concurrency
+barriers the skill requires.
+
+No imports from the skills repo: standard library only, so this file
+runs on its own. The runner scripts/patch-harness-check.py executes
+the four required tests against this implementation; the same protocol
+is ported to TypeScript in atomic_commit.ts beside this file.
+
+The protocol, from the skill:
+- A proposal carries the base version it was built against. Staging
+  fails if the live state has moved past it, and the commit checks
+  again at commit time.
+- The version check and the reservation are one indivisible step: the
+  writer claims the base version with an atomic compare-and-swap on
+  the version record, and the claim succeeds only if the live version
+  still equals the base version. Exactly one writer can hold a claim
+  on a given base version.
+- A pending-commit record is written and made durable before the live
+  state is touched. Only then does the commit touch the live state,
+  then the snapshot, then the history entry. Only after all four are
+  durable is the pending record cleared.
+- Recovery rolls forward, never back. A crash before the reservation
+  is durable leaves nothing behind. Once the reservation is durable,
+  a restart finishes the commit: if the live version still equals the
+  base version, apply the live change, then the snapshot and the
+  history entry; if it already equals the new version, write only the
+  missing snapshot and history entry; if it equals anything else,
+  stop and require a human. A second restart changes nothing.
+
+Layout inside the store directory:
+    live.json       {"version": int, "state": {...}, "high_water": int}
+    pending.json    the pending-commit record, present only mid-commit
+    snapshots/v{n}.json   one immutable snapshot per committed version
+    changelog.jsonl one JSON object per line: commits, rollbacks, failed claims
+
+Crash hooks: pass crash_after="reservation" or crash_after="live" to
+approve() to raise SimulatedCrash at that point, so a test can stop
+the commit exactly there without timing a kill by hand. Pass a
+threading.Barrier as claim_barrier to pause two writers at the claim
+step and release them together.
+
+What this proves: the protocol holds for one store on one machine with
+one process at a time. What it does not prove: durability against a
+real power cut (durability here is a file write plus flush and fsync;
+a production store needs the same protocol against a real database
+with real transactions), or safety under two processes writing the
+same directory at once (the claim lock is in-process only).
+"""
+
+import json
+import os
+import threading
+
+
+class SimulatedCrash(Exception):
+    """Raised by a crash hook to stop a commit at an exact point."""
+
+
+class VersionClaimError(Exception):
+    """The base version was already claimed or has moved.
+
+    Attributes: base (the version claimed), winner (the session that
+    holds the claim, or the live version that moved past it).
+    """
+
+    def __init__(self, base, winner):
+        super().__init__(
+            "version claim failed: base version %s already claimed by %s" % (base, winner))
+        self.base = base
+        self.winner = winner
+
+
+class NeedsHuman(Exception):
+    """Recovery found a live version it cannot reconcile with the
+    pending record. The pending record is left in place and a human
+    must decide; the store refuses to guess."""
+
+    def __init__(self, live_version, base, new):
+        super().__init__(
+            "live version %s matches neither base %s nor new %s; "
+            "human decision required" % (live_version, base, new))
+        self.live_version = live_version
+        self.base = base
+        self.new = new
+
+
+def _write_durable(path, text):
+    """Write a file and flush it to disk before returning, so a crash
+    after this call cannot lose it."""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _read_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+class AtomicStore:
+    """A versioned store with atomic, recoverable commits."""
+
+    def __init__(self, root):
+        self.root = root
+        self._lock = threading.Lock()
+        self._sessions = {}  # session id -> dict(base, patches, owner, explanation)
+        self._counter = 0
+        os.makedirs(os.path.join(root, "snapshots"), exist_ok=True)
+        if not os.path.exists(os.path.join(root, "live.json")):
+            _write_durable(os.path.join(root, "live.json"),
+                           json.dumps({"version": 1, "state": {}, "high_water": 1}))
+            _write_durable(os.path.join(root, "snapshots", "v1.json"),
+                           json.dumps({"version": 1, "state": {}}))
+            with open(os.path.join(root, "changelog.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "init", "version": 1}) + "\n")
+
+    # -- paths ---------------------------------------------------------
+
+    def _live_path(self):
+        return os.path.join(self.root, "live.json")
+
+    def _pending_path(self):
+        return os.path.join(self.root, "pending.json")
+
+    def _snapshot_path(self, version):
+        return os.path.join(self.root, "snapshots", "v%d.json" % version)
+
+    def _changelog_path(self):
+        return os.path.join(self.root, "changelog.jsonl")
+
+    # -- reads ---------------------------------------------------------
+
+    def live_version(self):
+        return _read_json(self._live_path())["version"]
+
+    def live_state(self):
+        return _read_json(self._live_path())["state"]
+
+    def high_water(self):
+        return _read_json(self._live_path())["high_water"]
+
+    def snapshot_versions(self):
+        out = []
+        for name in os.listdir(os.path.join(self.root, "snapshots")):
+            if name.startswith("v") and name.endswith(".json"):
+                try:
+                    out.append(int(name[1:-5]))
+                except ValueError:
+                    pass
+        return sorted(out)
+
+    def changelog(self):
+        entries = []
+        path = self._changelog_path()
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        entries.append(json.loads(line))
+        return entries
+
+    def has_pending(self):
+        return os.path.exists(self._pending_path())
+
+    # -- staging -------------------------------------------------------
+
+    def stage(self, patches, base_version, owner, explanation):
+        """Stage a proposal against a base version.
+
+        Patches are a list of {"path": "/a/b", "value": ...} replace
+        operations applied to a clone of the live state. Returns a
+        session id. Raises VersionClaimError when the live state has
+        moved past the base version.
+        """
+        with self._lock:
+            live = _read_json(self._live_path())
+            if live["version"] != base_version:
+                raise VersionClaimError(base_version, "live v%d" % live["version"])
+            self._counter += 1
+            session = "sess-%d" % self._counter
+            self._sessions[session] = {
+                "base": base_version,
+                "patches": patches,
+                "owner": owner,
+                "explanation": explanation,
+            }
+            return session
+
+    # -- commit --------------------------------------------------------
+
+    def approve(self, session, crash_after=None, claim_barrier=None):
+        """Commit a staged session atomically. Returns the new version.
+
+        The claim, the live change, the snapshot and the history entry
+        either all land, or the commit fails before the reservation is
+        durable and the system is left exactly as it was. Raises
+        VersionClaimError when another writer already claimed the base
+        version; the failed attempt is recorded in the changelog.
+        Raises SimulatedCrash when a crash hook fires.
+        """
+        # The barrier is waited on BEFORE the lock is taken: both
+        # writers pause here and are released together, then race for
+        # the claim. Waiting while holding the lock would deadlock,
+        # because the second writer could never reach the barrier.
+        if claim_barrier is not None:
+            claim_barrier.wait(timeout=30)
+        with self._lock:
+            staged = self._sessions.get(session)
+            if staged is None:
+                raise KeyError("unknown session %s" % session)
+            base = staged["base"]
+            live = _read_json(self._live_path())
+            if live["version"] != base:
+                self._record_failed_claim(base, session, "live v%d" % live["version"])
+                raise VersionClaimError(base, "live v%d" % live["version"])
+            new_version = live["high_water"] + 1
+            new_state = self._apply(live["state"], staged["patches"])
+            pending = {
+                "new_version": new_version,
+                "base": base,
+                "owner": staged["owner"],
+                "patches": staged["patches"],
+                "explanation": staged["explanation"],
+                "state": new_state,
+            }
+            # The reservation: durable before anything else is touched.
+            _write_durable(self._pending_path(), json.dumps(pending))
+            if crash_after == "reservation":
+                raise SimulatedCrash("crashed after reservation, live still at base v%d" % base)
+            self._finish_commit(pending, crash_after=crash_after)
+            del self._sessions[session]
+            return new_version
+
+    def _finish_commit(self, pending, crash_after=None):
+        """Land the live change, snapshot and history entry for a
+        durable pending record, then clear the pending record. Safe to
+        call twice: a second call finds the live version already at
+        the new version and writes only what is still missing."""
+        live = _read_json(self._live_path())
+        if live["version"] == pending["base"]:
+            _write_durable(self._live_path(), json.dumps({
+                "version": pending["new_version"],
+                "state": pending["state"],
+                "high_water": pending["new_version"],
+            }))
+            if crash_after == "live":
+                raise SimulatedCrash("crashed after live change, before snapshot")
+        elif live["version"] != pending["new_version"]:
+            raise NeedsHuman(live["version"], pending["base"], pending["new_version"])
+        if not os.path.exists(self._snapshot_path(pending["new_version"])):
+            _write_durable(self._snapshot_path(pending["new_version"]),
+                           json.dumps({"version": pending["new_version"],
+                                       "state": pending["state"]}))
+        if not any(e.get("event") == "commit"
+                   and e.get("version") == pending["new_version"]
+                   for e in self.changelog()):
+            with open(self._changelog_path(), "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "event": "commit",
+                    "version": pending["new_version"],
+                    "base": pending["base"],
+                    "owner": pending["owner"],
+                    "explanation": pending["explanation"],
+                    "patches": pending["patches"],
+                }) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        if os.path.exists(self._pending_path()):
+            os.remove(self._pending_path())
+
+    def _record_failed_claim(self, base, session, winner):
+        with open(self._changelog_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "event": "failed_claim",
+                "base": base,
+                "session": session,
+                "winner": winner,
+            }) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    @staticmethod
+    def _apply(state, patches):
+        """Apply replace patches to a copy of the state. Paths are
+        slash-separated keys, for example /a/b."""
+        new = json.loads(json.dumps(state))
+        for patch in patches:
+            parts = [p for p in patch["path"].split("/") if p]
+            node = new
+            for part in parts[:-1]:
+                node = node.setdefault(part, {})
+            node[parts[-1]] = patch["value"]
+        return new
+
+    # -- recovery ------------------------------------------------------
+
+    def recover(self):
+        """Roll forward after a crash. Returns "recovered" when a
+        durable pending record was finished, "nothing" when there was
+        no pending record. Never discards a durable pending record.
+        Raises NeedsHuman when the live version matches neither the
+        base nor the new version."""
+        with self._lock:
+            if not os.path.exists(self._pending_path()):
+                return "nothing"
+            pending = _read_json(self._pending_path())
+            self._finish_commit(pending)
+            return "recovered"

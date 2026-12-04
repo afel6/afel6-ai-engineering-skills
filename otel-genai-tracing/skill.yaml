@@ -1,0 +1,5 @@
+name: "otel-genai-tracing"
+title: "OTel GenAI Tracing"
+description: "Instrument a GenAI system with the OpenTelemetry GenAI semantic conventions: standard span names and gen_ai attributes for model calls, retrieval, tools and agents, content off by default with redaction enforced at export, deliberate sampling, and the standard metrics."
+category: "Work and knowledge"
+include_in_prompt: true

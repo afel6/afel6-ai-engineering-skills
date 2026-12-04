@@ -32,10 +32,16 @@ Checks:
                   or a bare service name) — listed, not a problem
     AIR-04  FAIL  hardcoded key in code that could leave the machine
                   with the app's outbound calls
-    AIR-05  FAIL  hosted call on the default path with no explicit
-                  opt-in flag in the same file, when a local runtime
-                  is configured; WARN when hosted calls exist but no
-                  local runtime is configured at all
+    AIR-05  FAIL  hosted call on the default path: no explicit opt-in
+                  flag wraps the call. For Python files the check
+                  parses the file (ast module) and requires the call
+                  to sit inside an if whose condition names an opt-in
+                  flag — a flag mentioned anywhere else in the file
+                  does not guard the call. Other files, and Python
+                  files that cannot be parsed, keep the old check:
+                  an opt-in word anywhere in the file. WARN when
+                  hosted calls exist but no local runtime is
+                  configured at all
 
 A finding is a signal to look, not a verdict. A call the script cannot
 classify — a dynamic URL, a host built from variables — is reported as a
@@ -65,6 +71,7 @@ and not in JSON.
 """
 
 import argparse
+import ast
 import ipaddress
 import json
 import os
@@ -172,6 +179,49 @@ CHECKS = {
     "AIR-04": ("FAIL", "hardcoded key in code"),
     "AIR-05": ("FAIL", "hosted fallback on the default path"),
 }
+
+
+def _test_references_opt_in(node):
+    """True when an if condition names an opt-in flag.
+
+    The flag can appear as a name (if USE_HOSTED_FALLBACK:), an
+    attribute (if settings.hosted_fallback:), or a string passed to a
+    lookup (if os.getenv("USE_HOSTED_FALLBACK"):). A condition that
+    only holds the flag in a variable with another name does not
+    count: the check reads the condition, not the data flow.
+    """
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name) and OPT_IN_RE.search(child.id):
+            return True
+        if isinstance(child, ast.Attribute) and OPT_IN_RE.search(child.attr):
+            return True
+        if isinstance(child, ast.Constant) and isinstance(child.value, str) and OPT_IN_RE.search(child.value):
+            return True
+    return False
+
+
+def guarded_lines_for_python(text):
+    """Line numbers covered by an opt-in-guarded if body, or None.
+
+    Parses the file and returns the set of lines that sit inside the
+    body of an if whose condition names an opt-in flag — the body only,
+    not the else branch, which runs when the flag is off. Returns None
+    when the file cannot be parsed, so the caller can fall back to the
+    file-text check. What this does not recognise: a guard by early
+    return (if not FLAG: return, then the call below it) — the call is
+    not lexically inside an if, so it is reported unguarded. Restructure
+    it as a wrapping if, or waive it in writing.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    guarded = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and _test_references_opt_in(node.test):
+            for stmt in node.body:
+                guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
+    return guarded
 
 
 # A credential value must never reach the output: not in text mode, not in
@@ -552,23 +602,31 @@ def scan(root, allow_hosts):
                 "remediation": "move the key to a server-side environment variable and rotate it",
             })
 
-    # AIR-05: the hosted fallback must be off by default. A hosted call in
-    # a file with no explicit opt-in flag is on the default path.
+    # AIR-05: the hosted fallback must be off by default. A hosted call
+    # is on the default path unless an explicit opt-in wraps it. For
+    # Python files the wrap is checked by parsing: the call must sit
+    # inside an if whose condition names the opt-in flag. Other files,
+    # and Python files that cannot be parsed, keep the old check — an
+    # opt-in word anywhere in the file.
     if hosted_sites and local_runtime:
         by_file = {}
         for rel, line_no, host in hosted_sites:
             by_file.setdefault(rel, []).append((line_no, host))
         for rel, sites in by_file.items():
-            if OPT_IN_RE.search(files_text.get(rel, "")):
+            text = files_text.get(rel, "")
+            guarded = guarded_lines_for_python(text) if rel.endswith(".py") else None
+            if guarded is None and OPT_IN_RE.search(text):
                 continue
             for line_no, host in sites:
-                if ignored(files_text[rel].splitlines()[line_no - 1], "AIR-05"):
+                if guarded is not None and line_no in guarded:
+                    continue
+                if ignored(text.splitlines()[line_no - 1], "AIR-05"):
                     continue
                 findings.append({
                     "id": "AIR-05", "severity": "FAIL", "file": rel, "line": line_no,
-                    "message": f"hosted call to {host} on the default path — no explicit opt-in flag in this file; the skill requires the hosted fallback to be off by default",
-                    "evidence": redact_evidence(files_text[rel].splitlines()[line_no - 1].strip())[:160],
-                    "remediation": "gate the call behind an explicit opt-in (for example a USE_HOSTED_FALLBACK env var) and keep it off by default",
+                    "message": f"hosted call to {host} on the default path — no if naming an explicit opt-in flag wraps this call; the skill requires the hosted fallback to be off by default",
+                    "evidence": redact_evidence(text.splitlines()[line_no - 1].strip())[:160],
+                    "remediation": "wrap the call in an if that checks an explicit opt-in (for example if os.getenv('USE_HOSTED_FALLBACK'):) and keep it off by default",
                 })
     elif hosted_sites and not local_runtime:
         rel, line_no, host = hosted_sites[0]

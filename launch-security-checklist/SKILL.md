@@ -92,6 +92,27 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 - Record the written reason, the risk it accepts and the approver for every waiver, and keep it with the launch record.
 
+- Give every waiver an expiry date, and treat an expired waiver as a blocked launch until you renew it with a new expiry date or fix the item.
+
+## The launch-gate record
+
+- Write the launch gate as one JSON file named launch-gate.json, and keep it with the launch record. It holds the product name, the version, the launch date as an ISO date, the surfaces, the items, the two-tenant test when the product has user storage, and the launch-night checks.
+- Record every surface in surfaces as true when the product has it and false when it does not. The surfaces are public signup, user sessions, redirects, uploads, storage buckets, payments, a custom domain, and passwords.
+- List every item below in items, exactly once, with a status of passed, waived or inapplicable. An item with no surface is mandatory for every product. An item for a surface the product has cannot be marked inapplicable — pass it or waive it. An item for a surface the product does not have cannot be marked passed or waived — mark it inapplicable with the written reason the product has no such surface.
+- Items with no surface, mandatory for every product: confirm-emails, restrict-api-keys, secret-scanning, protect-main-branch, outdated-package-alerts, key-list, own-login-per-teammate, remove-access-on-leaving, privacy-policy, data-collection-statement, proof-of-authorship, dated-records, monitor-clones.
+- Items for a product with passwords: leaked-passwords, min-password-length.
+- Items for a product with public signup: captcha-signup, signup-spike-alert.
+- Items for a product with user sessions: auto-logout.
+- Items for a product that sends redirects: restrict-redirects.
+- Items for a product with storage buckets: lock-storage-buckets, two-user-storage-test.
+- Items for a product that accepts uploads: cap-upload-sizes.
+- Items for a product with a custom domain: lock-registrar.
+- Items for a product that takes payments: payment-fraud-checks.
+- A waived item carries its waiver with the reason, the risk it accepts, the approver, and the expiry date as an ISO date. An inapplicable item carries the written reason it does not apply.
+- When the product has user storage, record the two-tenant test with one step for each result the skill requires, using these step ids: user_a_read_own for User A reading Tenant A's own invoice, user_b_read_other_denied for User B refused Tenant A's invoice, user_b_read_own for User B reading Tenant B's own invoice, user_b_write_other_denied for User B refused the write to Tenant A's invoice, and invoice_unchanged_after_denied_write for Tenant A's invoice unchanged afterwards. Record the expected result for each step before you run the test and the observed result after it, and mark the step passed only when the observed result matches the expected result.
+- Record the launch-night checks as true or false: the build is frozen, a rollback is ready, and the privacy policy is live are true for every launch. The session test is true when the product has user sessions, the payment test is true when the product takes payments, and the refusal tests are true when the product has a redirect, upload or storage surface.
+- Check the record with the validator: run `python3 scripts/launch-gate-check.py launch-gate.json` from the repo and read each finding with its field path, for example items[2].waiver.expires or two_tenant_test.steps[3].passed. The launch is blocked until the validator passes.
+
 ## Available connectors
 
 - Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.

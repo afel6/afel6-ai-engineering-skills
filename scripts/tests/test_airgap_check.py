@@ -144,6 +144,109 @@ class TestKeysAndFallback(unittest.TestCase):
         self.assertNotIn("AIR-05", findings_of(out))
 
 
+class TestOptInGuard(unittest.TestCase):
+    """AIR-05 parses Python and requires the opt-in if to wrap the call.
+
+    The old check only asked whether an opt-in word appeared anywhere
+    in the file, so a flag mentioned in a comment, or in another
+    function, silently guarded a call it never wrapped.
+    """
+
+    LOCAL = "import requests\nr = requests.post('http://localhost:11434/api/generate', json={})\n"
+
+    def test_flag_mentioned_elsewhere_does_not_guard(self):
+        # USE_HOSTED_FALLBACK appears in the file, but no if wraps the call.
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "# Set USE_HOSTED_FALLBACK to enable the hosted fallback.\n"
+                "r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertIn("AIR-05", findings_of(out))
+        self.assertEqual(code, 1, out)
+
+    def test_flag_in_another_function_does_not_guard(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "def enable_fallback():\n"
+                "    return os.getenv('USE_HOSTED_FALLBACK')\n"
+                "r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertIn("AIR-05", findings_of(out))
+
+    def test_call_inside_optin_if_is_guarded(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_call_guarded_by_a_plain_flag_name(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "USE_HOSTED_FALLBACK = False\n"
+                "if USE_HOSTED_FALLBACK:\n"
+                "    r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_call_in_else_branch_is_not_guarded(self):
+        # The else branch runs when the flag is off, so it is unguarded.
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    r = requests.get('http://localhost:11434/api/tags')\n"
+                "else:\n"
+                "    r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        })
+        self.assertIn("AIR-05", findings_of(out))
+
+    def test_non_python_file_keeps_the_file_text_check(self):
+        # JavaScript cannot be parsed here, so the old rule stands: an
+        # opt-in word anywhere in the file guards the call.
+        code, out = run_check({
+            "src/app.js": (
+                "const r = await fetch('http://localhost:11434/api/generate');\n"
+                "// set USE_HOSTED_FALLBACK to enable the hosted fallback\n"
+                "const r2 = await fetch('https://api.anthropic.com/v1/messages');\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_unparseable_python_falls_back_to_file_text(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "# USE_HOSTED_FALLBACK\n"
+                "r2 = requests.get('https://api.anthropic.com/v1/messages')\n"
+                "def broken(:\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_guarded_lines_cover_nested_calls(self):
+        # A call on a later line of the guarded block is still guarded.
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL +
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    headers = {'Authorization': 'Bearer x'}\n"
+                "    r2 = requests.get('https://api.anthropic.com/v1/messages', headers=headers)\n"
+            ),
+        })
+        self.assertNotIn("AIR-05", findings_of(out))
+
+
 class TestOutput(unittest.TestCase):
     def test_json_output_has_shared_format(self):
         code, out = run_check({

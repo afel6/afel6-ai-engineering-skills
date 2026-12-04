@@ -273,6 +273,28 @@ class TestRedaction(unittest.TestCase):
         once = audit.redact_evidence(f'OPENAI_API_KEY = "{self.DUMMY_KEY}"')
         self.assertEqual(audit.redact_evidence(once), once)
 
+    def test_redact_evidence_keeps_brackets_balanced(self):
+        # A bare value that is a call or a bracketed expression used to
+        # lose its opening bracket: api_key = get_key() came out as
+        # api_key = [REDACTED]) with a dangling closer.
+        self.assertEqual(
+            audit.redact_evidence("api_key = get_key()"),
+            "api_key = [REDACTED]()",
+        )
+        self.assertEqual(
+            audit.redact_evidence('token = get_token("x")'),
+            'token = [REDACTED]("x")',
+        )
+        self.assertEqual(
+            audit.redact_evidence('API_KEY = ("sk-live-abcdef" "gh12345678")'),
+            'API_KEY = ("[REDACTED]" "gh12345678")',
+        )
+        # A bracketed value that holds no credential is left alone.
+        self.assertEqual(
+            audit.redact_evidence("key = [1, 2, 3]"),
+            "key = [1, 2, 3]",
+        )
+
 
 class TestNoEvidence(unittest.TestCase):
     """--no-evidence: findings fire, but no excerpt is emitted at all.
@@ -500,6 +522,216 @@ class TestProjectBoundary(unittest.TestCase):
             self.assertTrue(
                 [f for f in data["findings"] if f["file"] == "src/alias.js"]
             )
+
+
+class TestAstSql(unittest.TestCase):
+    """VIB-03 for Python parses the file instead of matching lines.
+
+    The old line regex missed multiline SQL and falsely flagged a
+    static f-string with no interpolation; the AST check must catch
+    the first two and stay quiet on the third.
+    """
+
+    def test_multiline_concatenated_sql_is_flagged(self):
+        code, out = run_audit({
+            "src/db.py": (
+                'sql = ("SELECT * FROM users WHERE id = "\n'
+                "       + str(user_id))\n"
+                "cursor.execute(sql)\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_triple_quoted_fstring_sql_is_flagged(self):
+        code, out = run_audit({
+            "src/db.py": (
+                'query = f"""SELECT * FROM orders\n'
+                "            WHERE user_id = {user_id}\n"
+                '            AND status = \'open\'"""\n'
+                "cursor.execute(query)\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_static_fstring_sql_is_not_flagged(self):
+        # A static f-string has no interpolation: it is the query text
+        # a parameterised call needs, and the old regex flagged it.
+        code, out = run_audit({
+            "src/db.py": (
+                'safe = f"SELECT * FROM users WHERE active = 1"\n'
+                "cursor.execute(safe)\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-03", findings_of(out))
+
+    def test_percent_format_sql_is_flagged(self):
+        code, out = run_audit({
+            "src/db.py": 'cursor.execute("SELECT * FROM users WHERE id = %s" % user_id)\n',
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_format_method_sql_is_flagged(self):
+        code, out = run_audit({
+            "src/db.py": 'cursor.execute("SELECT * FROM users WHERE id = {}".format(user_id))\n',
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_concatenation_inside_execute_is_flagged(self):
+        code, out = run_audit({
+            "src/db.py": 'cursor.execute("SELECT * FROM users WHERE id = " + user_id)\n',
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_static_sql_extended_with_variable_is_flagged(self):
+        code, out = run_audit({
+            "src/db.py": (
+                'sql = "SELECT * FROM users WHERE active = 1"\n'
+                "sql += str(user_id)\n"
+                "cursor.execute(sql)\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+    def test_multiline_static_sql_with_parameters_is_not_flagged(self):
+        code, out = run_audit({
+            "src/db.py": (
+                'sql = ("SELECT * FROM users "\n'
+                '       "WHERE id = %s")\n'
+                "cursor.execute(sql, (user_id,))\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-03", findings_of(out))
+
+    def test_ignore_comment_suppresses_ast_finding(self):
+        code, out = run_audit({
+            "src/db.py": (
+                'sql = f"SELECT * FROM users WHERE id = {user_id}"  # audit-vibecode: ignore VIB-03\n'
+                "cursor.execute(sql)\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-03", findings_of(out))
+
+    def test_unparseable_file_falls_back_to_line_regex(self):
+        # A syntax error must not silence the check: the old regex
+        # still catches the f-string SQL on the readable lines.
+        code, out = run_audit({
+            "src/db.py": (
+                'sql = f"SELECT * FROM users WHERE id = {user_id}"\n'
+                "cursor.execute(sql)\n"
+                "def broken(:\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("VIB-03", findings_of(out))
+
+
+class TestBindAddress(unittest.TestCase):
+    """VIB-10: a server bound to 0.0.0.0 is public on the local network."""
+
+    def test_app_run_on_all_interfaces_is_flagged(self):
+        code, out = run_audit({
+            "src/server.py": 'app.run(host="0.0.0.0", port=8000)\n',
+        })
+        self.assertIn("VIB-10", findings_of(out))
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+
+    def test_ollama_host_in_env_is_flagged(self):
+        code, out = run_audit({
+            ".env": "OLLAMA_HOST=0.0.0.0\n",
+            "src/app.py": "print('hello')\n",
+        })
+        self.assertIn("VIB-10", findings_of(out))
+
+    def test_cli_host_flag_is_flagged(self):
+        code, out = run_audit({
+            "src/run.py": 'subprocess.run(["uvicorn", "main:app", "--host=0.0.0.0"])\n',
+        })
+        self.assertIn("VIB-10", findings_of(out))
+
+    def test_loopback_bind_is_not_flagged(self):
+        code, out = run_audit({
+            "src/server.py": 'app.run(host="127.0.0.1", port=8000)\n',
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("VIB-10", findings_of(out))
+
+    def test_allowlist_naming_all_interfaces_is_not_flagged(self):
+        # An allowlist is not a bind, even when it names 0.0.0.0.
+        code, out = run_audit({
+            "src/server.py": 'allowed_hosts = ["0.0.0.0"]\n',
+        })
+        self.assertNotIn("VIB-10", findings_of(out))
+
+    def test_ignore_comment_suppresses_finding(self):
+        code, out = run_audit({
+            "src/server.py": 'app.run(host="0.0.0.0", port=8000)  # audit-vibecode: ignore VIB-10\n',
+        })
+        self.assertNotIn("VIB-10", findings_of(out))
+
+
+class TestAstSecrets(unittest.TestCase):
+    """VIB-12: a secret the VIB-09 line regex cannot see whole."""
+
+    def test_split_implicit_concatenation_is_flagged(self):
+        code, out = run_audit({
+            "src/config.py": (
+                'API_KEY = ("sk-li"\n'
+                '           "ve-abcdefgh12345678")\n'
+            ),
+        })
+        self.assertIn("VIB-12", findings_of(out))
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+
+    def test_plus_concatenated_secret_is_flagged(self):
+        code, out = run_audit({
+            "src/config.py": 'api_key = "sk-" + "live-abcdefgh12345678"\n',
+        })
+        self.assertIn("VIB-12", findings_of(out))
+
+    def test_secret_in_dict_value_split_over_lines_is_flagged(self):
+        code, out = run_audit({
+            "src/config.py": (
+                'holder = {"api_key": ("sk-li"\n'
+                '                      "ve-abcdefgh12345678")}\n'
+            ),
+        })
+        self.assertIn("VIB-12", findings_of(out))
+
+    def test_plain_single_line_secret_is_vib09_only(self):
+        # One secret, one finding: VIB-12 must not duplicate VIB-09.
+        code, out = run_audit({
+            "src/config.py": 'API_KEY = "sk-live-abcdefgh12345678"\n',
+        }, args=["--json"])
+        data = json.loads(out)
+        self.assertTrue(any(f["id"] == "VIB-09" for f in data["findings"]))
+        self.assertFalse(any(f["id"] == "VIB-12" for f in data["findings"]))
+
+    def test_env_default_secret_is_not_flagged(self):
+        code, out = run_audit({
+            "src/config.py": (
+                'import os\n'
+                'API_KEY = os.getenv("API_KEY", "sk-li" "ve-abcdefgh12345678")\n'
+            ),
+        })
+        self.assertNotIn("VIB-12", findings_of(out))
+
+    def test_placeholder_split_secret_is_not_flagged(self):
+        code, out = run_audit({
+            "src/config.py": (
+                'API_KEY = ("your-"\n'
+                '           "key-here-12345678")\n'
+            ),
+        })
+        self.assertNotIn("VIB-12", findings_of(out))
 
 
 def run_audit_with_broken_link(args=None):

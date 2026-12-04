@@ -21,13 +21,14 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
 ## Papers
 
 - **MEMo: Memory as a Model** — Ryan Wei Heng Quek and colleagues, NUS,
-  University of Tokyo, Liquid AI, MIT CSAIL, AI Singapore, A*STAR, SMART.
-  The source for the memory-model method and its claims (cross-document
-  synthesis, robustness to retrieval noise, no access to language-model
-  weights or logits, retrieval cost independent of corpus size; reported
-  strong performance on BrowseComp-Plus, NarrativeQA and MuSiQue).
-  Cited in: `memory-as-model`. Status: **no link given in the skill** —
-  no arXiv ID or URL is quoted, so the identifier could not be verified.
+  University of Tokyo, Liquid AI, MIT CSAIL, AI Singapore, A*STAR, SMART,
+  arXiv:2605.15156. The source for the memory-model method, its claims,
+  and the five-step reflection QA generation pipeline (fact extraction,
+  consolidation, verification and rewriting, entity surfacing,
+  cross-document synthesis; supervised fine-tuning with loss over answer
+  tokens only). Cited in: `memory-as-model`. Status: **verified** —
+  arXiv ID quoted in the skill, pipeline checked against the paper
+  §4.1–4.2.
 - **AtlasKV: Augmenting LLMs with Billion-Scale Knowledge Graphs in 20GB
   VRAM** — Haoyu Huang and colleagues, HKUST and Huawei Theory Lab. The
   source for the parametric-knowledge method and its scale and performance
@@ -37,36 +38,39 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   Agents** — Paul Barbaste, Tristan Darrigol, Germain Vu, Tom Wiltberger,
   Inclusive Brains and Wavestone AI Lab, July 2026, arXiv:2609.00006v1.
   The source for the seven subsystems and the study of eleven production
-  coding harnesses. Cited in: `harness-anatomy`. Status: **verified** —
-  arXiv ID quoted in the skill.
+  coding harnesses. The 90-line minimum-viable-harness scaffold is
+  Listing 3 in §16.10, reproduced verbatim in
+  examples/harness-anatomy/minimum_viable_harness.py. Cited in:
+  `harness-anatomy`. Status: **verified** — arXiv ID quoted in the skill;
+  scaffold extracted from the PDF and verified to compile. Note: the PDF
+  text layer splits some identifiers; they were rejoined to the required
+  names, no logic changed.
 - **Harness Engineering for Agentic AI Coding Tools** — Galster et al.,
   arXiv:2602.14690. The 2,853-repo study cited for the eight-pillar audit
   (context files the top mechanism at 90.6 percent, others under 20
   percent). Cited in: `agent-control`, as cited in the video.
   Status: **verified** — arXiv ID quoted in the skill.
-- **STAIR** — a generative retrieval system from IBM Research, described in
-  a write-up the author saved. The source for the structured-retrieval
-  figures (under 0.05 percent hallucination, 82.6 percent Recall@1, as
-  attributed in the skill). Cited in: `structured-retrieval`.
-  Status: **as cited in the skill — not independently verified** — the
-  figures come from screenshots, not from a checked copy of the write-up.
+- **STAIR** — Kumar, Pulivarthi, Kumar, Sen, Bhat and Joshi, IBM Research,
+  arXiv:2609.03874. The source for the structured-retrieval figures
+  (82.6 percent Recall@1 on SearchTome, 18 books across 6 domains;
+  hallucination under 0.05 percent). Cited in: `structured-retrieval`.
+  Status: **verified** — figures checked against the paper abstract; the
+  paper's code and benchmark links point at an anonymous review-time
+  address that no longer answers (410 Gone), so the numbers cannot be
+  reproduced from released artifacts.
 - **PageIndex** — a vectorless reasoning-based retrieval engine, described
   on its site, in its GitHub repo and in a Medium article by Vishal Mysore.
   The source for the structured-retrieval figures (98.7 percent on
   FinanceBench, as attributed in the skill). Cited in:
-  `structured-retrieval`. Status: **as cited in the skill — not
-  independently verified** — the figure comes from a screenshot.
+  `structured-retrieval`. Status: **verified as the vendor's own claim** —
+  the 98.7 percent figure appears on the vendor's GitHub README, not as an
+  independent measurement; an independent replication by
+  agent-engineering.ch measured 87 percent on FinanceBench.
 - **Loop-engineering paper** — a paper by a team of Chinese researchers,
   known to the repo only through reading notes from 2026. The source for
   the self-grading harness loop (small editor model, held-out scoring set,
   only the best edit survives). Cited in: `loop-engineering`.
   Status: **no link given in the skill** — no title or identifier is quoted.
-- **Terminal-Bench 2.0, GPT-5.2-CODEX, 52.8 percent to 66.5 percent** —
-  reported in LangChain, "Improving Deep Agents with harness engineering",
-  February 2026, as cited in the video. The source for the claim that a
-  harness upgrade alone solved 26 percent more tasks. Cited in:
-  `agent-control`. Status: **as cited in the skill — not independently
-  verified**.
 - **Dynamo: Amazon's Highly Available Key-Value Store (DeCandia and
   colleagues, SOSP 2007) and Martin Kleppmann, Designing Data-Intensive
   Applications, chapters 5 and 11** — the source for the replication
@@ -76,6 +80,44 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   Status: **as cited in the skill — not independently verified** — both
   were consulted through MIT 6.824 lecture-note summaries, not read in the
   originals; read the paper and the book before quoting them.
+- **Don't Do RAG: When Cache-Augmented Generation is All You Need for
+  Knowledge Tasks** — Brian J. Chan, Chao-Ting Chen, Jui-Hung Cheng and
+  Hen-Hsen Huang, arXiv:2412.15605. The source for Cache-Augmented
+  Generation (preload the corpus, precompute the KV cache, answer with no
+  retrieval step). Cited in: `rag-patterns`. Status: **verified** —
+  arXiv ID quoted in the skill. Note: the grade's attribution of CAG to
+  the ICLR 2026 AtlasKV review did not verify (OpenReview blocked) and is
+  not cited.
+- **GEPA: Reflective Prompt Evolution Can Outperform Reinforcement
+  Learning** — Agrawal, Tan, Soylu, Ziems, Khare, Opsahl-Ong, Singhvi,
+  Shandilya, Ryan, Jiang, Potts, Sen, Dimakis, Stoica, Klein, Zaharia,
+  Khattab, arXiv:2507.19457. Source for dspy.GEPA as a reflective
+  optimizer (Genetic-Pareto) evolving textual components from scalar
+  scores and text feedback; beats GRPO by 6 percent on average and up to
+  20 percent with up to 35 times fewer rollouts; beats MIPROv2 by over
+  10 percent including 12 percent better accuracy on AIME-2025. Cited in:
+  `loop-engineering`, `prompt-compilation-and-post-training`. Status:
+  **verified** — arXiv ID as quoted in the skills.
+- **LoRA: Low-Rank Adaptation of Large Language Models** — Hu, Shen,
+  Wallis, Allen-Zhu, Li, Wang, Wang, Chen, arXiv:2106.09685. Source for
+  LoRA freezing pretrained weights and training low-rank adapters,
+  10,000 times fewer trainable parameters and 3 times less GPU memory
+  than full fine-tuning of GPT-3 175B, no additional inference latency.
+  Cited in: `prompt-compilation-and-post-training`. Status: **verified** —
+  arXiv ID as quoted in the skill.
+- **DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open
+  Language Models** — Shao, Wang, Zhu, Xu, Song, Bi, Zhang, Zhang, Li,
+  Wu, Guo, DeepSeek-AI, arXiv:2402.03300. Source for GRPO (Group Relative
+  Policy Optimization): samples a group of outputs per prompt, uses the
+  within-group reward rank as its advantage, drops the critic model.
+  Cited in: `prompt-compilation-and-post-training`. Status: **verified** —
+  arXiv ID as quoted in the skill.
+- **Landis, J. R., and Koch, G. G., "The Measurement of Observer Agreement
+  for Categorical Data", Biometrics 33(1), 1977, 159–174** — source for
+  the kappa bands (below 0 poor, 0.00–0.20 slight, 0.21–0.40 fair,
+  0.41–0.60 moderate, 0.61–0.80 substantial, 0.81–1.00 almost perfect),
+  described by the authors as arbitrary. Cited in: `judge-calibration`.
+  Status: **verified** — citation as quoted in the skill.
 
 ## Creator videos, posts and notes
 
@@ -464,6 +506,92 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   `agent-frameworks`. Status: **no link given in the skill** — no
   accuracy scores are published for the 4-bit phone build, and the
   published gains are for the 16-bit models.
+- **LangChain, "Improving Deep Agents with harness engineering",
+  February 2026** — https://www.langchain.com/blog/improving-deep-agents-with-harness-engineering
+  — source for the harness upgrade from 52.8 percent to 66.5 percent on
+  Terminal-Bench 2.0 with GPT-5.2-Codex, the reasoning sandwich (maximum
+  effort for planning and verification, lower in the middle; 53.9 percent
+  at maximum throughout), and the fifth takeaway to tailor harnesses to
+  models (Claude Opus 4.6 at 59.6 percent on a Codex-tuned harness
+  because the improvement loop had not been run for Claude). Cited in:
+  `agent-control`, `harness-profiles`. Status: **verified** — read in the
+  primary source, December 2026. Replaces the earlier entry that cited
+  this post second-hand through a video.
+- **LangChain, "Tuning Deep Agents to Work Well with Different Models",
+  April 2026** — https://www.langchain.com/blog/tuning-deep-agents-different-models
+  — source for harness profiles: a declarative override layer (system
+  prompt prefix and suffix, tool inclusion and naming, middleware,
+  subagent configuration, skills), defaults for OpenAI, Anthropic and
+  Google; the Codex profile (apply_patch replacing edit_file, execute
+  aliased shell_command, parallel-batch prompt), the Opus profile
+  (tool_result_reflection plus tool_usage prompt blocks); the tau2-bench
+  subset (GPT 5.3 Codex 33 percent to 53 percent, Claude Opus 4.7 43
+  percent to 53 percent, a 10 to 20 point jump over the default harness).
+  Cited in: `agent-control`, `harness-profiles`. Status: **verified** —
+  read in the primary source, December 2026. Note: the post ships a
+  Google profile but does not publish what changed; no Google deltas are
+  recorded.
+- **OpenTelemetry GenAI semantic conventions
+  (open-telemetry/semantic-conventions-genai repository)** — the client
+  inference, retrieval, tool execution, agent and events documents: span
+  names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool,
+  invoke_agent, invoke_workflow), the gen_ai.* attribute table including
+  opt-in content attributes, and the standard metrics; Development
+  status. Attribute registry:
+  https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/
+  Cited in: `product-ai-architecture`, `otel-genai-tracing`,
+  `agent-production`. Status: **verified** — read in the repository,
+  December 2026. Note: every GenAI name is Development status; the
+  released v1.41.0 client metric names gen_ai.client.token.usage and
+  gen_ai.client.operation.duration were renamed on the repository's main
+  branch after release; the old attribute names gen_ai.system,
+  gen_ai.usage.prompt_tokens and gen_ai.usage.completion_tokens are
+  deprecated.
+- **OWASP Top 10 for Agentic Applications 2026** — OWASP GenAI Security
+  Project, Agentic Security Initiative, published 9 December 2025 —
+  https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
+  and PDF https://genai.owasp.org/wp-content/uploads/2026/11/OWASP-Top-10-for-Agentic-Applications-2026-12.6-1-1.pdf
+  — source for the supply-chain expansion: ASI02 Tool Misuse and
+  Exploitation (tool poisoning via MCP descriptors, schemas, metadata or
+  routing at runtime), ASI03 Identity and Privilege Abuse (task-scoped,
+  time-bound permissions; short-lived narrowly scoped tokens per
+  delegation; detection of delegated and transitive permissions), ASI04
+  Agentic Supply Chain Vulnerabilities (MCP descriptor poisoning, GitHub
+  MCP exploit scenario; pinning by content hash and commit ID; re-checking
+  signatures, hashes and SBOMs at runtime; auto-rollback on hash drift or
+  behavioral change; SBOMs and AIBOMs with periodic attestations;
+  Appendix B CycloneDX and AIBOM), ASI07 Insecure Inter-Agent
+  Communication (sanitization, intent-diffing). Cited in:
+  `agent-harness-safety`, `mcp-code-mode`. Status: **verified** — PDF
+  read, December 2026. Note: the term "rug pull" does not appear in the
+  document; OWASP's term is hash drift or behavioral change, and the
+  skills use OWASP's language.
+- **DSPy documentation, GEPA optimization tutorial** — source for the
+  Shopify figure: Shopify converted a single-prompt GPT-5 task to DSPy,
+  moved to a small Qwen model, optimized with GEPA, yielding about 75
+  times cheaper and about 2 times more reliable; the GEPA walkthrough
+  result of a small model rising from 78.1 percent to 90.1 percent,
+  beating an unoptimized frontier model at 82.4 percent. Cited in:
+  `prompt-compilation-and-post-training`. Status: **verified** — read
+  from dspy.ai on 2026-12-04.
+- **Anthropic pricing page** — prompt caching multipliers relative to
+  base input: 5-minute cache write 1.25x, 1-hour cache write 2x, cache
+  read 0.1x on most models, 0.05x on Opus 5.5 and Sonnet 5.5, 0.025x on
+  Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1; break-even after one
+  cache read for the 5-minute write and two for the 1-hour write. Cited
+  in: `token-economics-and-caching`. Status: **verified** — read on the
+  pricing page 4 December 2026.
+- **OpenAI pricing page** — prompt caching prices per million tokens:
+  30-minute cache write 1.25x the input rate and 12-hour write 2.5x (for
+  example GPT-6.2 Astra input $8.00, 30-minute write $10.00, 12-hour
+  write $20.00); cached input 0.1x on GPT-6 Astra and 0.05x on GPT-6.1
+  Sol, GPT-6.2 Sol and GPT-6.2 Astra; older models list no separate
+  write price. Cited in: `token-economics-and-caching`. Status:
+  **verified** — read on the pricing page 4 December 2026.
+- **WCAG 2.2 (W3C)** — the AA contrast thresholds the skill states:
+  4.5:1 for normal text, 3:1 for large text, 3:1 for non-text interface
+  components and graphical objects. Cited in: `real-world-testing`.
+  Status: **no link given in the skill**.
 
 ## Public repositories
 
@@ -487,6 +615,12 @@ the method, not the numbers.
   filter (0.868 without), numeric match 0.925 vs 0.875 (McNemar p = 0.289,
   not significant), citation 0.900 vs 0.825 (p = 0.064), latency p50/p95
   4172/7388 ms; `verify.py` recomputes 72 committed claims, 72 of 72 pass.
+  Paired counts, from the committed per-row file
+  evaluation/core/results.csv (run 29–30 November 2026, question seed
+  20261125, code version a009cad): numeric match b of 6 and c of 2 on 80
+  questions for the lenient match and 75 for the strict match (0.920 vs
+  0.867); citation b of 14 and c of 5 on 120 questions. Both comparisons
+  ran on subsets of the 1782-question set, not the full set.
   Cited in: `rag-quality`, `evals-and-testing`. Status: measured in the
   author's own project; the numbers are the example, not a target.
 - **SovereignFin-3M, AegisMed-4M, folio-ocr, section-team** — the author's

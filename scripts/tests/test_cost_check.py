@@ -534,5 +534,188 @@ class TestCompletedValidation(unittest.TestCase):
         self.assertIn("10 completed", out)
 
 
+class TestCacheWritePricing(unittest.TestCase):
+    """A cache write costs more than plain input — 1.25x the base rate
+    for a short-lived cache on Anthropic and OpenAI, 2x for Anthropic's
+    1-hour cache, 2.5x for OpenAI's 12-hour cache (vendor pricing
+    pages, read 2026-12-04). The recomputation must price the write
+    on its own line, and a log that ignores it must not verify."""
+
+    def test_write_tokens_priced_at_1_25x_by_default(self):
+        # 2,000 in, 1,000 of them a cache write, 500 out:
+        # 1,000 plain at 1 + 1,000 written at 1.25 + 500 out at 3
+        # = 1.00 + 1.25 + 1.50 = 3.75.
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 0,
+                 "cache_write_tokens": 1000, "cost": 3.75}]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-01", findings_of(out))
+
+    def test_stated_cost_that_ignores_the_write_is_caught(self):
+        # Same row, but the log charges only the plain input and the
+        # output (1.00 + 1.50 = 2.50) and pretends the write was free.
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 0,
+                 "cache_write_tokens": 1000, "cost": 2.5}]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+
+    def test_long_lived_write_price_is_settable(self):
+        # Anthropic's 1-hour write is 2x the input rate: 1,000 written
+        # tokens cost 2.00, so the row costs 1.00 + 2.00 + 1.50 = 4.50.
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 0,
+                 "cache_write_tokens": 1000, "cost": 4.5}]
+        code, out = run_cost(
+            {"costs.json": rows},
+            args=["costs.json", "--prices", '{"cache_write_per_1k": 2}'])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-01", findings_of(out))
+
+    def test_write_tokens_above_input_are_unverifiable(self):
+        rows = [dict(GOOD_ROWS[0], cache_write_tokens=3000, cost=3.5)]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertIn("COST-05", findings_of(out))
+        self.assertIn("cache_write_tokens above input_tokens", out)
+
+    def test_cached_plus_write_above_input_are_unverifiable(self):
+        rows = [dict(GOOD_ROWS[1], cache_write_tokens=1500, cost=2.5)]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertIn("COST-05", findings_of(out))
+        self.assertIn("cached plus cache-write tokens above input_tokens", out)
+
+    def test_verbose_prints_the_write_cost_on_its_own(self):
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 0,
+                 "cache_write_tokens": 1000, "cost": 3.75}]
+        code, out = run_cost({"costs.json": rows},
+                             args=["costs.json", "--verbose"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("write=1000", out)
+        self.assertIn("cache-write cost 1.2500", out)
+
+    def test_json_carries_cache_write_cost_as_its_own_field(self):
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 0,
+                 "cache_write_tokens": 1000, "cost": 3.75}]
+        code, out = run_cost({"costs.json": rows},
+                             args=["costs.json", "--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["cache_write_tokens"], 1000)
+        self.assertAlmostEqual(data["cache_write_cost"], 1.25)
+        self.assertAlmostEqual(data["cache_read_saving"], 0.0)
+        self.assertAlmostEqual(data["cache_net"], -1.25)
+
+    def test_text_report_prints_the_write_cost_line(self):
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 1000,
+                 "cache_write_tokens": 100, "cost": 2.525}]
+        code, out = run_cost({"costs.json": rows}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("Cache-write cost: 0.12", out)
+
+
+class TestCacheWriteEconomics(unittest.TestCase):
+    """Gap 6: flag low-hit-rate caching when the write surcharge
+    exceeds the read saving. Each write is read too rarely to cover
+    its 1.25x premium, so caching loses money even when the totals
+    look like a saving."""
+
+    BEFORE = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        for _ in range(10)
+    ]
+
+    def _after(self, cached, written):
+        # Uncached input is 2000 - cached - written; cached reads are
+        # free at the default prices, writes cost 1.25 per 1k.
+        cost = ((2000 - cached - written) * 1.0 + written * 1.25
+                + 500 * 3.0) / 1000.0
+        return [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": cached,
+             "cache_write_tokens": written, "cost": cost}
+            for _ in range(10)
+        ]
+
+    def test_cache_claim_fails_when_writes_cost_more_than_reads_save(self):
+        # Every call writes 1,000 tokens (1.25) and reads 1,000 back
+        # (saving 1.00): caching loses 0.25 per call. Cost per task
+        # still fell (3.50 -> 2.75) because the reads are free — the
+        # old checker would have passed the cache claim. It must fail:
+        # the claimed saving ignores the premium that produced it.
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": self._after(1000, 1000)},
+            args=["--before", "before.json", "--after", "after.json",
+                  "--method", "cache"],
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-06", findings_of(out))
+        self.assertIn("cache writes cost 12.50", out)
+        self.assertIn("saved only 10.00", out)
+
+    def test_cache_claim_passes_when_reads_cover_the_writes(self):
+        # Each call writes 100 tokens (0.125) and reads 1,000 back
+        # (saving 1.00): ten reads per write, caching is well ahead.
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": self._after(1000, 100)},
+            args=["--before", "before.json", "--after", "after.json",
+                  "--method", "cache"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-06", findings_of(out))
+
+    def test_net_negative_caching_warns_when_no_method_claimed(self):
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": self._after(1000, 1000)},
+            args=["--before", "before.json", "--after", "after.json"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("COST-06", findings_of(out))
+        self.assertIn("caching lost money net of the write premium", out)
+
+    def test_cached_reads_with_no_write_tokens_recorded_warn(self):
+        # The after log shows 1,000 cached tokens per row but records
+        # no writes at all: the premium is unaccounted for, not zero.
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(10)
+        ]
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json",
+                  "--method", "cache"],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("COST-06", findings_of(out))
+        self.assertIn("no cache-write tokens recorded", out)
+
+    def test_single_log_with_net_negative_caching_warns(self):
+        code, out = run_cost(
+            {"costs.json": self._after(1000, 1000)}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("COST-06", findings_of(out))
+        self.assertIn("caching lost money net of the write premium", out)
+
+    def test_json_savings_carries_the_cache_balance(self):
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": self._after(1000, 100)},
+            args=["--before", "before.json", "--after", "after.json",
+                  "--method", "cache", "--json"],
+        )
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        savings = data["savings"]
+        self.assertAlmostEqual(savings["cache_write_cost_after"], 1.25)
+        self.assertAlmostEqual(savings["cache_read_saving_after"], 10.0)
+        self.assertAlmostEqual(savings["cache_net_after"], 8.75)
+        self.assertAlmostEqual(savings["cache_reads_per_write_after"], 10.0)
+
+
 if __name__ == "__main__":
     unittest.main()

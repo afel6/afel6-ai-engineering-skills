@@ -21,6 +21,14 @@ Input format (one JSON object per line):
      "answer": "...",
      "cited": ["doc-1", ...]}                # doc ids cited in the answer
 
+    Optional, for the RAG-08 claim-support check:
+    {"claims": [{"text": "Revenue was 5.2 billion.", "cited": ["doc-1"]}],
+     "passages": {"doc-1": "Revenue in 2024 was 5.2 billion dollars."}}
+    A claim may also be a plain string; then it is checked against
+    the passages of every doc in "cited". Rows without "claims" are
+    skipped by RAG-08, and the run says so instead of claiming the
+    check passed.
+
 Metrics (definitions are printed with every run, so two runs of the same
 name always mean the same thing, as the skill requires):
 - Recall@k: share of relevant docs appearing in the top k retrieved.
@@ -45,11 +53,29 @@ printed beside every verdict, so a reader can see how many questions
 the verdict rests on.
 
 What this script does NOT do: it does not judge whether an answer is
-correct, whether a citation supports the claim it is attached to, or
-whether a retrieved passage is truly relevant — it only has the doc ids
-you gave it. A passing run means only that the implemented checks passed.
-Citation accuracy in the skill's full sense still needs a human to read
-the answer against the cited passage.
+correct, whether a retrieved passage is truly relevant, or whether a
+citation supports the claim it is attached to — unless you give it
+the claims and the passage text to check against. With RAG-08 it
+checks claim support two ways, and labels each honestly. The
+lexical claim-coverage proxy (always available, standard library
+only) measures how many of a claim's content words appear in its
+cited passage: a low score means the passage does not even mention
+what the claim is about, but a high score does NOT prove the
+passage supports the claim — shared words are not entailment. The
+optional NLI hook (--nli-model) scores each claim against its cited
+passage with a natural-language-inference model; when the model is
+absent the hook is skipped cleanly and the run says so, instead of
+pretending entailment was checked. Pass --judge-report with a
+judge-eval.py calibration report and the hook trusts its verdicts
+only when the report says the judge is calibrated; without a report,
+or when the report says otherwise, NLI failures are warnings that
+the verdict is untrusted and only the lexical proxy fails the run.
+A report carries no judge model or prompt identity, so recalibrate
+whenever either changes — staleness cannot be detected here.
+A passing run means only that
+the implemented checks passed. Citation accuracy in the skill's
+full sense still needs a human to read the answer against the cited
+passage, or an NLI model whose verdicts you have spot-checked.
 """
 
 import argparse
@@ -61,6 +87,18 @@ import sys
 
 NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
 
+# Content words for the RAG-08 lexical proxy: a claim's words minus
+# these are what the proxy counts. Numbers are content words — a
+# claim about a number must find that number in the passage.
+CLAIM_STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "what", "which",
+    "who", "whom", "whose", "when", "where", "how", "does", "do",
+    "did", "of", "in", "on", "at", "to", "for", "by", "with", "and",
+    "or", "as", "it", "its", "this", "that", "be", "been", "has",
+    "have", "had", "from", "than", "then",
+}
+TOKEN_RE = re.compile(r"[a-z0-9]+")
+
 CHECKS = {
     "RAG-01": ("FAIL", "citation to a doc never retrieved"),
     "RAG-02": ("FAIL", "numeric claim without any citation"),
@@ -69,7 +107,83 @@ CHECKS = {
     "RAG-05": ("WARN", "rows with no relevant docs listed"),
     "RAG-06": ("WARN", "rows with nothing retrieved"),
     "RAG-07": ("PASS", "headline metrics"),
+    "RAG-08": ("FAIL", "claim not supported by its cited passage"),
 }
+
+
+def claim_content_words(text):
+    """The content words of a claim: lowercase alphanumeric tokens
+    minus stopwords. Numbers stay in, because a claim about a number
+    must find that number in the passage."""
+    return {
+        t for t in TOKEN_RE.findall((text or "").lower())
+        if t not in CLAIM_STOPWORDS
+    }
+
+
+def claim_coverage(claim_text, passage_text):
+    """Lexical claim-coverage proxy: the share of the claim's content
+    words that appear in the cited passage. Returns None when the
+    claim has no content words (nothing to check), otherwise a
+    float between 0 and 1. This is a PROXY, not semantic
+    entailment: a passage can share every word with a claim and
+    still not support it ("revenue rose" vs "revenue fell" share
+    the words and say opposite things), and a paraphrase can
+    support a claim while sharing few words. A low score is
+    evidence of no support; a high score is not evidence of
+    support. Never present this number as an entailment score.
+    """
+    claim_words = claim_content_words(claim_text)
+    if not claim_words:
+        return None
+    passage_words = claim_content_words(passage_text)
+    return len(claim_words & passage_words) / len(claim_words)
+
+
+def load_nli(model_name):
+    """Build the optional NLI hook for RAG-08.
+
+    Returns a callable nli(premise, hypothesis) -> (entailed, score).
+    The hook needs the transformers package and a model that
+    classifies premise-hypothesis pairs (an MNLI model): the
+    text-classification pipeline is called with text and text_pair,
+    and the returned label is mapped to entailment (a label naming
+    entailment, or LABEL_2 under the MNLI convention where 0 is
+    contradiction, 1 neutral, 2 entailment). Any failure to import
+    the package, load the model, or run it raises RuntimeError with
+    the reason — the caller turns that into a clean SKIP, never a
+    crash and never a pretend pass.
+    """
+    try:
+        from transformers import pipeline
+    except ImportError as exc:
+        raise RuntimeError(
+            f"transformers is not installed ({exc}); install it and "
+            "pass --nli-model again, or run without it for the "
+            "lexical proxy only"
+        )
+    try:
+        classifier = pipeline("text-classification", model=model_name)
+    except Exception as exc:
+        raise RuntimeError(f"could not load NLI model {model_name!r}: {exc}")
+
+    def nli(premise, hypothesis):
+        try:
+            result = classifier(
+                {"text": premise, "text_pair": hypothesis}
+            )
+        except Exception as exc:
+            raise RuntimeError(f"NLI model failed on a claim: {exc}")
+        if isinstance(result, list):
+            result = result[0]
+        label = str(result.get("label", ""))
+        score = float(result.get("score", 0.0))
+        entailed = (
+            "entail" in label.lower() or label in ("LABEL_2", "2")
+        )
+        return entailed, score
+
+    return nli
 
 
 def read_jsonl(path):
@@ -169,7 +283,190 @@ def diagnose_row(recall5, retrieved, relevant):
     return "partial recall"
 
 
-def evaluate(rows):
+def normalize_claim(claim, row_cited):
+    """A claim as (text, cited doc ids). A claim may be a plain
+    string (checked against every doc the row cites) or an object
+    with "text" and an optional "cited" list. Returns None when the
+    claim has no usable text."""
+    if isinstance(claim, str):
+        text, cited = claim, list(row_cited or [])
+    elif isinstance(claim, dict) and isinstance(claim.get("text"), str):
+        text = claim["text"]
+        cited = claim.get("cited")
+        cited = list(cited) if isinstance(cited, list) else list(row_cited or [])
+    else:
+        return None
+    if not text.strip():
+        return None
+    return text, cited
+
+
+def load_judge_calibration(report_path):
+    """Whether a judge-eval.py report vouches for the NLI model.
+
+    Loads scripts/judge-eval.py (sitting beside this file) and asks
+    its load_report / judge_is_calibrated. Returns False when the
+    script is missing, the report cannot be read, or the report
+    says the judge is not calibrated. A report carries no judge
+    model or prompt identity, so staleness — the judge prompt or
+    model changing since calibration — cannot be detected here;
+    recalibrate with judge-eval.py whenever either changes.
+    """
+    try:
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            "judge_eval", os.path.join(here, "judge-eval.py"))
+        if spec is None or spec.loader is None:
+            return False
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception:
+        return False
+    report = module.load_report(report_path)
+    if report is None:
+        return False
+    return module.judge_is_calibrated(report)
+
+
+def check_claim_support(usable, nli=None, min_coverage=0.2,
+                        min_entailment=0.5, judge_calibrated=True):
+    """RAG-08: check each claim against its cited passage.
+
+    usable: validated rows as (line_no, obj). nli: an optional
+    callable from load_nli, or None for the lexical proxy only.
+    min_coverage is the pre-registered floor for the lexical proxy
+    (default 0.2: a claim sharing fewer than a fifth of its content
+    words with its cited passage does not even mention what it
+    claims); min_entailment is the pre-registered floor for the NLI
+    entailment score (default 0.5). Both defaults are floors in
+    this script, not measured optima — set them per corpus before
+    the run and record them beside the result. judge_calibrated
+    says whether a judge-eval.py calibration report vouches for
+    the NLI model (default True keeps the old behaviour for
+    direct callers; pass False when the report says the judge is
+    not calibrated, or no report was given — NLI failures then
+    become warnings that the verdict is untrusted, and the lexical
+    proxy still fails on its own).
+
+    Returns a list of findings, empty when no row carries claims
+    (the caller then reports the check as skipped). One finding per
+    failing claim, plus one PASS summary when claims were checked
+    and all passed. A claim whose cited passages were not supplied
+    cannot be checked: it is a WARN, not a pass and not a fail.
+    Every proxy finding says it is a lexical proxy, never
+    entailment; every NLI finding names the model only through the
+    caller's message, and the proxy still runs alongside it so a
+    model failure leaves the proxy result standing.
+    """
+    findings = []
+    n_checked = 0
+    n_proxy_failed = 0
+    n_nli_failed = 0
+    n_nli_untrusted = 0
+    n_unchecked = 0
+    method = "lexical claim-coverage proxy" + (
+        " plus NLI hook" if nli is not None else ""
+    ) + (
+        " (judge uncalibrated — NLI verdicts untrusted)"
+        if nli is not None and not judge_calibrated else ""
+    )
+    for line_no, obj in usable:
+        claims = obj.get("claims")
+        if not claims or not isinstance(claims, list):
+            continue
+        passages = obj.get("passages")
+        if not isinstance(passages, dict):
+            passages = {}
+        for claim in claims:
+            parsed = normalize_claim(claim, obj.get("cited"))
+            if parsed is None:
+                continue
+            text, cited = parsed
+            cited_texts = [
+                passages[d] for d in cited
+                if isinstance(passages.get(d), str)
+            ]
+            if not cited_texts:
+                n_unchecked += 1
+                findings.append({
+                    "id": "RAG-08",
+                    "severity": "WARN",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": "claim cannot be checked: no passage text supplied for its cited docs",
+                    "evidence": f"claim: {text[:120]}",
+                    "remediation": "Add a 'passages' map from doc id to passage text for every cited doc, then re-run.",
+                })
+                continue
+            passage = " ".join(cited_texts)
+            n_checked += 1
+            coverage = claim_coverage(text, passage)
+            if coverage is not None and coverage < min_coverage:
+                n_proxy_failed += 1
+                findings.append({
+                    "id": "RAG-08",
+                    "severity": "FAIL",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": f"lexical claim-coverage proxy {coverage:.2f} is below the pre-registered floor {min_coverage:.2f} — the cited passage does not even mention what the claim is about (proxy, not entailment)",
+                    "evidence": f"claim: {text[:120]}",
+                    "remediation": "Cite a passage that actually contains the claim, or drop the claim. A proxy failure is not proof the claim is false — only that the cited passage does not carry it.",
+                })
+            if nli is not None:
+                try:
+                    entailed, score = nli(passage, text)
+                except RuntimeError as exc:
+                    findings.append({
+                        "id": "RAG-08",
+                        "severity": "WARN",
+                        "file": "eval.jsonl",
+                        "line": line_no,
+                        "message": f"NLI hook failed on this claim ({exc}); the lexical proxy result above stands",
+                        "evidence": f"claim: {text[:120]}",
+                        "remediation": "Fix the NLI model setup and re-run; do not treat the proxy result as an entailment verdict.",
+                    })
+                    continue
+                if not entailed or score < min_entailment:
+                    if judge_calibrated:
+                        n_nli_failed += 1
+                        findings.append({
+                            "id": "RAG-08",
+                            "severity": "FAIL",
+                            "file": "eval.jsonl",
+                            "line": line_no,
+                            "message": f"NLI hook does not entail the claim (entailed={entailed}, score {score:.2f} below the pre-registered floor {min_entailment:.2f})",
+                            "evidence": f"claim: {text[:120]}",
+                            "remediation": "Cite a passage that supports the claim, or drop the claim. Spot-check NLI verdicts against a human reading before trusting them at scale.",
+                        })
+                    else:
+                        n_nli_untrusted += 1
+                        findings.append({
+                            "id": "RAG-08",
+                            "severity": "WARN",
+                            "file": "eval.jsonl",
+                            "line": line_no,
+                            "message": f"NLI verdicts untrusted — judge not calibrated (NLI hook does not entail the claim: entailed={entailed}, score {score:.2f} below the pre-registered floor {min_entailment:.2f})",
+                            "evidence": f"claim: {text[:120]}",
+                            "remediation": "Calibrate the judge with scripts/judge-eval.py on a 50-item human-labelled split and pass --judge-report with the report, then re-run; until then the lexical proxy result above is the only verdict that stands.",
+                        })
+    if n_checked == 0 and n_unchecked == 0:
+        return []
+    if n_proxy_failed == 0 and n_nli_failed == 0 and n_unchecked == 0 and n_nli_untrusted == 0:
+        findings.append({
+            "id": "RAG-08",
+            "severity": "PASS",
+            "file": "eval.jsonl",
+            "line": 0,
+            "message": f"all {n_checked} checked claims passed by {method}",
+            "evidence": f"min_coverage {min_coverage}, min_entailment {min_entailment}",
+            "remediation": "No action. A proxy pass is not proof of support — only the NLI hook or a human reading proves that.",
+        })
+    return findings
+
+
+def evaluate(rows, nli=None, min_coverage=0.2, min_entailment=0.5,
+             judge_calibrated=True):
     """Run the metrics and checks over validated rows.
 
     Returns (findings, summary, worst_rows).
@@ -177,6 +474,12 @@ def evaluate(rows):
     and the metric values are None when no row could be scored, so a
     caller can always see how many questions a verdict rests on.
     worst_rows is a list of dicts, lowest Recall@5 first.
+    nli, min_coverage and min_entailment feed the RAG-08 claim-support
+    check (see check_claim_support); rows without claims are skipped
+    by that check, and the caller reports the skip. judge_calibrated
+    passes through to that check: True trusts the NLI verdicts,
+    False downgrades their failures to warnings that the verdict
+    is untrusted.
     """
     findings = []
     usable = []  # (line_no, obj) rows with lists present and no validation problems
@@ -323,6 +626,15 @@ def evaluate(rows):
             "remediation": "No action. Compare against the previous run on the same golden set before claiming an improvement.",
         })
 
+    # RAG-08: claim support, for rows that carry claims and passage
+    # text. Rows without claims are skipped by this check, and the
+    # caller reports the skip — a run with no claims says nothing
+    # about whether citations support their claims.
+    findings += check_claim_support(
+        usable, nli=nli, min_coverage=min_coverage,
+        min_entailment=min_entailment, judge_calibrated=judge_calibrated,
+    )
+
     # Worst rows: lowest Recall@5 first, so the user sees which stage failed.
     worst_rows = []
     for r in sorted(per_row, key=lambda r: (r["recall5"] if r["recall5"] is not None else 1.0, r["line"]))[:5]:
@@ -456,7 +768,7 @@ def self_test():
 
 
 def print_text(findings, summary, worst_rows, scanned, unreadable):
-    order = {"FAIL": 0, "WARN": 1, "PASS": 2}
+    order = {"FAIL": 0, "WARN": 1, "PASS": 2, "SKIP": 3}
     for f in sorted(findings, key=lambda x: (order[x["severity"]], x["id"], x["line"])):
         loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
         print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
@@ -481,8 +793,9 @@ def print_text(findings, summary, worst_rows, scanned, unreadable):
             print(f"  line {r['line']}: Recall@5 {r5} — {r['diagnosis']} — {r['query'][:100]}")
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
+    skipped = sum(1 for f in findings if f["severity"] == "SKIP")
     print(f"\nScanned {scanned} files ({unreadable} could not be read).")
-    print(f"{failed} failed, {warned} warnings.")
+    print(f"{failed} failed, {warned} warnings, {skipped} skipped.")
     print("Still needs a human: whether each citation actually supports the claim")
     print("it is attached to, whether the answers are correct, and whether the")
     print("relevant-doc lists in the golden set are complete — see rag-quality/SKILL.md.")
@@ -497,6 +810,10 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", default=".", help="JSONL evaluation file, or a directory containing one .jsonl file (default: current directory)")
     parser.add_argument("--min-recall5", type=float, default=None, help="fail if Recall@5 is below this threshold")
     parser.add_argument("--min-mrr", type=float, default=None, help="fail if MRR is below this threshold")
+    parser.add_argument("--nli-model", default=None, help="optional NLI model for the RAG-08 claim-support check (e.g. an MNLI model name); when the model cannot be loaded the hook is skipped cleanly and the lexical proxy runs alone")
+    parser.add_argument("--judge-report", default=None, help="judge-eval.py calibration report (JSON) for the NLI hook: NLI verdicts stand as FAIL/PASS only when the report says the judge is calibrated; without it, or when the report says otherwise, NLI failures are warnings and only the lexical proxy fails the run")
+    parser.add_argument("--min-claim-coverage", type=float, default=0.2, help="pre-registered floor for the RAG-08 lexical claim-coverage proxy (default 0.2)")
+    parser.add_argument("--min-entailment", type=float, default=0.5, help="pre-registered floor for the RAG-08 NLI entailment score (default 0.5)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
     parser.add_argument("--self-test", action="store_true", help="check the skill's own SovereignFin-3M example figures")
@@ -539,12 +856,78 @@ def main(argv=None):
     scanned = 1
     unreadable = sum(1 for _, msg in read_problems if msg.startswith("cannot read file"))
 
-    more, summary, worst_rows = evaluate(rows)
+    # The optional NLI hook: a model that cannot be loaded is a clean
+    # skip, never a crash and never a pretend pass. The lexical proxy
+    # still runs, and the run says the hook was skipped.
+    nli = None
+    if args.nli_model:
+        try:
+            nli = load_nli(args.nli_model)
+        except RuntimeError as exc:
+            findings.append({
+                "id": "RAG-08",
+                "severity": "SKIP",
+                "file": os.path.basename(eval_path),
+                "line": 0,
+                "message": f"NLI hook skipped: {exc}",
+                "evidence": "",
+                "remediation": "Install the model dependencies and pass --nli-model again, or accept the lexical proxy only — and say which one the run used.",
+            })
+
+    # The judge calibration report: NLI verdicts are trusted only
+    # when a judge-eval.py report says the judge is calibrated.
+    # Without a report, or when the report says otherwise, NLI
+    # failures are warnings and only the proxy fails the run.
+    # The report is consulted only when the NLI hook actually
+    # loaded — a skipped hook has no verdicts to distrust.
+    judge_calibrated = True
+    if nli is not None:
+        if args.judge_report:
+            judge_calibrated = load_judge_calibration(args.judge_report)
+        else:
+            judge_calibrated = False
+        if not judge_calibrated:
+            findings.append({
+                "id": "RAG-08",
+                "severity": "WARN",
+                "file": os.path.basename(eval_path),
+                "line": 0,
+                "message": "NLI verdicts untrusted — judge not calibrated: no usable judge-eval.py report was given, or the report says the judge is not calibrated",
+                "evidence": "",
+                "remediation": "Calibrate the judge with scripts/judge-eval.py on a 50-item human-labelled split and pass --judge-report with the report, then re-run.",
+            })
+    elif args.judge_report:
+        findings.append({
+            "id": "RAG-08",
+            "severity": "SKIP",
+            "file": os.path.basename(eval_path),
+            "line": 0,
+            "message": "judge report ignored: no NLI hook runs without --nli-model, so there is no judge verdict to trust",
+            "evidence": "",
+            "remediation": "Pass --nli-model together with --judge-report to check claim support semantically.",
+        })
+
+    more, summary, worst_rows = evaluate(
+        rows, nli=nli, min_coverage=args.min_claim_coverage,
+        min_entailment=args.min_entailment,
+        judge_calibrated=judge_calibrated,
+    )
     findings += more
+    if not any(f["id"] == "RAG-08" for f in more):
+        findings.append({
+            "id": "RAG-08",
+            "severity": "SKIP",
+            "file": os.path.basename(eval_path),
+            "line": 0,
+            "message": "claim support was not checked: no row carries claims and passage text",
+            "evidence": "",
+            "remediation": "Add 'claims' and a 'passages' map to the rows to check whether citations support their claims, then re-run. This run says nothing about claim support.",
+        })
     apply_thresholds(findings, summary, args.min_recall5, args.min_mrr)
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
+    skipped = sum(1 for f in findings if f["severity"] == "SKIP")
 
     if args.json:
         print(json.dumps({
@@ -553,6 +936,7 @@ def main(argv=None):
             "unreadable_files": unreadable,
             "failed": failed,
             "warnings": warned,
+            "skipped": skipped,
             "summary": summary,
             "worst_rows": worst_rows,
             "findings": findings,

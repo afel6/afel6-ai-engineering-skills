@@ -20,7 +20,7 @@ Use this skill whenever you build, change, review or ship software with an AI co
 
 - Set a per-user limit on every proxied call, so one user cannot spend your whole quota.
 
-- Run secret scanning on the repo, so a key that slips into a commit is caught before it spreads.
+- Run secret scanning on the repo with the audit script in vibecode-security: run `python3 scripts/audit-vibecode.py` on the repo and read the VIB-02, VIB-09 and VIB-12 findings, so a key that slips into a commit is caught before it spreads. That script is the executable check for the rules in this section — this skill states the rules, that skill checks them, and the check lives in one place only.
 
 - Keep one list of every key and where it lives, and update the list whenever a key is added, moved or removed.
 
@@ -50,7 +50,7 @@ Use this skill whenever you build, change, review or ship software with an AI co
 
 - Treat 0.0.0.0 as public, not as localhost, because 127.0.0.1 answers only your own machine while 0.0.0.0 answers on every network interface.
 
-- Audit everything listening on your machine, and flag any AI server bound to 0.0.0.0.
+- Audit everything listening on your machine, and flag any AI server bound to 0.0.0.0. Check it with the audit script in vibecode-security: run `python3 scripts/audit-vibecode.py` on the repo and read the VIB-10 finding for the bind address.
 
 - Bind a local AI server back to 127.0.0.1, using OLLAMA_HOST for Ollama, because the Ollama API has no login of its own.
 
@@ -113,6 +113,10 @@ Use this skill whenever you build, change, review or ship software with an AI co
 - Give each person and each agent the least access they need to do their job, and nothing more.
 
 - Remove access as soon as someone leaves.
+
+## No script of its own
+
+- This skill ships with no script of its own. Two rules in it can be checked by reading code — secrets in shipped code and servers bound to 0.0.0.0 — and both are checked by the audit script in vibecode-security: run `python3 scripts/audit-vibecode.py` on the repo and read the VIB-02, VIB-09 and VIB-12 findings for secrets and the VIB-10 finding for the bind address. The rest of the rules here are process rules no script can check: rotation schedules, revocation runbooks, least privilege, patch deadlines, and branch protection. Run those by hand.
 
 ## Available connectors
 

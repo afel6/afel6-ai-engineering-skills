@@ -56,6 +56,7 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Add the limits beside the results, including what is still empty, unmeasured or synthetic only.
 - In the worked method from the user's own learning material, a strong README carries the problem, the approach, the demo, the architecture diagram, how to run it and a live video.
 - Keep the README honest, and remove any claim that has no committed result behind it.
+- Copy the verify template from examples/ship-and-signal/verify-template.py into your repo, write one claim per committed number with the command that recomputes it from its source, and run it before every release: the run passes only when every claim passes, and a claims file with zero claims fails. A claim that restates a number instead of recomputing it proves nothing.
 - In the SovereignFin-3M example the README states Recall at 5 of 0.911 with the ticker filter and the verify.py result of 72 of 72, with the limits stated beside them.
 
 ## Deploy with isolation and monitoring
@@ -96,9 +97,12 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Confirm the architecture is drawn and every data source, tool and review step is named.
 - Confirm the system runs from a fresh clone with the steps in the README, and the demo video shows the real system.
 - Confirm the measured results are committed with the set size, the split and the date, and the limits are stated beside them.
+- Confirm the verify run passes on every committed claim before the release goes out, and that no README number lacks a claim that recomputes it.
 - Confirm tenant isolation tests pass where the project serves more than one tenant, and mark them not applicable with a written reason where it serves one user; monitoring is live and the alerts are set.
 - Confirm the demo and the signal for the intended audience — the post or video where that audience actually reads, on the timing that fits them — are ready to go out with the repo.
 - Confirm the two minute demo and the failure story are recorded and rehearsed.
+
+- This skill ships no checker that grades your project. The template under examples/ship-and-signal/ is a starting point you adapt to your own claims: it proves only the claims you wrote, and a claim it never checks is a claim it never proves.
 
 ## Available connectors
 

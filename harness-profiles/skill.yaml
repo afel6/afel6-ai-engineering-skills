@@ -1,0 +1,5 @@
+name: "harness-profiles"
+title: "Harness Profiles"
+description: "Per-model harness profiles: the tool names, prompting conventions, and reasoning-effort budgets each model family is trained for, with the Codex and Opus profiles from LangChain."
+category: "Work and knowledge"
+include_in_prompt: true

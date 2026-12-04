@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Validate a launch-gate.json record against the launch-security-checklist skill.
+
+This is the executable half of the launch-security-checklist skill. The
+skill says a launch is blocked until every item is ticked or explicitly
+waived with a written reason, and that items for a surface the product
+does not have are skipped, not waived. This script checks the record
+that proves it: the required fields, the item list against the skill's
+catalogue, waiver expiry, that skipped surfaces are marked inapplicable
+instead of waived as risks, the two-tenant denial test, and the
+launch-night fields. It never prints the record's contents beyond a
+field path, so there is no evidence to suppress and no --no-evidence
+flag.
+
+Usage:
+    python3 launch-gate-check.py launch-gate.json
+    python3 launch-gate-check.py launch-gate.json --json
+    python3 launch-gate-check.py launch-gate.json --strict   # warnings also fail
+
+Exit code 0 means the gate passes; 1 means at least one check failed.
+With --strict, any warning also fails the run. Exit code 2 means the
+file could not be read or is not valid JSON. Standard library only.
+
+A finding names its field path, for example items[2].waiver.expires
+or two_tenant_test.steps[3].passed. A JSON syntax error names the
+line and column where parsing stopped.
+
+Checks:
+    LGC-01  FAIL  required top-level field missing, empty, or the
+                  wrong type; the items list is empty (no check
+                  passes on zero items)
+    LGC-02  FAIL  surfaces block incomplete, or a surface is not true
+                  or false
+    LGC-03  FAIL  a catalogue item is missing from the items list, or
+                  an item id appears twice
+    LGC-04  FAIL  an item's status contradicts its surface: a surface
+                  the product has cannot be marked inapplicable, and
+                  a surface it does not have cannot be marked passed
+                  or waived
+    LGC-05  FAIL  a waiver is missing its reason, risk, approver or
+                  expiry date, or the expiry date has passed
+    LGC-06  FAIL  an inapplicable item has no written reason
+    LGC-07  FAIL  the two-tenant denial test is missing, incomplete,
+                  or a step did not pass — including a step that
+                  claims a pass while its observed result differs
+                  from its expected result
+    LGC-08  FAIL  a launch-night field is missing or false when its
+                  surface requires it
+    LGC-09  WARN  an unknown item id, or an unknown top-level field
+
+The item catalogue and the surfaces come from the skill. An item's
+surface is the product surface the item only applies to; an item with
+no surface is mandatory for every product. The two-tenant test is
+required only when the product has user storage.
+"""
+
+import argparse
+import json
+import sys
+from datetime import date
+
+SURFACES = (
+    "public_signup",
+    "user_sessions",
+    "redirects",
+    "uploads",
+    "storage_buckets",
+    "payments",
+    "custom_domain",
+    "passwords",
+)
+
+# Item id -> the surface it only applies to, or None when mandatory.
+ITEMS = {
+    "confirm-emails": None,
+    "leaked-passwords": "passwords",
+    "min-password-length": "passwords",
+    "captcha-signup": "public_signup",
+    "auto-logout": "user_sessions",
+    "restrict-redirects": "redirects",
+    "signup-spike-alert": "public_signup",
+    "lock-storage-buckets": "storage_buckets",
+    "two-user-storage-test": "storage_buckets",
+    "cap-upload-sizes": "uploads",
+    "restrict-api-keys": None,
+    "secret-scanning": None,
+    "protect-main-branch": None,
+    "outdated-package-alerts": None,
+    "key-list": None,
+    "own-login-per-teammate": None,
+    "remove-access-on-leaving": None,
+    "lock-registrar": "custom_domain",
+    "privacy-policy": None,
+    "data-collection-statement": None,
+    "payment-fraud-checks": "payments",
+    "proof-of-authorship": None,
+    "dated-records": None,
+    "monitor-clones": None,
+}
+
+STATUSES = ("passed", "waived", "inapplicable")
+
+# The two-tenant denial test, from the skill: (step id, expected result).
+TWO_TENANT_STEPS = (
+    ("user_a_read_own", "allowed"),
+    ("user_b_read_other_denied", "refused"),
+    ("user_b_read_own", "allowed"),
+    ("user_b_write_other_denied", "refused"),
+    ("invoice_unchanged_after_denied_write", "unchanged"),
+)
+
+CHECKS = {
+    "LGC-01": ("FAIL", "required top-level field missing or wrong"),
+    "LGC-02": ("FAIL", "surfaces block incomplete or not true/false"),
+    "LGC-03": ("FAIL", "catalogue item missing or duplicated"),
+    "LGC-04": ("FAIL", "item status contradicts its surface"),
+    "LGC-05": ("FAIL", "waiver incomplete or expired"),
+    "LGC-06": ("FAIL", "inapplicable item without a written reason"),
+    "LGC-07": ("FAIL", "two-tenant denial test missing or not passed"),
+    "LGC-08": ("FAIL", "launch-night field missing or false"),
+    "LGC-09": ("WARN", "unknown item id or top-level field"),
+}
+
+
+def _is_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _parse_date(value):
+    """An ISO date string as a date, or None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def validate(data):
+    """Return a list of findings for a parsed launch-gate record.
+
+    A finding is a dict with id, severity, field, message and
+    remediation. The checks run in field order, and each check runs
+    even when an earlier one failed, so one run reports every problem
+    instead of stopping at the first.
+    """
+    findings = []
+
+    def add(cid, field, message, remediation):
+        findings.append({
+            "id": cid,
+            "severity": CHECKS[cid][0],
+            "field": field,
+            "message": message,
+            "remediation": remediation,
+        })
+
+    if not isinstance(data, dict):
+        add("LGC-01", "$", "the record is not a JSON object",
+            "write the launch gate as one JSON object with product, version, date, surfaces, items and launch_night")
+        return findings
+
+    for key in ("product", "version"):
+        if key not in data:
+            add("LGC-01", key, f"required field {key} is missing",
+                f"record the product {key} in the launch gate")
+        elif not _is_text(data[key]):
+            add("LGC-01", key, f"required field {key} is empty or not text",
+                f"record the product {key} as text in the launch gate")
+    if "date" not in data:
+        add("LGC-01", "date", "required field date is missing",
+            "record the launch date as an ISO date, for example 2026-12-05")
+    elif _parse_date(data["date"]) is None:
+        add("LGC-01", "date", "date is not an ISO date",
+            "record the launch date as an ISO date, for example 2026-12-05")
+
+    surfaces = data.get("surfaces")
+    surfaces_ok = isinstance(surfaces, dict)
+    if not surfaces_ok:
+        add("LGC-01", "surfaces", "required field surfaces is missing or not an object",
+            "record every surface in surfaces as true when the product has it and false when it does not")
+        surfaces = {}
+    else:
+        for key in SURFACES:
+            if key not in surfaces:
+                add("LGC-02", f"surfaces.{key}", f"surface {key} is missing from surfaces",
+                    f"record {key} as true when the product has it and false when it does not")
+            elif not isinstance(surfaces[key], bool):
+                add("LGC-02", f"surfaces.{key}", f"surface {key} is not true or false",
+                    f"record {key} as true when the product has it and false when it does not")
+
+    items = data.get("items")
+    if not isinstance(items, list):
+        add("LGC-01", "items", "required field items is missing or not a list",
+            "list every catalogue item in items with its status")
+        items = []
+    elif not items:
+        add("LGC-01", "items", "items is empty — no check passes on zero items",
+            "list every catalogue item in items with its status")
+
+    seen = {}
+    for i, item in enumerate(items):
+        field = f"items[{i}]"
+        if not isinstance(item, dict):
+            add("LGC-01", field, "an item is not an object",
+                "write each item as an object with id and status")
+            continue
+        item_id = item.get("id")
+        if not _is_text(item_id):
+            add("LGC-01", f"{field}.id", "an item has no id",
+                "give every item the id from the skill's catalogue")
+            continue
+        if item_id in seen:
+            add("LGC-03", f"{field}.id", f"item {item_id} appears twice",
+                "list each catalogue item once, with one status")
+            continue
+        seen[item_id] = i
+        if item_id not in ITEMS:
+            add("LGC-09", f"{field}.id", f"unknown item id {item_id}",
+                "use an id from the skill's catalogue, or drop the item if the skill does not define it")
+            continue
+        status = item.get("status")
+        if status not in STATUSES:
+            add("LGC-04", f"{field}.status",
+                f"item {item_id} has status {status!r}, not passed, waived or inapplicable",
+                "set the status to passed, waived or inapplicable")
+            continue
+        surface = ITEMS[item_id]
+        present = surfaces.get(surface) is True if surface else None
+        if surface is None and status == "inapplicable":
+            add("LGC-04", f"{field}.status",
+                f"item {item_id} is mandatory and cannot be marked inapplicable",
+                "pass the item, or waive it with a written reason, risk, approver and expiry date")
+        elif present is True and status == "inapplicable":
+            add("LGC-04", f"{field}.status",
+                f"item {item_id} cannot be marked inapplicable: the product has {surface}",
+                "pass the item, or waive it with a written reason, risk, approver and expiry date")
+        elif present is False and status in ("passed", "waived"):
+            add("LGC-04", f"{field}.status",
+                f"item {item_id} cannot be marked {status}: the product has no {surface}",
+                "mark the item inapplicable with the written reason the product has no such surface")
+        if status == "waived":
+            waiver = item.get("waiver")
+            if not isinstance(waiver, dict):
+                add("LGC-05", f"{field}.waiver",
+                    f"waiver for {item_id} is missing",
+                    "record the reason, the risk it accepts, the approver and the expiry date with the waiver")
+            else:
+                for key in ("reason", "risk", "approver"):
+                    if not _is_text(waiver.get(key)):
+                        add("LGC-05", f"{field}.waiver.{key}",
+                            f"waiver for {item_id} has no {key}",
+                            f"record the {key} with the waiver")
+                expires = _parse_date(waiver.get("expires"))
+                if expires is None:
+                    add("LGC-05", f"{field}.waiver.expires",
+                        f"waiver for {item_id} has no valid expiry date",
+                        "record the expiry date as an ISO date, for example 2027-01-31")
+                elif expires < date.today():
+                    add("LGC-05", f"{field}.waiver.expires",
+                        f"waiver for {item_id} expired {waiver['expires']}",
+                        "renew the waiver with a new expiry date, or fix the item")
+        if status == "inapplicable" and not _is_text(item.get("reason")):
+            add("LGC-06", f"{field}.reason",
+                f"item {item_id} is marked inapplicable with no written reason",
+                "write the reason the item does not apply, for example the product has no such surface")
+
+    for item_id in ITEMS:
+        if item_id not in seen:
+            add("LGC-03", "items", f"catalogue item {item_id} is missing from items",
+                f"list {item_id} in items with its status, or mark it inapplicable with a reason when its surface does not apply")
+
+    # The two-tenant denial test: required when the product has storage.
+    if surfaces.get("storage_buckets") is True:
+        test = data.get("two_tenant_test")
+        if not isinstance(test, dict):
+            add("LGC-07", "two_tenant_test",
+                "the two-tenant denial test is missing, but the product has user storage",
+                "run the two-user storage test from the skill and record every step with its expected and observed result")
+        else:
+            steps = test.get("steps")
+            if not isinstance(steps, list):
+                add("LGC-07", "two_tenant_test.steps",
+                    "the two-tenant denial test has no steps list",
+                    "record every step of the test with its expected and observed result")
+            else:
+                by_id = {}
+                for j, step in enumerate(steps):
+                    if isinstance(step, dict) and _is_text(step.get("id")):
+                        by_id[step["id"]] = (j, step)
+                for step_id, expected in TWO_TENANT_STEPS:
+                    if step_id not in by_id:
+                        add("LGC-07", "two_tenant_test.steps",
+                            f"two-tenant test step {step_id} is missing",
+                            "record every step of the test, including the denied write and the unchanged invoice afterwards")
+                        continue
+                    j, step = by_id[step_id]
+                    field = f"two_tenant_test.steps[{j}]"
+                    if not _is_text(step.get("expected")) or not _is_text(step.get("observed")):
+                        add("LGC-07", field,
+                            f"two-tenant test step {step_id} has no expected and observed result",
+                            "record the expected result before the run and the observed result after it")
+                    elif step["observed"] != step["expected"]:
+                        add("LGC-07", f"{field}.observed",
+                            f"two-tenant test step {step_id} observed {step['observed']!r}, expected {step['expected']!r}",
+                            "fix the storage rules so the step matches its expected result, then re-run the test")
+                    elif step.get("passed") is not True:
+                        add("LGC-07", f"{field}.passed",
+                            f"two-tenant test step {step_id} is not marked passed",
+                            "mark the step passed only when its observed result matches its expected result")
+
+    # Launch night: the fields the skill's run order requires.
+    night = data.get("launch_night")
+    if not isinstance(night, dict):
+        add("LGC-01", "launch_night", "required field launch_night is missing or not an object",
+            "record the launch-night checks in launch_night")
+        night = {}
+    for key in ("build_frozen", "rollback_ready", "privacy_policy_live"):
+        if night.get(key) is not True:
+            add("LGC-08", f"launch_night.{key}",
+                f"launch-night field {key} is not true",
+                f"confirm {key} before launch and record it as true")
+    if surfaces.get("user_sessions") is True and night.get("session_test_passed") is not True:
+        add("LGC-08", "launch_night.session_test_passed",
+            "the session test is not recorded as passed, but the product has user sessions",
+            "test signup, login, logout and session expiry as a new user, and present an old session after logout and confirm it is refused")
+    if surfaces.get("payments") is True and night.get("payment_test_passed") is not True:
+        add("LGC-08", "launch_night.payment_test_passed",
+            "the payment test is not recorded as passed, but the product takes payments",
+            "test a payment end to end with the fraud checks on, and confirm a bad card is refused")
+    if any(surfaces.get(key) is True for key in ("redirects", "uploads", "storage_buckets")):
+        if night.get("refusal_tests_passed") is not True:
+            add("LGC-08", "launch_night.refusal_tests_passed",
+                "the refusal tests are not recorded as passed, but the product has a redirect, upload or storage surface",
+                "test a redirect, an oversized upload and an unauthenticated bucket read, and confirm each one is refused")
+
+    for key in data:
+        if key not in ("product", "version", "date", "surfaces", "items",
+                       "two_tenant_test", "launch_night"):
+            add("LGC-09", key, f"unknown top-level field {key}",
+                "drop the field, or keep it out of the launch gate")
+    return findings
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Validate a launch-gate.json record against the launch-security-checklist skill."
+    )
+    parser.add_argument("file", help="path to the launch-gate.json file")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    args = parser.parse_args(argv)
+
+    try:
+        with open(args.file, "r", encoding="utf-8") as f:
+            raw = f.read()
+    except OSError as exc:
+        print(f"cannot read {args.file}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"{args.file}: invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}", file=sys.stderr)
+        return 2
+
+    findings = validate(data)
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+
+    if args.json:
+        out = {
+            "file": args.file,
+            "failed": failed,
+            "warnings": warned,
+            "findings": [
+                {
+                    "id": f["id"],
+                    "severity": f["severity"],
+                    "file": args.file,
+                    "field": f["field"],
+                    "message": f["message"],
+                    "remediation": f["remediation"],
+                }
+                for f in findings
+            ],
+        }
+        print(json.dumps(out, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print(f"launch-gate check — {args.file}\n")
+    for cid in sorted(CHECKS):
+        severity, title = CHECKS[cid]
+        items = [f for f in findings if f["id"] == cid]
+        if not items:
+            print(f"PASS  {cid}  {title}")
+            continue
+        for f in items:
+            print(f"{severity}  {cid}  {args.file}  {f['field']}  {f['message']}")
+            print(f"        fix: {f['remediation']}")
+    print(f"\n{failed} failed, {warned} warnings.")
+    if failed or (args.strict and warned):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

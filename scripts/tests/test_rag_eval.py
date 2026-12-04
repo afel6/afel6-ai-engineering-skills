@@ -213,5 +213,248 @@ class TestSelfTest(unittest.TestCase):
         self.assertIn("0.868", out)
 
 
+def load_rag_eval_module():
+    """Load rag-eval.py as a module, for the stub-NLI unit tests."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rag_eval", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def claim_row(claim_text, passage_text, cited=("D1",)):
+    return json.dumps({
+        "query": "q1", "retrieved": ["D1"], "relevant": ["D1"],
+        "answer": "See the cited passage.",
+        "cited": list(cited),
+        "claims": [{"text": claim_text, "cited": list(cited)}],
+        "passages": {"D1": passage_text},
+    }) + "\n"
+
+
+class TestClaimSupport(unittest.TestCase):
+    def test_supported_claim_passes_proxy(self):
+        row = claim_row(
+            "Revenue was 5.2 billion.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(row, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "PASS"
+            for f in data["findings"]
+        ))
+
+    def test_unsupported_claim_fails_proxy(self):
+        row = claim_row(
+            "The company acquired a rival in 2023.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(row)
+        self.assertEqual(code, 1, out)
+        self.assertIn("RAG-08", out)
+        self.assertIn("lexical claim-coverage proxy", out)
+        self.assertIn("not entailment", out)
+
+    def test_proxy_cannot_catch_a_contradiction(self):
+        # "Revenue rose sharply" shares every content word with
+        # "Revenue fell sharply" and says the opposite. The proxy
+        # passes it — shared words are not support — and only the
+        # NLI hook or a human reading can catch it. This test pins
+        # that limit: the proxy must not claim entailment.
+        row = claim_row(
+            "Revenue rose sharply.",
+            "Revenue fell sharply.",
+        )
+        code, out, _ = run_rag_file(row, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "PASS"
+            for f in data["findings"]
+        ))
+
+    def test_claim_without_passage_text_warns_not_fails(self):
+        row = json.dumps({
+            "query": "q1", "retrieved": ["D1"], "relevant": ["D1"],
+            "answer": "See the cited passage.",
+            "cited": ["D1"],
+            "claims": [{"text": "Revenue was 5.2 billion.", "cited": ["D1"]}],
+        }) + "\n"
+        code, out, _ = run_rag_file(row)
+        self.assertEqual(code, 0, out)
+        self.assertIn("RAG-08", out)
+        self.assertIn("cannot be checked", out)
+
+    def test_rows_without_claims_skip_rag08(self):
+        row = json.dumps({
+            "query": "q1", "retrieved": ["D1"], "relevant": ["D1"],
+            "answer": "No numbers here.", "cited": ["D1"],
+        }) + "\n"
+        code, out, _ = run_rag_file(row, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "SKIP"
+            for f in data["findings"]
+        ))
+
+    def test_coverage_threshold_is_pre_registered_and_honoured(self):
+        # Half the claim's content words appear in the passage:
+        # coverage 0.5 passes the 0.2 default, fails a 0.8 floor.
+        row = claim_row(
+            "Revenue grew in the fourth quarter.",
+            "Revenue grew while costs stayed flat.",
+        )
+        code, _, _ = run_rag_file(row)
+        self.assertEqual(code, 0)
+        code, out, _ = run_rag_file(
+            row, args=["--min-claim-coverage", "0.8"]
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("RAG-08", out)
+
+    def test_unavailable_nli_model_skips_cleanly(self):
+        # No model is downloaded in the test: a name that cannot
+        # be loaded must skip the hook, not crash and not fail.
+        row = claim_row(
+            "Revenue was 5.2 billion.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(
+            row, args=["--nli-model", "no-such-model-xyz"]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("RAG-08", out)
+        self.assertIn("skipped", out.lower())
+
+    def test_stub_nli_entailment_decides(self):
+        module = load_rag_eval_module()
+        rows = [(1, {
+            "query": "q1", "retrieved": ["D1"], "relevant": ["D1"],
+            "answer": "See the cited passage.",
+            "cited": ["D1"],
+            "claims": [{"text": "Revenue rose sharply.", "cited": ["D1"]}],
+            "passages": {"D1": "Revenue fell sharply."},
+        })]
+        # The proxy passes this (shared words); the stub NLI
+        # refuses it, and the NLI verdict fails the run.
+        findings, _, _ = module.evaluate(
+            rows, nli=lambda premise, hypo: (False, 0.1)
+        )
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "FAIL"
+            and "NLI hook" in f["message"]
+            for f in findings
+        ))
+        findings, _, _ = module.evaluate(
+            rows, nli=lambda premise, hypo: (True, 0.9)
+        )
+        self.assertFalse(any(
+            f["id"] == "RAG-08" and f["severity"] == "FAIL"
+            for f in findings
+        ))
+
+
+class TestJudgeReport(unittest.TestCase):
+    def test_nli_failure_is_warn_when_judge_uncalibrated(self):
+        # Same stub refusal as the test above, but with no report
+        # vouching for the judge: the verdict becomes a warning
+        # that it is untrusted, and the proxy still stands — here
+        # the proxy passes, so nothing fails the run.
+        module = load_rag_eval_module()
+        rows = [(1, {
+            "query": "q1", "retrieved": ["D1"], "relevant": ["D1"],
+            "answer": "See the cited passage.",
+            "cited": ["D1"],
+            "claims": [{"text": "Revenue rose sharply.", "cited": ["D1"]}],
+            "passages": {"D1": "Revenue fell sharply."},
+        })]
+        findings, _, _ = module.evaluate(
+            rows, nli=lambda premise, hypo: (False, 0.1),
+            judge_calibrated=False,
+        )
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "WARN"
+            and "untrusted" in f["message"]
+            for f in findings
+        ))
+        self.assertFalse(any(
+            f["id"] == "RAG-08" and f["severity"] == "FAIL"
+            for f in findings
+        ))
+        self.assertFalse(any(
+            f["id"] == "RAG-08" and f["severity"] == "PASS"
+            for f in findings
+        ))
+
+    def test_nli_failure_is_fail_when_judge_calibrated(self):
+        # A calibrated judge's refusal still fails the run.
+        module = load_rag_eval_module()
+        rows = [(1, {
+            "query": "q1", "retrieved": ["D1"], "relevant": ["D1"],
+            "answer": "See the cited passage.",
+            "cited": ["D1"],
+            "claims": [{"text": "Revenue rose sharply.", "cited": ["D1"]}],
+            "passages": {"D1": "Revenue fell sharply."},
+        })]
+        findings, _, _ = module.evaluate(
+            rows, nli=lambda premise, hypo: (False, 0.1),
+            judge_calibrated=True,
+        )
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "FAIL"
+            and "NLI hook" in f["message"]
+            for f in findings
+        ))
+
+    def test_load_judge_calibration(self):
+        module = load_rag_eval_module()
+        with tempfile.TemporaryDirectory() as root:
+            good = os.path.join(root, "good.json")
+            with open(good, "w") as f:
+                json.dump({"calibrated": True, "n": 50}, f)
+            self.assertTrue(module.load_judge_calibration(good))
+            bad = os.path.join(root, "bad.json")
+            with open(bad, "w") as f:
+                json.dump({"calibrated": False, "n": 50}, f)
+            self.assertFalse(module.load_judge_calibration(bad))
+            broken = os.path.join(root, "broken.json")
+            with open(broken, "w") as f:
+                f.write("{not json")
+            self.assertFalse(module.load_judge_calibration(broken))
+            self.assertFalse(module.load_judge_calibration(
+                os.path.join(root, "missing.json")))
+
+    def test_judge_report_without_nli_model_is_skip(self):
+        # A report with no NLI hook is ignored and reported as a
+        # skip, not silently accepted.
+        row = claim_row(
+            "Revenue was 5.2 billion.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(
+            row, args=["--judge-report", "no-such-report.json"]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("judge report ignored", out)
+
+    def test_judge_report_with_unloadable_model_is_not_untrusted(self):
+        # The hook skipped cleanly, so there is no verdict to
+        # distrust: no untrusted warning must appear.
+        row = claim_row(
+            "Revenue was 5.2 billion.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(
+            row, args=["--nli-model", "no-such-model-xyz",
+                       "--judge-report", "no-such-report.json"]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipped", out.lower())
+        self.assertNotIn("untrusted", out.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

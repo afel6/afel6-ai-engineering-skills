@@ -22,34 +22,41 @@ Maturity labels:
 
 | Skill | Executable standard | Checks | Maturity | Coverage |
 | --- | --- | --- | --- | --- |
-| `vibecode-security` | `audit-vibecode.py` | VIB-01–VIB-09 (9) | Beta | Checks 9 greppable security items: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL, `Math.random` tokens, JWT `alg: none`, views without `security_invoker`, shipped source maps, exposed `.git`, hardcoded secrets. Does not check IDOR, prompt injection, price-from-browser, SSRF allowlists or rate limits — those need the manual audit in the skill. |
+| `vibecode-security` | `audit-vibecode.py` | VIB-01–VIB-10, VIB-12 (11) | Beta | Checks 11 security items: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL (parsed with Python's AST, so SQL built by concatenation across lines, f-strings, percent formatting and `.format()` is caught), `Math.random` tokens, JWT `alg: none`, views without `security_invoker`, shipped source maps, an exposed `.git`, hardcoded secrets (including secrets split across lines), and servers bound to `0.0.0.0` (warning). Does not check IDOR, prompt injection, price-from-browser, SSRF allowlists or rate limits — those need the manual audit in the skill. |
 | `memory-as-model` | `memory-eval.py` | Baseline runner, no pass/fail checks | Experimental | Runs a deterministic keyword-overlap retrieval baseline over a JSONL fact set and reports three results — answer correctness, source coverage, and joint success — for single- and multi-document questions separately, each with its own denominator. Measures the baseline only — it does not implement or score a memory model. The memory model must beat the baseline joint success on both axes on the same set with the same scoring, and report all three results in the same shape. |
-| `air-gapped-deployment` | `airgap-check.py` | AIR-01–AIR-05 (5) | Experimental | Lists outbound call sites and the hosts they reach, and flags hosted-model calls on the default path. Does not prove a system is air-gapped: a call built at runtime, a dependency phoning home, or traffic the patterns miss will not be found. |
-| `evals-and-testing` | `eval-check.py` | EVAL-01–EVAL-05 (5) | Experimental | Compares two paired evaluation runs: accuracy per run, McNemar test on the paired outcomes, confidence interval for the difference. A p-value above 0.05 means "not enough evidence", never "no difference". Does not judge whether an answer is correct — it trusts the per-row labels it is given. |
+| `air-gapped-deployment` | `airgap-check.py` | AIR-01–AIR-05 (5) | Experimental | Lists outbound call sites and the hosts they reach, and flags hosted-model calls on the default path. AIR-05 parses Python files and requires each hosted call to sit inside an `if` whose condition names the opt-in flag — a flag mentioned elsewhere in the file no longer guards the call. Does not prove a system is air-gapped: a call built at runtime, a dependency phoning home, or traffic the patterns miss will not be found. |
+| `evals-and-testing` | `eval-check.py` | EVAL-01–EVAL-05 (5) | Experimental | Compares two paired evaluation runs: accuracy per run, McNemar test on the paired outcomes, confidence interval for the difference. A p-value above 0.05 means "not enough evidence", never "no difference". EVAL-S6 checks the skill states the paired counts (b, c) and sample sizes behind its worked p values. Does not judge whether an answer is correct — it trusts the per-row labels it is given. |
 | `agent-control` | `harness-audit.py` | HAR-01–HAR-12 (12) | Experimental | Reports each of the 8 pillars, the three files and prompt-as-code as PRESENT or MISSING, with the path found or what to create. Covers the safety pillars from `agent-harness-safety` too (settings and hooks). Presence is not quality — a present CLAUDE.md can still be wrong. |
-| `agent-harness-safety` | `harness-audit.py` (partial) | HAR-07, HAR-08 | Experimental | The settings and hooks pillars only. Deny hooks, per-agent identities, human approval and the audit log still need their own standard. |
-| `rag-quality` | `rag-eval.py` | RAG-01–RAG-07 (7) | Experimental | Computes Recall@k, MRR and Precision@5 and checks citation mechanics — whether citations point at documents actually retrieved, and whether numeric claims carry a citation. Does not judge whether an answer is true or a passage truly relevant — it only has the doc ids it is given. |
-| `token-economics-and-caching` | `cost-check.py` | COST-01–COST-05 (5) | Experimental | Recomputes every logged cost from its token counts and prices, aggregates cost by task and model, and checks a claimed saving against the inputs that actually changed. A passing run means only that the arithmetic checks out against those prices — it does not prove the system is cheap, the saving is real, or the prices are right. Verify the prices against the bill. |
+| `agent-harness-safety` | `harness-audit.py` (partial) | HAR-07, HAR-08 | Experimental | The settings and hooks pillars only. Deny hooks, per-agent identities, human approval and the audit log still need their own standard. The atomic approval store is a reference implementation in `examples/agent-harness-safety/`, not a checker. |
+| `rag-quality` | `rag-eval.py` | RAG-01–RAG-08 (8) | Experimental | Computes Recall@k, MRR and Precision@5 and checks citation mechanics — whether citations point at documents actually retrieved, and whether numeric claims carry a citation. RAG-08 checks claim support two ways: a lexical claim-coverage proxy, and an optional NLI hook whose verdicts stand only when a judge-eval.py calibration report vouches for the judge (see `--judge-report`). Does not judge whether an answer is true or a passage truly relevant — it only has the doc ids it is given. |
+| `token-economics-and-caching` | `cost-check.py` | COST-01–COST-06 (6) | Experimental | Recomputes every logged cost from its token counts and prices, aggregates cost by task and model, and checks a claimed saving against the inputs that actually changed. COST-06 prices cache-write tokens at the write rate and fails a caching claim when the write surcharge exceeds the read saving. A passing run means only that the arithmetic checks out against those prices — it does not prove the system is cheap, the saving is real, or the prices are right. Verify the prices against the bill. |
 | `data-pipelines` | `pipeline-check.py` | PIP-01–PIP-07 (7) | Experimental | Validates a pipeline run manifest: at least one row and at least one quality check scored, rows written matching rows read minus deduped and quarantined rows within the declared tolerance, and no failed check inside a run marked success. Reads the manifest, not the data — it cannot catch a wrong transform or a threshold chosen after the run. |
 | `safe-deployment` | `deploy-check.py` | DEP-01–DEP-07 (7) | Experimental | Validates a release record: a rollback plan with mechanism and target revision, canary thresholds registered before the deploy started, a migration-safety attestation, a flag inventory with owners and expiries, and a freeze exception with an approver. Checks the record, not the system — a complete record can still be wrong. |
 | `load-testing` | `loadtest-check.py` | LOAD-01–LOAD-08 (8) | Experimental | Validates a load-test result file, flat JSON or k6 summary: at least one request recorded, p99 present rather than only a mean, pre-registered thresholds in the file, and error rate and p99 within them. Does not judge whether the load was realistic or the environment production-like. |
 | `database-design` | `db-check.py` | DB-01–DB-08 (8) | Experimental | Scans SQL migration files for unsafe patterns: destructive drops, plain CREATE INDEX, ALTER COLUMN TYPE, NOT NULL without a default, CONCURRENTLY or ADD VALUE inside a transaction, missing transaction wrapper, and foreign keys without NOT VALID. Cannot verify a DROP was preceded by a deprecation or a migration tested against production-sized data. |
-| `agent-production` | None (planned) | — | None | A state, tool-permission, budget and approval test harness is planned; no script yet. |
-| `launch-security-checklist` | None (planned) | — | None | A framework-aware release configuration check is planned; no script yet. |
-| `structured-retrieval` | None (planned) | — | None | A tree-shape and coverage checker for the retrieval tree is planned; no script yet. |
-| `harness-anatomy` | None (planned) | — | None | A subsystem-presence audit in the style of `harness-audit.py` is planned; no script yet. |
-| `harness-prompt` | None (planned) | — | None | A template-completeness check (task, output, checks, sources, scope, limit all filled in) is planned; no script yet. |
-| `harness-design` | None (planned) | — | None | A three-agent run check (planner, generator, evaluator outputs present) is planned; no script yet. |
-| `loop-engineering` | None (planned) | — | None | A scoring-set hygiene check (held-out set untouched by the editor, second validation set present) is planned; no script yet. |
-| `mcp-code-mode` | None (planned) | — | None | A tools-as-code linter (tool schemas out of the prompt, private data filtered) is planned; no script yet. |
-| `parametric-knowledge` | None (planned) | — | None | A knowledge-graph budget checker (triples, VRAM, latency) is planned; no script yet. |
-| `vibe-code-safety` | None (partially covered) | — | None | Partly covered by `audit-vibecode.py` — secrets, env vars and hardcoded keys. Session management, data protection and logging still need their own checks. |
-| `rag-patterns` | None (not applicable) | — | None | Choosing among patterns needs judgement about a measured failure; no script can pick the pattern for you. |
+| `agent-production` | None (not applicable) | — | None | The skill ships with no script: a script cannot draw the state machine, scope the tools, or judge a handoff. The checks are human checks — open the trace, read the state machine, run the golden tests. |
+| `launch-security-checklist` | `launch-gate-check.py` | LGC-01–LGC-09 (9) | Experimental | Validates a launch-gate.json record against the skill: required fields, the 24-item catalogue against the 8 surfaces, waiver reason, risk, approver and expiry date with expired waivers failing, surfaces marked inapplicable instead of passed or waived when absent, the five-step two-tenant denial test, and the launch-night fields — with a field path on every finding. Does not check the product itself, only the record that claims the gate passed. |
+| `structured-retrieval` | None (not applicable) | — | None | The skill ships with no script: a script cannot build a section tree from headings it has never seen, judge whether a retrieved section answers the question, or decide whether a cited passage supports the claim. The checks are human checks — build the golden set, measure section retrieval and answer support side by side, and read the failures. |
+| `harness-anatomy` | None (not applicable) | — | None | The skill ships with no script: a script cannot decide whether a subsystem is minimal, adequate, or maximal. The checks are human checks — read the harness code, run it, and score what was observed. The 90-line scaffold is a starter template to copy, not a system to audit. |
+| `harness-prompt` | `harness-prompt-lint.py` | HPL-01–HPL-05 (5) | Experimental | Lints checks.md and progress.md against the format the skill requires: the four-column table, pass, fail and unresolved as the only verdicts, evidence on pass rows, the handoff sections in progress.md, and no fenced block past the pre-registered 50-line limit. Fails with file and line. It checks format only — whether the checks themselves are the right ones still needs a human. |
+| `harness-design` | `harness-orchestrate.py` | ORC-01–ORC-05 (5) | Experimental | Validates a three-agent handoff record against the run rules: planner, generator and evaluator outputs named, the 3-attempt cap, a blocked handoff with objections, attempts, last failing evidence and a human decision, and the whole-run ceiling checked before each sprint and attempt. It checks the record the run left behind — it does not run the agents. |
+| `loop-engineering` | None (not applicable) | — | None | The skill ships with no script: a script cannot write the three scoring sets, judge whether a grading rule is fair, or decide that a flat score means the exam is weak. The checks are human checks — read the failures, score the edits on the frozen sets, and stop when the patience limit is hit. |
+| `mcp-code-mode` | `mcp-schema-check.py` | MSC-01–MSC-06 (6) | Experimental | Statically checks `./servers/<server>/<tool>.ts` without executing it: name present and matching the file name, non-empty description, inputSchema of type object with a properties object. Fails with file and line; fails on zero tool files. It checks shape only — hash-pinning and honesty of the tool are separate runtime controls. |
+| `parametric-knowledge` | None (trial fixture, no standalone checker) | — | None | The skill ships with no standalone checker script. The trial runs from the fixture and its test (`test_parametric_fixture.py`), which applies the update and asserts seven triples unchanged, one replaced, and the new triple present. There is no automated check for the paper's scale claims — a billion triples in under 20GB of VRAM is the paper's example, and only a trial on your own graph at your own scale can check it. |
+| `vibe-code-safety` | None (partially covered) | — | None | Partly covered by `audit-vibecode.py` — secrets, env vars and hardcoded keys (VIB-02, VIB-09, VIB-12) and servers bound to `0.0.0.0` (VIB-10). Session management, data protection and logging still need their own checks; rotation, revocation, least privilege and patch deadlines are process rules run by hand. |
+| `rag-patterns` | `rag-route-check.py` | ROUTE-01–ROUTE-06 (6) | Experimental | Validates a routing decision record: the keyword baseline measured, a paired cost and latency table on the same questions, thresholds pre-registered before the run, adoption only when the measured gain clears them. It checks the record, not the retrieval — whether the questions are a fair sample still needs a human. |
 | `product-ai-architecture` | None (not applicable) | — | None | Layered architecture design needs judgement; no script can verify the layers are right. |
-| `real-world-testing` | None (not applicable) | — | None | Needs real phones, real interruptions and human eyes; a script cannot tap a phone or judge a screen. |
-| `ship-and-signal` | None (not applicable) | — | None | A shipping and signalling playbook, not a checkable system. |
+| `real-world-testing` | `examples/real-world-testing/wcag-deslop-check.mjs` | WCAG AA contrast + 17 de-slop checks | Experimental | A Playwright script, not a Python checker: it loads the page in a real browser, checks every visible text element against the WCAG AA contrast thresholds, and runs the automatable half of the 20 de-slop checks against the live DOM, printing pass, fail or manual per check. The three taste checks stay manual by design. The pure logic is unit-tested without a browser. |
+| `ship-and-signal` | `examples/ship-and-signal/verify-template.py` | Template, no pass/fail checks of its own | Experimental | A generic verify template, not a checker: it recomputes claims from data files and fails on a zero-claim file, so any user can adopt the 72-claim recomputation pattern. It proves only the claims you wrote — a claim it never checks is a claim it never proves. |
 | `incident-response` | None (not applicable) | — | None | Running an incident needs judgement, roles and communication; a script cannot declare severity, assign a commander, write a status update, or decide to roll back. |
 | `agent-frameworks` | None (not applicable) | — | None | Choosing a framework needs judgement about requirements, determinism and safety in code; no script can pick the framework for you. |
+| `deterministic-agent-harness` | `patch-harness-check.py` | PHC-01–PHC-04 (4) | Experimental | Runs the four required concurrency and crash tests against the standalone reference in `examples/deterministic-agent-harness/`: sequential double-approval, barrier-synchronised parallel approval, mid-persistence kill roll-forward, and post-reservation double-restart. The crashes are injected through hooks, not a real power cut — the skill says so. |
+| `system-design-fundamentals` | None (not applicable) | — | None | The skill ships with no script: a script cannot read your traffic, judge whether the bottleneck is the database or the queue, or decide whether a shard key will hotspot. The checks are human checks — measure the bottleneck, run the worked check for the concept you added, and confirm the limits are written down. |
+| `otel-genai-tracing` | None (not applicable) | — | None | The skill ships with no script: a script cannot read your backend's exported spans, judge whether a span name matches the conventions, or decide whether a redacted value is really gone. The checks are human checks — export a trace, read the span JSON, run the redaction test. |
+| `document-ingestion-and-ocr` | `doc-layout-check.py` | DOC-01–DOC-07 (7) | Experimental | Checks a parsed document's layout against a JSON representation: overlapping blocks, interleaved multi-column order, broken tables (cell overlap, ragged rows, cells outside the table box), uncaptioned figures, and OCR confidence. It checks the parse, not the document — whether the extractor itself is right still needs a document you built yourself. |
+| `harness-profiles` | None (not applicable) | — | None | The skill ships with no script: a script cannot read a vendor prompting guide or judge whether a profile follows it. The checks are human checks — read the guide, read the profile, run the same task under both models, and compare. |
+| `prompt-compilation-and-post-training` | None (not applicable) | — | None | The skill ships with no script: a script cannot tell whether a behaviour can be written as words, whether a verifier is truly deterministic, or whether a high scorer is actually good. The checks are human checks — read the outputs, run the frozen sets, and climb one rung at a time. |
+| `judge-calibration` | `judge-eval.py` | JUDGE-01–JUDGE-07 (7) | Experimental | Calibrates an automated judge on a human-labelled split: Cohen's kappa against humans, position-bias flip rate, verbosity bias and self-enhancement bias, with pre-registered thresholds and a JSON report. It calibrates the judge — it does not judge whether the human labels are right. |
 
 ## Test suites
 
@@ -57,20 +64,30 @@ Every standard has a regression suite in `scripts/tests/`. Run them all
 from the repo root with `python3 -m unittest discover -s scripts/tests
 -v` — CI runs the same command on every push and pull request.
 
-- `test_audit_vibecode.py` — 34 tests for `audit-vibecode.py`.
-- `test_memory_eval.py` — 25 tests for `memory-eval.py`.
-- `test_rag_eval.py` — 17 tests for `rag-eval.py`.
-- `test_eval_check.py` — 37 tests for `eval-check.py`.
+- `test_audit_vibecode.py` — 57 tests for `audit-vibecode.py`.
+- `test_memory_eval.py` — 26 tests for `memory-eval.py`.
+- `test_rag_eval.py` — 30 tests for `rag-eval.py`.
+- `test_eval_check.py` — 40 tests for `eval-check.py`.
 - `test_harness_audit.py` — 33 tests for `harness-audit.py`.
-- `test_airgap_check.py` — 29 tests for `airgap-check.py`.
-- `test_cost_check.py` — 33 tests for `cost-check.py`.
+- `test_airgap_check.py` — 37 tests for `airgap-check.py`.
+- `test_cost_check.py` — 47 tests for `cost-check.py`.
 - `test_parametric_fixture.py` — 6 tests for the parametric-knowledge trial fixture.
 - `test_pipeline_check.py` — 23 tests for `pipeline-check.py`.
 - `test_deploy_check.py` — 27 tests for `deploy-check.py`.
 - `test_loadtest_check.py` — 21 tests for `loadtest-check.py`.
 - `test_db_check.py` — 32 tests for `db-check.py`, including its `--self-test`.
+- `test_rag_route_check.py` — 21 tests for `rag-route-check.py`.
+- `test_doc_layout_check.py` — 22 tests for `doc-layout-check.py`.
+- `test_patch_harness_check.py` — 10 tests for `patch-harness-check.py`.
+- `test_approval_store.py` — 10 tests for the `approval_store.py` reference implementation in `examples/agent-harness-safety/`.
+- `test_harness_orchestrate.py` — 13 tests for `harness-orchestrate.py`.
+- `test_harness_prompt_lint.py` — 11 tests for `harness-prompt-lint.py`.
+- `test_mcp_schema_check.py` — 13 tests for `mcp-schema-check.py`.
+- `test_judge_eval.py` — 18 tests for `judge-eval.py`.
+- `test_launch_gate_check.py` — 29 tests for `launch-gate-check.py`.
+- `test_verify_template.py` — 23 tests for the `verify-template.py` template in `examples/ship-and-signal/`.
 
-317 tests in total. A suite proves what its standard catches and what it
+549 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 
@@ -97,12 +114,12 @@ editors can read them all the same way:
 
 ## CLI conventions
 
-The ten checkers follow the same conventions:
+The eighteen checkers follow the same conventions:
 
 - A positional path is the thing to audit: `python3 scripts/<name>.py
   /path/to/your/app`.
 - `--json` prints findings as JSON instead of text.
-- `--strict` makes warnings fail the run as well as failures — and any path the scan could not read fails the run too, with the release verdict withheld. That covers unreadable built JavaScript or CSS in output directories and paths the walk could not traverse (a directory it could not list, a broken link, a link escaping the scanned tree); the unreadable paths are listed in the output.
+- `--strict` makes warnings fail the run as well as failures — and any path the scan could not read fails the run too, with the release verdict withheld. That covers unreadable built JavaScript or CSS in output directories and paths the walk could not traverse (a directory it could not list, a broken link, a link escaping the scanned tree); the unreadable paths are listed in the output. Fourteen of the eighteen checkers support `--strict`; `patch-harness-check.py`, `harness-orchestrate.py`, `harness-prompt-lint.py` and `mcp-schema-check.py` do not, because they emit no warnings — every finding is a failure.
 - `--no-evidence` (audit-vibecode.py and airgap-check.py only) strips
   evidence excerpts from text and JSON output, for sharing findings by
   rule, file, line, and field name alone; excerpts may hold unrelated

@@ -43,6 +43,11 @@ SKILLS=(
   incident-response
   database-design
   agent-frameworks
+  document-ingestion-and-ocr
+  harness-profiles
+  judge-calibration
+  otel-genai-tracing
+  prompt-compilation-and-post-training
 )
 
 echo "afel6-ai-engineering-skills — installer"

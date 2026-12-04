@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""Validate a routing decision record the way rag-patterns says to.
+
+This is the executable half of the rag-patterns skill: the skill tells
+you to start from a keyword baseline for exact identifiers, to move up
+only on a measured failure, and to decide on a more complex pattern
+with a worked comparison — the same questions, quality, latency and
+cost per query for the simple pattern and the complex one, with
+thresholds pre-registered before the run. This script checks that a
+routing decision record actually contains those things, so an upgrade
+to Graph RAG, Agentic RAG or Cache-Augmented Generation cannot be
+adopted on a feeling.
+
+Usage:
+    python3 rag-route-check.py /path/to/route.json
+    python3 rag-route-check.py /path/to/route.json --json
+    python3 rag-route-check.py --self-test
+        # checks the skill's own illustrative comparison figures.
+
+Input format (one JSON object):
+    {"question_set": "golden-100",
+     "n_questions": 100,
+     "current_pattern": "keyword",
+     "candidate_pattern": "agentic",
+     "baseline": {"pattern": "keyword", "correct": 78,
+                  "n_questions": 100, "latency_p50_ms": 420,
+                  "cost_per_query_usd": 0.004},
+     "candidate": {"pattern": "agentic", "correct": 86,
+                   "n_questions": 100, "latency_p50_ms": 2100,
+                   "cost_per_query_usd": 0.031},
+     "thresholds": {"min_quality_gain": 5,
+                    "max_latency_p50_ms": 3000,
+                    "max_cost_per_query_usd": 0.05,
+                    "pre_registered": true},
+     "decision": "adopt",
+     "run_id": "run-2026-12-05-a"}
+
+The baseline and the candidate must be measured on the same question
+set: their n_questions must agree with each other and with the
+record's n_questions, and both must carry a correct count, a p50
+latency in milliseconds and a cost per query in dollars. The
+thresholds must be pre-registered: the record must say so
+("pre_registered": true) and carry a numeric value for every
+threshold the decision depends on. A threshold written after the
+numbers are known is not pre-registered, and this script cannot tell
+when a threshold was written — it checks that the record claims
+pre-registration and carries the values; the team must be honest
+about the timing, and the run id is what lets anyone re-check it.
+
+Exit code 0 means no failing check; 1 means at least one check failed
+(no keyword baseline, no paired cost and latency table, thresholds
+not pre-registered, or an adoption the measured gain does not
+support). With --strict, warnings also fail the run. Standard
+library only.
+
+A check never passes on zero items: a baseline or candidate with
+zero scored questions fails the gate, because a quality gain over
+no questions is not evidence of anything.
+
+What this script does NOT do: it does not judge whether the
+patterns were implemented well, whether the questions are
+representative, or whether the thresholds are the right ones. A
+passing run means only that the record is complete and the measured
+gain clears the thresholds the team set. The decision itself is
+still the team's, made with the numbers in front of them.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+CHECKS = {
+    "ROUTE-01": ("FAIL", "record missing, unreadable, or empty"),
+    "ROUTE-02": ("FAIL", "no keyword baseline measured"),
+    "ROUTE-03": ("FAIL", "no paired cost and latency table"),
+    "ROUTE-04": ("FAIL", "thresholds not pre-registered"),
+    "ROUTE-05": ("FAIL", "adoption decision not supported by the numbers"),
+    "ROUTE-06": ("PASS", "routing decision record"),
+}
+
+REQUIRED_THRESHOLDS = (
+    "min_quality_gain",
+    "max_latency_p50_ms",
+    "max_cost_per_query_usd",
+)
+
+
+def finding(check_id, severity, message, evidence="", remediation=""):
+    return {
+        "id": check_id,
+        "severity": severity,
+        "file": "route.json",
+        "line": 0,
+        "message": message,
+        "evidence": evidence,
+        "remediation": remediation,
+    }
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _arm_numbers(arm):
+    """The measured numbers of one arm (baseline or candidate), or a
+    list of what is missing. A number must be present, numeric, and
+    non-negative; a correct count must be a whole number no larger
+    than n_questions."""
+    missing = []
+    if not isinstance(arm, dict):
+        return ["arm is not an object"]
+    for field in ("correct", "n_questions", "latency_p50_ms",
+                  "cost_per_query_usd"):
+        if field not in arm:
+            missing.append(f"no '{field}'")
+        elif not _is_number(arm[field]):
+            missing.append(f"'{field}' is not a number")
+        elif arm[field] < 0:
+            missing.append(f"'{field}' is negative")
+    if not missing:
+        if arm["correct"] != int(arm["correct"]):
+            missing.append("'correct' is not a whole number")
+        elif arm["correct"] > arm["n_questions"]:
+            missing.append(
+                "'correct' is larger than 'n_questions'"
+            )
+    return missing
+
+
+def validate(record):
+    """Run the checks over a parsed routing decision record.
+
+    Returns a list of findings. An empty record, a record that is
+    not an object, or a record missing its arms fails loudly — no
+    routing decision is ever validated by silence.
+    """
+    findings = []
+    if not isinstance(record, dict) or not record:
+        findings.append(finding(
+            "ROUTE-01", "FAIL",
+            "routing record is empty or not a JSON object",
+            "",
+            "Write one JSON object with question_set, baseline, "
+            "candidate, thresholds and decision, then re-run.",
+        ))
+        return findings
+
+    n_questions = record.get("n_questions")
+    arms = {}
+    for name in ("baseline", "candidate"):
+        arm = record.get(name)
+        missing = _arm_numbers(arm)
+        if missing:
+            findings.append(finding(
+                "ROUTE-02" if name == "baseline" else "ROUTE-03",
+                "FAIL",
+                f"{name} arm is not measured: {'; '.join(missing)}",
+                f"{name}: {arm!r}"[:200],
+                "Measure the arm on the golden question set and "
+                "record correct, n_questions, latency_p50_ms and "
+                "cost_per_query_usd.",
+            ))
+        else:
+            arms[name] = arm
+
+    # ROUTE-02: the keyword baseline. The skill demands a keyword
+    # baseline first when exact identifiers matter; a record whose
+    # baseline is not the keyword pattern must say why, and a
+    # baseline with zero scored questions is no baseline at all.
+    baseline = record.get("baseline")
+    if isinstance(baseline, dict):
+        if baseline.get("pattern") != "keyword":
+            findings.append(finding(
+                "ROUTE-02", "WARN",
+                f"baseline pattern is {baseline.get('pattern')!r}, not 'keyword'",
+                "The skill demands a keyword baseline first when "
+                "exact identifiers matter.",
+                "Run the keyword baseline and record it, or write "
+                "down why the questions carry no exact identifiers "
+                "and the keyword baseline does not apply.",
+            ))
+        if _is_number(baseline.get("n_questions")) and baseline["n_questions"] == 0:
+            findings.append(finding(
+                "ROUTE-02", "FAIL",
+                "baseline scored zero questions, so no quality gain can be measured",
+                "baseline n_questions is 0",
+                "Score the baseline on at least one question: a "
+                "gate with no evidence cannot pass.",
+            ))
+
+    # ROUTE-03: the paired cost and latency table. Both arms must
+    # be measured on the same question set, with the same count.
+    if "baseline" in arms and "candidate" in arms:
+        b, c = arms["baseline"], arms["candidate"]
+        if b["n_questions"] != c["n_questions"]:
+            findings.append(finding(
+                "ROUTE-03", "FAIL",
+                f"baseline and candidate were not measured on the same question set: {b['n_questions']} vs {c['n_questions']} questions",
+                "",
+                "Measure both patterns on the same frozen question "
+                "set, with the same count, then re-run.",
+            ))
+        if _is_number(n_questions) and b["n_questions"] != n_questions:
+            findings.append(finding(
+                "ROUTE-03", "FAIL",
+                f"record says {n_questions} questions but the arms scored {b['n_questions']}",
+                "",
+                "Fix the record's n_questions to the count both "
+                "arms actually scored.",
+            ))
+        if c["n_questions"] == 0:
+            findings.append(finding(
+                "ROUTE-03", "FAIL",
+                "candidate scored zero questions, so no quality gain can be measured",
+                "candidate n_questions is 0",
+                "Score the candidate on at least one question: a "
+                "gate with no evidence cannot pass.",
+            ))
+
+    # ROUTE-04: thresholds pre-registered before the run.
+    thresholds = record.get("thresholds")
+    if not isinstance(thresholds, dict) or not thresholds:
+        findings.append(finding(
+            "ROUTE-04", "FAIL",
+            "no thresholds recorded",
+            "",
+            "Write the thresholds down before the run: "
+            "min_quality_gain, max_latency_p50_ms and "
+            "max_cost_per_query_usd, with pre_registered true.",
+        ))
+    else:
+        missing = [t for t in REQUIRED_THRESHOLDS if not _is_number(thresholds.get(t))]
+        if missing:
+            findings.append(finding(
+                "ROUTE-04", "FAIL",
+                f"thresholds missing numeric values: {', '.join(missing)}",
+                "",
+                "Give every threshold a number before the run; a "
+                "threshold without a value cannot gate anything.",
+            ))
+        if thresholds.get("pre_registered") is not True:
+            findings.append(finding(
+                "ROUTE-04", "FAIL",
+                "thresholds are not marked pre-registered",
+                f"pre_registered is {thresholds.get('pre_registered')!r}",
+                "Set 'pre_registered' to true only when the "
+                "thresholds were written before the run. A "
+                "threshold written after seeing the numbers is "
+                "not pre-registered.",
+            ))
+
+    # ROUTE-05: the adoption decision, checked against the numbers.
+    decision = record.get("decision")
+    if decision not in ("adopt", "keep"):
+        findings.append(finding(
+            "ROUTE-05", "FAIL",
+            f"no decision recorded (decision is {decision!r})",
+            "",
+            "Record the decision as 'adopt' or 'keep', with the "
+            "numbers beside it.",
+        ))
+    elif decision == "adopt" and "baseline" in arms and "candidate" in arms \
+            and isinstance(thresholds, dict):
+        b, c = arms["baseline"], arms["candidate"]
+        gain = c["correct"] - b["correct"]
+        problems = []
+        if _is_number(thresholds.get("min_quality_gain")) \
+                and gain < thresholds["min_quality_gain"]:
+            problems.append(
+                f"quality gain {gain} is below the pre-registered "
+                f"minimum {thresholds['min_quality_gain']}"
+            )
+        if _is_number(thresholds.get("max_latency_p50_ms")) \
+                and c["latency_p50_ms"] > thresholds["max_latency_p50_ms"]:
+            problems.append(
+                f"candidate latency p50 {c['latency_p50_ms']} ms is "
+                f"above the pre-registered maximum "
+                f"{thresholds['max_latency_p50_ms']} ms"
+            )
+        if _is_number(thresholds.get("max_cost_per_query_usd")) \
+                and c["cost_per_query_usd"] > thresholds["max_cost_per_query_usd"]:
+            problems.append(
+                f"candidate cost ${c['cost_per_query_usd']} per query "
+                f"is above the pre-registered maximum "
+                f"${thresholds['max_cost_per_query_usd']}"
+            )
+        if problems:
+            findings.append(finding(
+                "ROUTE-05", "FAIL",
+                "adoption is not supported by the measured numbers: "
+                + "; ".join(problems),
+                f"baseline {b['correct']}/{b['n_questions']} correct, "
+                f"candidate {c['correct']}/{c['n_questions']} correct",
+                "Keep the simpler pattern, or change the thresholds "
+                "before the next run and say why — never after "
+                "seeing the numbers.",
+            ))
+
+    # ROUTE-06: the summary, so the JSON output carries the numbers.
+    if "baseline" in arms and "candidate" in arms \
+            and not any(f["severity"] == "FAIL" for f in findings):
+        b, c = arms["baseline"], arms["candidate"]
+        gain = c["correct"] - b["correct"]
+        findings.append(finding(
+            "ROUTE-06", "PASS",
+            f"routing record is complete: baseline {b['pattern']} "
+            f"{b['correct']}/{b['n_questions']} correct at "
+            f"{b['latency_p50_ms']} ms p50 and "
+            f"${b['cost_per_query_usd']} per query; candidate "
+            f"{c['pattern']} {c['correct']}/{c['n_questions']} "
+            f"correct at {c['latency_p50_ms']} ms p50 and "
+            f"${c['cost_per_query_usd']} per query; gain {gain} "
+            f"correct answers; decision '{decision}'",
+            f"run id: {record.get('run_id', 'not recorded')}",
+            "No action. Keep the record beside the run it describes.",
+        ))
+    return findings
+
+
+def self_test():
+    """Check the skill's own illustrative comparison figures.
+
+    The skill illustrates the comparison with plain RAG at 78 of 100
+    correct, 420 ms p50 and $0.004 per query, against Agentic RAG at
+    86 of 100, 2100 ms p50 and $0.031 per query. This test builds a
+    record from those figures with thresholds the gain clears, and
+    checks the script accepts it — and that the same record with a
+    higher minimum gain fails. The figures are the skill's
+    ILLUSTRATION, not results from a run in this repo, and this test
+    only proves the script reads a record the way the skill defines
+    it. Returns (findings, failed, warned).
+    """
+    findings = []
+
+    def illustrative_record(min_gain):
+        return {
+            "question_set": "illustrative-100",
+            "n_questions": 100,
+            "current_pattern": "keyword",
+            "candidate_pattern": "agentic",
+            "baseline": {
+                "pattern": "keyword", "correct": 78,
+                "n_questions": 100, "latency_p50_ms": 420,
+                "cost_per_query_usd": 0.004,
+            },
+            "candidate": {
+                "pattern": "agentic", "correct": 86,
+                "n_questions": 100, "latency_p50_ms": 2100,
+                "cost_per_query_usd": 0.031,
+            },
+            "thresholds": {
+                "min_quality_gain": min_gain,
+                "max_latency_p50_ms": 3000,
+                "max_cost_per_query_usd": 0.05,
+                "pre_registered": True,
+            },
+            "decision": "adopt",
+            "run_id": "illustrative",
+        }
+
+    # ROUTE-S1: the illustrated gain of 8 clears a minimum of 5.
+    result = validate(illustrative_record(5))
+    if not any(f["severity"] == "FAIL" for f in result) and any(
+        f["id"] == "ROUTE-06" for f in result
+    ):
+        findings.append(finding(
+            "ROUTE-S1", "PASS",
+            "illustrative record accepted: gain 86 - 78 = 8 clears the minimum of 5",
+            "plain RAG 78/100 at 420 ms and $0.004; Agentic RAG 86/100 at 2100 ms and $0.031",
+            "No action.",
+        ))
+    else:
+        findings.append(finding(
+            "ROUTE-S1", "FAIL",
+            "illustrative record was rejected, but its gain clears the thresholds",
+            "",
+            "Fix the record validation in this script.",
+        ))
+
+    # ROUTE-S2: the same gain of 8 does not clear a minimum of 10.
+    result = validate(illustrative_record(10))
+    if any(f["id"] == "ROUTE-05" and f["severity"] == "FAIL" for f in result):
+        findings.append(finding(
+            "ROUTE-S2", "PASS",
+            "illustrative record rejected when the minimum gain is 10: gain 8 is below it",
+            "",
+            "No action.",
+        ))
+    else:
+        findings.append(finding(
+            "ROUTE-S2", "FAIL",
+            "illustrative record was accepted although its gain of 8 is below the minimum of 10",
+            "",
+            "Fix the adoption check in this script.",
+        ))
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    return findings, failed, warned
+
+
+def print_text(findings, scanned, unreadable):
+    order = {"FAIL": 0, "WARN": 1, "PASS": 2, "SKIP": 3}
+    for f in sorted(findings, key=lambda x: (order[x["severity"]], x["id"], x["line"])):
+        loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
+        print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
+        if f["evidence"]:
+            print(f"        {f['evidence'][:200]}")
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    skipped = sum(1 for f in findings if f["severity"] == "SKIP")
+    print(f"\nScanned {scanned} files ({unreadable} could not be read).")
+    print(f"{failed} failed, {warned} warnings, {skipped} skipped.")
+    print("Still needs a human: whether the patterns were implemented")
+    print("well, whether the questions are representative, and whether")
+    print("the thresholds are the right ones — see rag-patterns/SKILL.md.")
+    print("A passing run means only that the record is complete and the")
+    print("measured gain clears the thresholds the team set.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Validate a RAG routing decision record against the rag-patterns skill."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="JSON routing decision record (default: current directory)")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's own illustrative comparison figures")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        findings, failed, warned = self_test()
+        if args.json:
+            print(json.dumps({"findings": findings, "failed": failed, "warnings": warned}, indent=2))
+        else:
+            print_text(findings, 0, 0)
+        return 1 if failed or (args.strict and warned) else 0
+
+    path = os.path.abspath(args.path)
+    if os.path.isdir(path):
+        candidates = sorted(f for f in os.listdir(path) if f.endswith(".json"))
+        if len(candidates) != 1:
+            print(f"expected exactly one .json file in {path}, found {len(candidates)}", file=sys.stderr)
+            return 2
+        record_path = os.path.join(path, candidates[0])
+    else:
+        record_path = path
+    if not os.path.exists(record_path):
+        print(f"no such file: {record_path}", file=sys.stderr)
+        return 2
+
+    try:
+        with open(record_path, "r", encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        record = None
+        findings = [finding(
+            "ROUTE-01", "FAIL",
+            f"routing record could not be read: {exc}",
+            "",
+            "Fix the file so it is one valid JSON object, then re-run.",
+        )]
+        scanned, unreadable = 1, 1
+    else:
+        findings = validate(record)
+        scanned, unreadable = 1, 0
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    skipped = sum(1 for f in findings if f["severity"] == "SKIP")
+
+    if args.json:
+        print(json.dumps({
+            "root": record_path,
+            "scanned_files": scanned,
+            "unreadable_files": unreadable,
+            "failed": failed,
+            "warnings": warned,
+            "skipped": skipped,
+            "findings": findings,
+        }, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print_text(findings, scanned, unreadable)
+    return 1 if failed or (args.strict and warned) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

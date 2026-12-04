@@ -1,0 +1,224 @@
+"""Tests for examples/ship-and-signal/verify-template.py.
+
+The template is generic: it reads a claims file (JSON or JSONL with
+claim id, statement and recomputation command), recomputes each claim,
+prints PASS/FAIL per claim with a count, and exits non-zero on any
+failure. No project's own claims are hard-coded into it. Run from the
+repo root:
+
+    python3 -m unittest discover -s scripts/tests -v
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "examples", "ship-and-signal", "verify-template.py")
+TEMPLATE = os.path.normpath(TEMPLATE)
+
+spec = importlib.util.spec_from_file_location("verify_template", TEMPLATE)
+verify = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(verify)
+
+EXAMPLES_DIR = os.path.join(os.path.dirname(__file__), "..", "..",
+                            "examples", "ship-and-signal")
+EXAMPLES_DIR = os.path.normpath(EXAMPLES_DIR)
+
+PASS = ["python3", "-c", "print('ok')"]
+FAIL = ["python3", "-c", "import sys; sys.exit(1)"]
+
+
+def claims(*items):
+    return [{"id": f"C-{n:02d}", "statement": f"claim {n}",
+             "command": cmd} for n, cmd in enumerate(items, 1)]
+
+
+def run_template(files, args):
+    """Create files in a temp dir, run the template, return (code, out)."""
+    with tempfile.TemporaryDirectory() as root:
+        for rel, content in files.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(content if isinstance(content, str) else json.dumps(content))
+        cmd = [sys.executable, TEMPLATE] + args
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=root)
+        return proc.returncode, proc.stdout + proc.stderr
+
+
+class TestLoadClaims(unittest.TestCase):
+    def test_json_list_loads(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.json")
+            with open(path, "w") as f:
+                json.dump(claims(PASS, FAIL), f)
+            loaded = verify.load_claims(path)
+        self.assertEqual([c["id"] for c in loaded], ["C-01", "C-02"])
+
+    def test_json_object_with_claims_key_loads(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.json")
+            with open(path, "w") as f:
+                json.dump({"claims": claims(PASS)}, f)
+            self.assertEqual(len(verify.load_claims(path)), 1)
+
+    def test_jsonl_loads(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.jsonl")
+            with open(path, "w") as f:
+                for c in claims(PASS, FAIL):
+                    f.write(json.dumps(c) + "\n")
+            self.assertEqual(len(verify.load_claims(path)), 2)
+
+    def test_missing_file_raises(self):
+        with self.assertRaises(ValueError) as ctx:
+            verify.load_claims("/nonexistent/claims.json")
+        self.assertIn("cannot read", str(ctx.exception))
+
+    def test_zero_claims_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.json")
+            with open(path, "w") as f:
+                json.dump([], f)
+            with self.assertRaises(ValueError) as ctx:
+                verify.load_claims(path)
+        self.assertIn("zero claims", str(ctx.exception))
+
+    def test_duplicate_id_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.json")
+            with open(path, "w") as f:
+                json.dump([{"id": "C-01", "statement": "a", "command": PASS},
+                           {"id": "C-01", "statement": "b", "command": PASS}], f)
+            with self.assertRaises(ValueError) as ctx:
+                verify.load_claims(path)
+        self.assertIn("duplicate claim id", str(ctx.exception))
+
+    def test_claim_missing_command_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.json")
+            with open(path, "w") as f:
+                json.dump([{"id": "C-01", "statement": "no command"}], f)
+            with self.assertRaises(ValueError) as ctx:
+                verify.load_claims(path)
+        self.assertIn("missing 'command'", str(ctx.exception))
+
+
+class TestRunClaim(unittest.TestCase):
+    def test_passing_command_passes(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "ok", "command": PASS}, 60, ".")
+        self.assertTrue(result["passed"])
+
+    def test_failing_exit_code_fails_with_reason(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "bad", "command": FAIL}, 60, ".")
+        self.assertFalse(result["passed"])
+        self.assertIn("exit 1", result["reason"])
+
+    def test_contains_mismatch_fails(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "ok", "command": PASS,
+             "contains": "not there"}, 60, ".")
+        self.assertFalse(result["passed"])
+        self.assertIn("did not contain", result["reason"])
+
+    def test_contains_match_passes(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "ok", "command": PASS,
+             "contains": "ok"}, 60, ".")
+        self.assertTrue(result["passed"])
+
+    def test_string_command_is_split(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "ok",
+             "command": "python3 -c \"print('ok')\""}, 60, ".")
+        self.assertTrue(result["passed"])
+
+    def test_timeout_fails(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "slow",
+             "command": ["python3", "-c", "import time; time.sleep(2)"]},
+            0.2, ".")
+        self.assertFalse(result["passed"])
+        self.assertIn("timed out", result["reason"])
+
+    def test_missing_command_fails_with_reason(self):
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "gone",
+             "command": ["no-such-binary-xyz"]}, 60, ".")
+        self.assertFalse(result["passed"])
+        self.assertIn("could not run command", result["reason"])
+
+
+class TestVerifyCounting(unittest.TestCase):
+    def test_counts_pass_and_fail(self):
+        outcome = verify.verify(claims(PASS, FAIL, PASS), base_dir=".")
+        self.assertEqual(outcome["passed"], 2)
+        self.assertEqual(outcome["failed"], 1)
+        self.assertEqual([r["passed"] for r in outcome["results"]],
+                         [True, False, True])
+
+    def test_all_pass(self):
+        outcome = verify.verify(claims(PASS, PASS), base_dir=".")
+        self.assertEqual(outcome["failed"], 0)
+
+    def test_all_fail(self):
+        outcome = verify.verify(claims(FAIL, FAIL), base_dir=".")
+        self.assertEqual(outcome["passed"], 0)
+        self.assertEqual(outcome["failed"], 2)
+
+
+class TestMainExitCodes(unittest.TestCase):
+    def test_all_pass_exits_zero(self):
+        code, out = run_template(
+            {"claims.json": claims(PASS, PASS)}, ["claims.json"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS C-01", out)
+        self.assertIn("2 of 2 claims passed", out)
+
+    def test_one_failure_exits_one(self):
+        code, out = run_template(
+            {"claims.json": claims(PASS, FAIL)}, ["claims.json"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL C-02", out)
+        self.assertIn("1 of 2 claims passed", out)
+
+    def test_zero_claims_exits_two(self):
+        code, out = run_template({"claims.json": []}, ["claims.json"])
+        self.assertEqual(code, 2, out)
+        self.assertIn("zero claims", out)
+
+    def test_json_output_carries_counts(self):
+        code, out = run_template(
+            {"claims.json": claims(PASS, FAIL)},
+            ["claims.json", "--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(data["passed"], 1)
+        self.assertEqual(data["failed"], 1)
+
+
+class TestExampleFiles(unittest.TestCase):
+    def test_shipped_example_claims_all_pass(self):
+        proc = subprocess.run(
+            [sys.executable, "verify-template.py", "example-claims.json"],
+            capture_output=True, text=True, cwd=EXAMPLES_DIR)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("3 of 3 claims passed", proc.stdout)
+
+    def test_template_has_no_hard_coded_project_claims(self):
+        with open(TEMPLATE, encoding="utf-8") as f:
+            source = f.read()
+        self.assertNotIn("SovereignFin", source)
+        self.assertNotIn("72 of 72", source)
+        self.assertNotIn("Recall", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

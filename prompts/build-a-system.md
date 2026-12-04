@@ -24,7 +24,10 @@ harness-design, harness-anatomy, harness-prompt, loop-engineering, mcp-code-mode
 vibe-code-safety, launch-security-checklist, vibecode-security,
 product-ai-architecture, real-world-testing, evals-and-testing,
 token-economics-and-caching, air-gapped-deployment, ship-and-signal,
-deterministic-agent-harness.
+deterministic-agent-harness, system-design-fundamentals, data-pipelines,
+safe-deployment, load-testing, incident-response, database-design,
+agent-frameworks, document-ingestion-and-ocr, harness-profiles,
+judge-calibration, otel-genai-tracing, prompt-compilation-and-post-training.
 
 My idea, in my own words:
 {IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a
@@ -50,6 +53,9 @@ Read the skills and write down which ones this system needs and why, one line
 each. As a guide, not a rule:
 - It answers questions from documents: rag-quality, rag-patterns, and
   structured-retrieval if the documents are long and structured.
+- The documents have to be ingested first: document-ingestion-and-ocr —
+  PDFs and scans, layout, tables, figures and OCR quality, before any
+  retrieval pattern is chosen.
 - It must be secure or handle private data: agent-harness-safety,
   vibe-code-safety, vibecode-security, launch-security-checklist. Air-gapped or fully local:
   air-gapped-deployment.
@@ -59,8 +65,15 @@ each. As a guide, not a rule:
   the model proposes patches, the harness validates, stages, and holds them
   for human approval, and commits atomically.
 - It must be measured, not just demoed: evals-and-testing, real-world-testing.
+- Before any automated score is trusted or gated on: judge-calibration —
+  calibrate the judge against 50 human-labelled items, check kappa,
+  position bias, verbosity bias and self-enhancement bias with
+  judge-eval.py, and trust no score from an uncalibrated judge.
 - It will run in production: agent-production, token-economics-and-caching,
   product-ai-architecture.
+- Its traces must be readable by any backend and leak nothing:
+  otel-genai-tracing — standard GenAI spans and gen_ai attributes, content
+  off by default with redaction enforced at export, and deliberate sampling.
 - It must keep working as more people use it: system-design-fundamentals —
   load balancing, caching, replication, sharding, queues, idempotency,
   circuit breaking, and observability, with the trade-off and the failure
@@ -85,10 +98,19 @@ each. As a guide, not a rule:
   SDK, Google ADK, LlamaIndex Workflows, Haystack, Semantic Kernel,
   Pydantic AI, Mastra, hand-rolled routing, and model-native tool
   calling, with the trade-off and the failure mode for each.
+- It runs under more than one model family, or a harness tuned for one
+  model is about to be used with another: harness-profiles — one profile
+  per model family, with the tool names, prompt additions, and reasoning
+  budget each model is trained for.
 - It is a whole app from a short idea: harness-design — plan it, build one
   feature per sprint, and let a separate evaluator check each sprint.
   Audit the harness itself with harness-anatomy, run a long task with
   harness-prompt, and improve it with loop-engineering.
+- It needs to get better than its first prompt:
+  prompt-compilation-and-post-training — compile the prompt with DSPy and
+  GEPA first, fine-tune with LoRA only when the behaviour cannot be
+  written as words, and train with RLVR and GRPO only when a deterministic
+  verifier exists.
 - It should be explainable to others: ship-and-signal — a README that proves
   it with a demo and measured numbers.
 If a skill does not fit this system, say so and leave it out.

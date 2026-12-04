@@ -55,6 +55,7 @@ The worked example running through this skill is a local-first financial AI engi
 - Keep every service on the isolated network, and list every service in one place with its port and its purpose.
 - Block outbound network access at the firewall for the machine that holds the data, and do not rely on the application to police itself.
 - Confirm the hosted fallback is off by default, and that turning it on needs an explicit action, not a missing setting. In the STRICT profile there is no fallback to turn on at all: confirm no hosted endpoint and no hosted credential exists anywhere in the config.
+- Check the opt-in wrap with the egress script: run `python3 scripts/airgap-check.py` on the repo and read the AIR-05 finding. The script parses each Python file and confirms every hosted call sits inside an if whose condition names the opt-in flag — a flag mentioned anywhere else in the file does not guard the call. Its limit is lexical: a guard by early return, such as exiting when the flag is off and calling the host below it, is not recognised, so the call is flagged — restructure it as a wrapping if, or waive it in writing.
 - Keep the local mode working in CI, because a local mode that is only tested by hand will break silently, as the 503 in the worked example shows.
 
 ## Prove nothing leaves the machine

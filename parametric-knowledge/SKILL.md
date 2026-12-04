@@ -102,6 +102,10 @@ Use this skill whenever the user needs to put a large knowledge graph inside a l
 - Keep retrieval when you need to see exactly what the system used, because a retrieved passage is inspectable in a way that encoded knowledge is not.
 - Run a retrieval baseline on your own questions before committing to the parametric route, so the choice rests on your numbers and not on the paper's claims.
 
+## This skill ships with no script
+
+- This skill ships with no standalone checker script. The trial runs from the fixture and its test instead: run `python3 -m unittest discover -s scripts/tests` from the repo root and read the parametric fixture test result, which applies the update and asserts seven triples unchanged, one replaced, and the new triple present. There is no automated check for the paper's scale claims — a billion triples in under 20GB of VRAM is the paper's example, and only a trial on your own graph at your own scale can check it.
+
 ## Check before you ship
 
 - Confirm the graph size and the VRAM used were measured on your own setup, and attribute the paper's example figures to the paper when you quote them.

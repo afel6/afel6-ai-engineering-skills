@@ -581,6 +581,30 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
     return findings, summary
 
 
+def skill_states_paired_counts(skill_path):
+    """Check the skill states the paired counts and set sizes for the
+    numeric-match and citation comparisons. Returns (ok, detail):
+    ok is True only when the skill text names b of 6 and c of 2 beside
+    the numeric-match figures and b of 14 and c of 5 beside the
+    citation figures, with the 80-question and 120-question set sizes.
+    A missing or unreadable skill file counts as not stated."""
+    try:
+        with open(skill_path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False, "the skill file could not be read"
+    checks = (
+        ("b of 6" in text and "c of 2" in text, "numeric match b of 6 and c of 2"),
+        ("b of 14" in text and "c of 5" in text, "citation b of 14 and c of 5"),
+        ("80 questions" in text, "80-question numeric-match set size"),
+        ("120 questions" in text, "120-question citation set size"),
+    )
+    missing = [label for ok, label in checks if not ok]
+    if missing:
+        return False, "missing from the skill: " + "; ".join(missing)
+    return True, "the skill states b of 6 and c of 2 on 80 questions for numeric match and b of 14 and c of 5 on 120 questions for citation"
+
+
 def self_test():
     """Check the skill's own SovereignFin-3M example figures.
 
@@ -702,23 +726,39 @@ def self_test():
             "remediation": "Check the stated set size or the stated rates in the skill.",
         })
 
-    # EVAL-S6: the subset sizes and the paired counts are not stated.
-    # The feasible ranges above end at about {maxima} — both far below
-    # 1782 — so those two comparisons cannot have run on the full
-    # 1782-question set. Worse, the paired counts (b and c) behind each
-    # p-value were never published at all, so neither p-value can be
-    # recomputed from the numbers on the page. That is a gap in the
-    # skill, not a contradiction — and the skill now requires b and c
-    # beside every p-value going forward.
-    findings.append({
-        "id": "EVAL-S6",
-        "severity": "WARN",
-        "file": "self-test",
-        "line": 0,
-        "message": f"the skill does not state the sample size or the paired counts (b, c) for the numeric-match and citation comparisons — the p-values were reported without them — and the stated p-values imply they ran on at most {maxima['numeric match']} and {maxima['citation']} items, not the full 1782-question set",
-        "evidence": "feasible ranges end at the exact binomial inversion maxima above; no b or c is published anywhere in the repo",
-        "remediation": "Publish the paired counts (b and c) and the set size beside the numeric-match and citation numbers in the skill, as the skill itself now requires. Until then the worked p-values are reported, not recomputable.",
-    })
+    # EVAL-S6: the subset sizes and the paired counts must be stated in
+    # the skill, beside the p-values they belong to. The feasible ranges
+    # above end at about {maxima} — both far below 1782 — so those two
+    # comparisons cannot have run on the full 1782-question set. The
+    # skill now publishes the exact counts from the committed per-row
+    # file, so both p-values are recomputable from the numbers on the
+    # page; this check reads the skill and passes only when they are
+    # actually there.
+    skill_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..", "evals-and-testing", "SKILL.md",
+    )
+    stated, detail = skill_states_paired_counts(skill_path)
+    if stated:
+        findings.append({
+            "id": "EVAL-S6",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "the skill states the sample size and the paired counts (b, c) for the numeric-match and citation comparisons",
+            "evidence": detail,
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "EVAL-S6",
+            "severity": "WARN",
+            "file": "self-test",
+            "line": 0,
+            "message": f"the skill does not state the sample size or the paired counts (b, c) for the numeric-match and citation comparisons — the p-values were reported without them — and the stated p-values imply they ran on at most {maxima['numeric match']} and {maxima['citation']} items, not the full 1782-question set",
+            "evidence": "feasible ranges end at the exact binomial inversion maxima above; " + detail,
+            "remediation": "Publish the paired counts (b and c) and the set size beside the numeric-match and citation numbers in the skill, as the skill itself now requires. Until then the worked p-values are reported, not recomputable.",
+        })
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")

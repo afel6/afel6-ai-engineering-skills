@@ -208,6 +208,10 @@ The user counts below are estimates, not measurements — they come from the sha
 - Confirm the shard key, if you sharded, is the key your queries actually use, and that no single tenant can hotspot one shard.
 - Confirm the limits are stated in the release notes, including what the system cannot do and what it will not do without a human.
 
+## This skill ships with no script
+
+- This skill ships with no script. There is no genuine automated check for a system design: a script cannot read your traffic, judge whether the bottleneck is the database or the queue, or decide whether a shard key will hotspot, and a script that pretended to design for you would be dishonest. The checks in this skill are human checks: measure the bottleneck, run the worked check for the concept you added, and confirm the limits are written down.
+
 ## Available connectors
 
 - Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.

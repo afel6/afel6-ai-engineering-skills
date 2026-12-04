@@ -2,7 +2,7 @@
 
 Use this skill whenever the user builds, changes or reviews a retrieval system over long structured documents, such as books, filings, manuals or reports, and especially when flat vector chunking keeps losing context or returning fragments that do not answer the question. It covers structure aware retrieval: using a document's own Table of Contents and headings as the addressing scheme instead of arbitrary chunks, and measuring whether that change actually helps.
 
-The two sources behind this skill are STAIR, a generative retrieval system from IBM Research described in a write-up the user saved, and PageIndex, a vectorless reasoning based retrieval engine described on its site, in its GitHub repo and in a Medium article by Vishal Mysore. Attribute every figure below to its source, and never present a reported figure as a measured fact about the user's own system.
+The two sources behind this skill are STAIR, a generative retrieval system from IBM Research described in the paper by Kumar and colleagues, arXiv:2609.03874, and PageIndex, a vectorless reasoning based retrieval engine described on its site, in its GitHub repo and in a Medium article by Vishal Mysore. Attribute every figure below to its source, and never present a reported figure as a measured fact about the user's own system.
 
 ## How structure aware retrieval differs from flat chunking
 
@@ -14,9 +14,9 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 - Retrieve a whole section when the question needs the section, and let the section's headings carry the context that a flat chunk would lose.
 - Constrain generation to valid section titles when the system generates an answer, so the model cannot invent a section that does not exist.
 - Use a trie data structure to enforce that constraint when the implementation needs one, because the write-up names a trie as the mechanism STAIR often uses.
-- Know that the write-up reports hallucination rates of less than 0.05 percent for STAIR, compared with higher rates in traditional setups, and treat that figure as the write-up's claim, not as a result measured on the user's documents.
-- Know that the write-up reports 82.6 percent Recall at 1 for STAIR on the SearchTome benchmark, which the write-up describes as 18 books across multiple domains, and treat that figure as the write-up's claim.
-- Know that PageIndex takes a different route to the same idea: it reads documents the way a person reads them, reasoning over the structure instead of relying on vectors, and its site claims 98.7 percent accuracy on FinanceBench.
+- Know that the paper reports hallucination rates of less than 0.05 percent for STAIR, compared with higher rates in traditional setups, and treat that figure as the paper's claim, not as a result measured on the user's documents. The paper's own code and benchmark links point at an anonymous review-time address that no longer answers, so nobody outside IBM can re-run the benchmark from released artifacts — the figure is the paper's report, and it cannot be reproduced from the paper alone.
+- Know that the paper reports 82.6 percent Recall at 1 for STAIR on the SearchTome benchmark, which the paper describes as 18 books across 6 domains, and treat that figure as the paper's claim, verified against the paper itself (arXiv:2609.03874) but not measured on the user's documents.
+- Know that PageIndex takes a different route to the same idea: it reads documents the way a person reads them, reasoning over the structure instead of relying on vectors, and its site claims 98.7 percent accuracy on FinanceBench. That figure is the vendor's own claim on its GitHub README, not an independent measurement, and an independent replication by agent-engineering.ch measured 87 percent on FinanceBench, so treat 98.7 percent as a claim to test, not as a result.
 - Keep the retrieval traceable, so every answer can point to the exact section it came from, because traceability is the point of mirroring how a person reads a document.
 
 ## Choose structure when the document has structure
@@ -26,6 +26,7 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 - Prefer it when flat retrieval keeps failing with "lost in the middle" symptoms, and split that symptom into its two failure modes before choosing a fix, because they need different tests and different fixes. Poor retrieval rank means the evidence was never retrieved: test the passage's rank in the returned list, and fix it by improving retrieval — better chunking, a section tree, or a reranker. A model overlooking evidence already in context means the passage WAS retrieved and the answer ignored it: test it by placing the passage in the context and confirming the answer uses it, and fix it by improving the prompt or the answer step, not the retriever. A rank test cannot catch an in-context miss, and a prompt fix cannot rescue a passage that was never retrieved.
 - Prefer it when the user needs explainable retrieval, where the answer must show which section it came from and why that section was chosen.
 - Prefer it when the document set is stable enough to parse once, so the section tree can be built at ingestion time and reused for every query.
+- Know that building the section tree costs a full read of every document, so on a large multi-document corpus the tree build is expensive: use hybrid vector search first to narrow the corpus to a few documents, then build and navigate the tree inside those documents, and measure the build cost beside the retrieval gain before committing to a tree over the whole corpus.
 - Check that the documents actually have reliable headings before committing to this approach, because the whole method rests on the structure being real.
 
 ## Stay with vector search when there is no structure
@@ -52,13 +53,17 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 ## Measure before you believe any reported figure
 
 - Build a golden question set on the user's own documents before trusting any figure from a write-up or a product site.
-- Measure Recall at 1 on that set, because the write-up's headline figure for STAIR is Recall at 1, and the user's number must be measured the same way to mean anything.
+- Measure Recall at 1 on that set, because the paper's headline figure for STAIR is Recall at 1, and the user's number must be measured the same way to mean anything.
 - Measure section retrieval and answer support as two separate numbers, because they are two different failures. Section retrieval is the share of questions where the retriever returned the right section. Answer support is the share of answers whose cited passage actually supports the specific claim being scored. A passage in the right section that does not support the claim earns no support credit — location alone is not support. Report both, side by side, on the same question set.
 - Include a case with a long correct section: the section was retrieved, but the answer missed evidence buried inside it. That is a support failure, not a retrieval failure, and a single combined score would hide it. A worked example on a 20-question set: 17 questions retrieved the right section (85 percent section retrieval), but only 12 answers cited a passage that supports the specific claim being scored (60 percent answer support) — the other 5 cited passages from inside the right section that did not support the claim, so the bottleneck is support, not retrieval, and the fix is in generation, not in the retriever.
 - Report the set size, the document count and the split beside every number, and never quote a figure without them.
 - Compare structure aware retrieval against the existing flat baseline on the same questions, and keep both numbers side by side — both the section-retrieval number and the answer-support number, for each system.
 - Treat a near perfect reported score as a claim to test, not as a result, and re-run the evaluation on the user's own documents before repeating the claim.
 - Say plainly what a number does not prove, in the same sentence as the number, including whether it was measured on the user's data or only reported by its source.
+
+## This skill ships with no script
+
+- This skill ships with no script. There is no genuine automated check for whether structure aware retrieval beats flat retrieval on the user's documents: a script cannot build a section tree from headings it has never seen, judge whether a retrieved section answers the question, or decide whether a cited passage supports the claim, and a script that pretended to do those things would be dishonest. The checks in this skill are human checks: build the golden set, measure section retrieval and answer support side by side, and read the failures.
 
 ## Available connectors
 

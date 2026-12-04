@@ -1,10 +1,12 @@
 # RAG Patterns
 
-Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Start from a keyword baseline for exact identifiers and Semantic for meaning, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
+Use this skill whenever the user chooses or changes the retrieval pattern for a retrieval-augmented generation system, in any project and any domain. The seven patterns below come from Shirin Jam, an Applied AI Engineering Manager for Data, AI and ML, and her short guide called "All the RAG in 45 seconds". Cache-Augmented Generation is an eighth pattern, from Chan and colleagues rather than from Shirin Jam's guide. Start from a keyword baseline for exact identifiers and Semantic for meaning, and move up only when a measured failure proves the simpler pattern cannot do the job. For evaluation metrics follow the rag-quality skill, and for the measurement method follow the evals-and-testing skill. Shirin Jam audited her own open source projects with a model and counted 244 concepts across 9 areas, which shows the audit habit rather than a target to hit.
 
 ## Start simple and move up only on measured failure
 
 - Start with a keyword search baseline when the corpus has exact identifiers, codes, names or tickers, and with Semantic retrieval when the questions are about meaning and paraphrase. Choose the starting pattern by where the evidence lives, not by a fixed order — the patterns below are independent choices, not a ladder you must climb in order.
+
+- Validate the routing decision before adopting a complex pattern: write the decision down as a record with the keyword baseline, the candidate pattern, both measured on the same questions with cost and latency per query, and thresholds pre-registered before the run, then run `python3 scripts/rag-route-check.py route.json` from the repo root and read the ROUTE-02 to ROUTE-05 findings in the output. A record missing the baseline, the paired cost and latency table, or the pre-registered thresholds fails the check, and an adoption the measured gain does not support fails it too.
 
 - Define the failure in words before changing the pattern, and name the questions the current pattern gets wrong.
 
@@ -72,6 +74,15 @@ Use this skill whenever the user chooses or changes the retrieval pattern for a 
 - Pay for step caps, tool scoping and tracing, because an agent without those will loop, overspend or call the wrong tool.
 
 - Give the agent the memory it needs, using working, semantic, episodic, procedural and retrieval memory as the concept list for what to store.
+
+## Cache-Augmented Generation
+
+- Add Cache-Augmented Generation when the corpus fits the model's context window and changes rarely: preload the whole corpus into the model's extended context once, precompute the key-value cache for it, and answer later questions from the cached state with no retrieval step at all. The idea comes from Chan and colleagues, "Don't Do RAG: When Cache-Augmented Generation is All You Need for Knowledge Tasks", arXiv:2412.15605.
+- Pick Cache-Augmented Generation when the knowledge base is of a limited and manageable size, in the paper's words, so the whole corpus fits in context and the prefill cost is paid once no matter how many questions follow.
+- Pay for rebuilding the cache on every corpus change, because the cached knowledge is exactly what was there at build time, and for storing the cached state between questions.
+- Pay for the model attending over the whole cached context on every query: zero retrieval latency does not mean zero cost, and a narrow retrieved context can still be cheaper per query than a large cached one.
+- Do not use Cache-Augmented Generation when the corpus changes often, when it does not fit the context window, or when every answer must cite a retrieved passage, because the cache carries no retrieval trace to cite.
+- Compare Cache-Augmented Generation against the keyword baseline and plain RAG on the same questions with the same paired cost and latency table before adopting it, and run the routing check on the record as the section above says.
 
 ## Multimodal
 

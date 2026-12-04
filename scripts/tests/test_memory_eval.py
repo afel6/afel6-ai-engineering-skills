@@ -737,6 +737,51 @@ class TestAnswerValidity(unittest.TestCase):
             memory_eval.answer_matches("Cardionex", "Cardionex")
         )
 
+    def test_thousands_separators_parse_as_one_number(self):
+        # Regression: an expected answer written as "10,000 mg"
+        # used to fall back to literal string matching, because
+        # _parse_expected_number did not strip commas — so the
+        # skill's own example, "10,000 mg" earns credit for "10 g",
+        # scored 0. The comma is a group separator, not a boundary:
+        # "10,000" is the number 10000 on both sides of the
+        # comparison, in the expected answer and in the output.
+        self.assertTrue(
+            memory_eval.answer_matches("the dose is 10,000 mg", "10 g")
+        )
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "the dose is 10,000 mg", "10,000 mg"
+            )
+        )
+        self.assertTrue(
+            memory_eval.answer_matches("the dose is 10000 mg", "10 g")
+        )
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "the dose is 1,000,000 mg", "1 kg"
+            )
+        )
+        # A thousands-separated number is still one number, not a
+        # smaller number hiding inside it.
+        self.assertFalse(
+            memory_eval.answer_matches("the dose is 10,000 mg", "10")
+        )
+        self.assertFalse(
+            memory_eval.answer_matches("the dose is 10,000 mg", "10 mg")
+        )
+        self.assertFalse(
+            memory_eval.answer_matches("10,000", "10")
+        )
+        # A comma followed by a space is still prose punctuation,
+        # not a separator: the 10 is stated, the 20 is refused.
+        self.assertTrue(
+            memory_eval.answer_matches("The answer is 10, not 20", "10")
+        )
+        # Negation still fails a thousands-separated answer.
+        self.assertFalse(
+            memory_eval.answer_matches("not 10,000 mg", "10,000 mg")
+        )
+
     def test_negated_answers_fail(self):
         self.assertFalse(memory_eval.answer_matches("not 10", "10"))
         self.assertFalse(

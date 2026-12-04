@@ -5,6 +5,248 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.15.0 — 2026-12-05
+
+Five new skills, the 31st to the 35th, plus the gap expansions from the
+second phase of the grade: OpenTelemetry GenAI tracing as its own skill,
+document ingestion and OCR with a layout checker, per-model harness
+profiles, prompt compilation and post-training, and judge calibration
+with its own executable standard. The supply-chain expansion lands in
+agent-harness-safety and mcp-code-mode, Cache-Augmented Generation joins
+rag-patterns under its own paper, and every skill without a script now
+says so in one line instead of leaving the reader to guess.
+
+- New skill: document-ingestion-and-ocr, the 31st, with executable
+  scripts/doc-layout-check.py (DOC-01..07: overlapping blocks,
+  interleaved multi-column order, broken tables, uncaptioned figures,
+  OCR confidence) and TTFT plus barge-in metrics for voice and streaming
+  agents.
+- New skill: harness-profiles, the 32nd. Per-model harness profiles from
+  the LangChain April 2026 post, with reasoning budgets from the February
+  2026 post: Codex profile (apply_patch, shell_command, parallel-batch
+  prompt, xhigh-high-xhigh sandwich), Opus profile (tool_result_reflection
+  plus tool_usage prompt blocks, adaptive reasoning), the rule to run the
+  improvement loop separately per model and never transplant a tuned
+  harness unchanged; tau2-bench subset results as LangChain's measurement,
+  not a promise. No Google deltas — the post publishes none. Ships with
+  no script, and says so.
+- New skill: judge-calibration, the 33rd, with executable standard
+  scripts/judge-eval.py (18 tests). Calibrates an automated judge on a
+  50-item human-labelled split: Cohen's kappa against humans,
+  position-bias flip rate, verbosity bias and self-enhancement bias, with
+  pre-registered thresholds and a JSON report that rag-eval.py consumes
+  via its --judge-report flag (added in v0.14.0).
+- New skill: otel-genai-tracing, the 34th. Standard GenAI spans and
+  gen_ai.* attributes for model calls, retrieval, tools and agents,
+  verified against the OpenTelemetry GenAI semantic conventions; content
+  off by default with redaction enforced at export by an allow-list
+  processor; sampling rates pre-registered; the standard metrics.
+  product-ai-architecture points at it for instrumentation, and
+  agent-production references it too for the span layout behind its trace
+  mapping. The skill ships with no script, stated honestly. The
+  content-capture environment variable name could not be verified against
+  a primary source and is deliberately not named in the skill.
+- New skill: prompt-compilation-and-post-training, the 35th. Draws the
+  decision boundary between hand-written harness tuning, DSPy and GEPA
+  prompt compilation, LoRA fine-tuning, and RLVR with GRPO, cheapest rung
+  first, with the Shopify figure (about 75 times cheaper, about 2 times
+  more reliable) verified against the DSPy documentation, GEPA's GRPO
+  figures verified against the paper, and LoRA and GRPO cited to their
+  papers. Ships with no script, and says so.
+- agent-harness-safety and mcp-code-mode: supply-chain security expansion
+  verified against the OWASP Top 10 for Agentic Applications 2026 PDF
+  (ASI02, ASI03, ASI04, ASI07). Hash-pinning of external MCP tool schemas
+  by content hash with runtime re-checking and auto-rollback on hash
+  drift, AIBOM provenance with signed and attested manifests and periodic
+  attestations, input sanitization on tool descriptions and error
+  messages, per-handoff capability attenuation with task-scoped,
+  time-bound permissions. Two wordings are OWASP's, not the grader's:
+  the document calls post-approval mutation hash drift or behavioral
+  change, not rug pull; per-handoff control is task-scoped, time-bound
+  permissions, not capability attenuation as a phrase — the skills use
+  OWASP's language for both.
+- rag-patterns: Cache-Augmented Generation added as an eighth pattern,
+  attributed to Chan and colleagues, arXiv:2412.15605 (the AtlasKV-review
+  attribution did not verify and is not cited).
+- Gap 8 sweep: every skill without a script now says so in one explicit
+  line — structured-retrieval, parametric-knowledge, agent-production,
+  harness-anatomy, harness-profiles, loop-engineering,
+  prompt-compilation-and-post-training, vibe-code-safety,
+  product-ai-architecture, ship-and-signal, otel-genai-tracing (added in
+  this round), joining system-design-fundamentals, incident-response and
+  agent-frameworks, which already said so — and agent-harness-safety says
+  its only checker coverage is the settings and hooks pillars of
+  harness-audit.py. No checkers were invented to close the count.
+
+## 0.14.0 — 2026-12-05
+
+The grader's tighten list, fixed only where the finding verified against
+the code. Four confirmed script bugs are fixed — the multiline-SQL regex
+miss and the redaction bracket typo in audit-vibecode.py, the comma
+parsing bug in memory-eval.py, the file-text opt-in check in
+airgap-check.py — and the semantic-entailment gap in rag-eval.py is
+closed with the RAG-08 claim-support check plus the --judge-report flag.
+The paired counts behind the worked McNemar p values are published, so
+eval-check.py --self-test clears with 0 warnings. Three grader citations
+did not verify and were not added: the AtlasKV ICLR 2026 reviewer
+finding, the CAG attribution to that review, and the February LangChain
+post as the sole source for per-model tool conventions.
+
+- rag-quality: RAG-08 claim-support check in scripts/rag-eval.py —
+  lexical claim-coverage proxy plus an optional NLI hook (--nli-model)
+  that skips cleanly when the model is absent; rows without claims are
+  reported as skipped, never passed.
+- rag-quality: rag-eval.py gains a --judge-report flag that reads a
+  judge-eval.py calibration report and trusts the NLI hook's verdicts
+  only when the report says the judge is calibrated; without a report,
+  or when the report says otherwise, NLI failures are warnings that the
+  verdict is untrusted and only the lexical proxy fails the run. A report
+  carries no judge model or prompt identity, so staleness cannot be
+  detected from it — recalibrate whenever the judge prompt or model
+  changes. 5 new tests.
+- rag-patterns: new scripts/rag-route-check.py validates a routing
+  decision record — keyword baseline measured, paired cost and latency
+  table on the same questions, thresholds pre-registered, adoption only
+  when the measured gain clears them.
+- structured-retrieval: STAIR figures verified against arXiv:2609.03874
+  (82.6% Recall@1, under 0.05% hallucination); PageIndex 98.7% confirmed
+  as the vendor's own README claim with an independent 87% replication
+  noted; tree-build cost note (hybrid vector-then-tree on large
+  multi-doc corpora); no-script line added.
+- memory-as-model: reflection QA generation explained from the MeMo paper,
+  arXiv:2605.15156 section 4.1–4.2 (five-step pipeline, SFT over answer
+  tokens only).
+- memory-as-model: fixed confirmed bug in scripts/memory-eval.py —
+  thousands separators are now parsed ("10,000 mg" is the number 10000
+  mg), so the skill's own "10,000 mg earns credit for 10 g" example
+  scores correctly; regression test added.
+- parametric-knowledge: no-script honesty line added; the claimed ICLR
+  2026 reviewer finding (GPTScore 67.8 vs 72.1+) could not be verified
+  against OpenReview and was not added.
+- agent-control: per-model harness profiles verified against the LangChain
+  February and April 2026 posts; Codex apply_patch, shell_command and
+  parallel-batch prompt, Opus prompt-only tool_result_reflection plus
+  tool_usage, reasoning sandwich (53.9% max-throughout against 66.5%
+  sandwich), adaptive reasoning for Claude and Gemini. The February post
+  alone does not prescribe distinct tool conventions; the claim rests on
+  the April post. No Google deltas — the post publishes none.
+- agent-harness-safety: reference atomic approval store
+  examples/agent-harness-safety/approval_store.py plus a TypeScript port;
+  single-use approvals bound to actor, target, action and amount, check
+  and consume in one lock; 10 tests including replay with each field
+  changed and a barrier-synchronised double present. In-memory only, no
+  crash durability — the skill says so.
+- agent-production: OpenTelemetry GenAI (gen_ai.*) mapping verified
+  against the OpenTelemetry attribute registry; text-only; content
+  attributes empty unless the operator opts in for a single debug session;
+  warns every gen_ai name is Development status and the v1.41.0 metric
+  names were renamed on main after release. Honest no-script line added.
+- deterministic-agent-harness: scripts/patch-harness-check.py (PHC-01–
+  PHC-04, 10 tests) runs the four required concurrency and crash tests —
+  sequential double-approval, barrier-synchronised parallel approval,
+  mid-persistence kill roll-forward, post-reservation double-restart —
+  against the standalone reference
+  examples/deterministic-agent-harness/atomic_commit.py plus a TypeScript
+  port. Proves the protocol under injected crashes, not a real power cut
+  or kill mid-write — the skill says so.
+- harness-anatomy: the paper's 90-line minimum-viable-harness scaffold
+  verified in arXiv:2609.00006v1 (Listing 3, section 16.10), reproduced
+  verbatim at examples/harness-anatomy/minimum_viable_harness.py with
+  attribution. Warns it has no sandbox, permission or approval; honest
+  no-script line added.
+- harness-design: scripts/harness-orchestrate.py (ORC-01–ORC-05, 13
+  tests) validates a three-agent handoff record: planner, generator and
+  evaluator outputs named, 3-attempt cap, blocked handoff with
+  objections, attempts, last failing evidence and human decision,
+  whole-run ceiling checked before each sprint and attempt with the next
+  call's maximum possible cost reserved.
+- harness-prompt: scripts/harness-prompt-lint.py (HPL-01–HPL-05, 11
+  tests) lints checks.md and progress.md: four-column table, pass, fail
+  and unresolved as the only verdicts, evidence on pass rows, handoff
+  sections in progress.md, no fenced block past the pre-registered
+  50-line limit. Fails with file and line.
+- mcp-code-mode: scripts/mcp-schema-check.py (MSC-01–MSC-06, 13 tests)
+  statically checks ./servers/<server>/<tool>.ts without executing it:
+  name present and matching the file name, non-empty description,
+  inputSchema of type object with a properties object. Fails with file
+  and line; fails on zero tool files.
+- evals-and-testing: publishes the paired counts the EVAL-S6 finding
+  flagged — numeric match b of 6 and c of 2 on 80 questions (lenient)
+  and 75 (strict), citation b of 14 and c of 5 on 120 questions —
+  recovered from the committed SovereignFin-3M per-row results, so both
+  worked p values are now recomputable from the numbers on the page. The
+  same counts are published in rag-quality's worked example.
+  eval-check.py EVAL-S6 now reads the skill and passes only when the
+  counts are actually there; --self-test clears with 0 warnings,
+  including under --strict.
+- loop-engineering: cites dspy.GEPA (Genetic-Pareto, Agrawal and
+  colleagues 2025, arXiv:2507.19457) as a named reflective optimizer for
+  the editor step, verified against the DSPy documentation and the paper,
+  with the paper's GRPO and MIPROv2 figures; and states honestly that the
+  skill ships with no script.
+- real-world-testing: adds examples/real-world-testing/wcag-deslop-
+  check.mjs, a runnable Playwright script automating the WCAG AA contrast
+  checks (4.5:1 normal, 3:1 large, 3:1 non-text) and the automatable half
+  of the 20 de-slop checks, with 13 Node unit tests for the pure logic
+  and slop and clean fixture pages it provably fails and passes in a real
+  browser; the three taste checks stay manual.
+- Audit script upgrade: scripts/audit-vibecode.py now parses Python files
+  instead of matching lines for VIB-03 — it catches SQL built by
+  concatenation across lines, triple-quoted f-string SQL, percent
+  formatting and .format(), and a static SQL string extended with +=, and
+  it no longer flags a static f-string with no interpolation, which the
+  old regex falsely flagged. A file Python cannot parse falls back to the
+  old line regex. New checks VIB-10 (a server bound to 0.0.0.0, warning)
+  and VIB-12 (a hardcoded secret split across lines or built by joining
+  short fragments, the cases the VIB-09 line regex cannot see, with no
+  duplicate when VIB-09 already fires). Fixed a redaction bracket bug: a
+  bare value that was a call or a bracketed expression lost its opening
+  bracket, so api_key = get_key() came out as api_key = [REDACTED]) — it
+  now comes out balanced. Secret rules merged between vibecode-security
+  and vibe-code-safety as canonical homes: the executable checks live in
+  vibecode-security, the process rules (rotation, revocation runbook,
+  least privilege, separate keys per environment) live in
+  vibe-code-safety, with cross-references both ways. Airgap script
+  upgrade: AIR-05 now parses Python files and requires each hosted call
+  to sit inside an if whose condition names the opt-in flag — a flag
+  mentioned anywhere else in the file no longer guards the call; the else
+  branch does not count, and non-Python files and unparseable Python keep
+  the old file-text check. Limit: a guard by early return is not
+  recognised. 31 new tests across the two suites.
+- New executable standard: scripts/launch-gate-check.py validates a
+  launch-gate.json record against the launch-security-checklist skill —
+  required fields, the 24-item catalogue against the 8 surfaces, waiver
+  reason, risk, approver and expiry date with expired waivers failing,
+  surfaces marked inapplicable instead of passed or waived when absent,
+  the five-step two-tenant denial test, and the launch-night fields —
+  with a field path on every finding. The skill defines the record format
+  and the waiver-expiry rule. 29 new tests for the launch-gate validator.
+- token-economics-and-caching and scripts/cost-check.py: cache-write
+  premiums verified per vendor on the vendors' own pricing pages
+  (Anthropic 1.25x for a 5-minute write and 2x for a 1-hour write;
+  OpenAI 1.25x for a 30-minute write and 2.5x for a 12-hour write) — the
+  single-figure framing understated the long-lived case, so the two are
+  recorded separately. The checker now reads cache_write_tokens per row,
+  prices it at cache_write_per_1k on its own line, and new check COST-06
+  fails a caching claim when the write surcharge exceeds the read saving,
+  warns when caching is net-negative, and warns when cached reads appear
+  with no write tokens recorded. 14 new tests; self-test still asserts
+  1,680.
+- product-ai-architecture: every trace field mapped to the OpenTelemetry
+  GenAI attribute that defines it, verified against the
+  semantic-conventions-genai repository. Three fields have no gen_ai.*
+  attribute — request id, question id, tenant — and the skill says so
+  instead of inventing one; citation ids map to the id inside
+  gen_ai.retrieval.documents; gen_ai.system is gone, replaced by
+  gen_ai.provider.name. Text-only change. Also states honestly that the
+  skill ships with no script.
+- ship-and-signal: a working generic verify template under
+  examples/ship-and-signal/ (verify-template.py plus example claims,
+  example data and a README), so any user can adopt the 72-claim
+  recomputation pattern immediately. The template carries no project's
+  claims, fails on a zero-claim file, and ships with 23 tests. The skill
+  states honestly that it ships no checker that grades a project.
+
 ## 0.13.0 — 2026-12-04
 
 One new skill, the 30th, closing the gap the repo itself left open: it

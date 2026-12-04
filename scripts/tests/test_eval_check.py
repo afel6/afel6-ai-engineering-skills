@@ -246,19 +246,54 @@ class TestSelfTest(unittest.TestCase):
     def test_self_test_passes(self):
         code, out, _ = run_self_test()
         self.assertEqual(code, 0, out)
-        for check_id in ("EVAL-S1", "EVAL-S2", "EVAL-S3", "EVAL-S4", "EVAL-S5"):
+        for check_id in ("EVAL-S1", "EVAL-S2", "EVAL-S3", "EVAL-S4", "EVAL-S5", "EVAL-S6"):
             self.assertIn(check_id, out)
         self.assertIn("1623/1782", out)
-        # EVAL-S6 must say the paired counts are missing, not just the
-        # sample size — the worked p-values cannot be recomputed.
-        self.assertIn("paired counts", out)
+        # EVAL-S6 must now pass: the skill states the paired counts
+        # and the set sizes, so the worked p-values are recomputable.
+        self.assertIn("the skill states the sample size and the paired counts", out)
+        self.assertIn("0 warnings", out)
 
-    def test_self_test_strict_fails_on_subset_size_warning(self):
-        # EVAL-S6 warns that the skill does not state the subset sizes;
-        # under --strict that warning fails the run.
+    def test_self_test_strict_passes_now_counts_are_published(self):
+        # The subset sizes and paired counts are published in the
+        # skill, so EVAL-S6 passes and --strict has no warning to fail
+        # on. If the counts are ever removed from the skill, this test
+        # and the skill_states_paired_counts tests below catch it.
         code, out, _ = run_self_test(args=["--strict"])
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 0, out)
         self.assertIn("EVAL-S6", out)
+        self.assertIn("0 warnings", out)
+
+    def test_skill_states_paired_counts(self):
+        # The real skill file must state both paired counts and both
+        # set sizes; the helper reads the file the self-test checks.
+        mod = load_script_module()
+        skill = os.path.join(
+            os.path.dirname(os.path.abspath(SCRIPT)),
+            "..", "evals-and-testing", "SKILL.md",
+        )
+        ok, detail = mod.skill_states_paired_counts(skill)
+        self.assertTrue(ok, detail)
+
+    def test_skill_states_paired_counts_rejects_missing_counts(self):
+        # A skill text with the rates but no paired counts fails the
+        # check, and names what is missing.
+        mod = load_script_module()
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write("numeric match 0.925 against 0.875, p value 0.289.\n")
+            path = f.name
+        try:
+            ok, detail = mod.skill_states_paired_counts(path)
+            self.assertFalse(ok)
+            self.assertIn("b of 6", detail)
+        finally:
+            os.unlink(path)
+
+    def test_skill_states_paired_counts_missing_file(self):
+        # A missing skill file counts as not stated, not as a crash.
+        mod = load_script_module()
+        ok, _ = mod.skill_states_paired_counts("/no/such/skill.md")
+        self.assertFalse(ok)
 
     def test_self_test_bounds_come_from_exact_inversion(self):
         # The S3/S4 bounds must be the exact binomial inversion, not

@@ -55,7 +55,13 @@ Checks (IDs match the skill's sections):
     VIB-03  FAIL  SQL built from strings ($queryRawUnsafe, Prisma.raw,
                   string concatenation, f-string SQL passed to execute)
                   NOTE: Prisma's $queryRaw tagged template parameterises
-                  interpolated values, so it is NOT flagged.
+                  interpolated values, so it is NOT flagged. For Python
+                  files the check parses the file (ast module) instead
+                  of matching lines: it catches multiline SQL built by
+                  concatenation, triple-quoted f-strings, %-formatting
+                  and .format(), and it does NOT flag a static f-string
+                  with no interpolation. A file Python cannot parse
+                  falls back to the old line regex.
     VIB-04  FAIL  Math.random / random.* used to make a token or secret
     VIB-05  WARN  JWT accepted with alg none (heuristic — confirm it is
                   real verification config, not a test or comment)
@@ -65,9 +71,15 @@ Checks (IDs match the skill's sections):
                   (any .map file, or an inline sourceMappingURL)
     VIB-08  FAIL  .git folder inside a web-served directory
     VIB-09  WARN  hardcoded secret-looking value in source
+    VIB-10  WARN  server bound to 0.0.0.0 (confirm it sits behind an
+                  authenticated reverse proxy, or bind 127.0.0.1)
+    VIB-12  WARN  hardcoded secret assigned across lines, or built by
+                  string concatenation, in a Python file — the cases
+                  the VIB-09 line regex cannot see (ast module)
 """
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -101,6 +113,8 @@ CHECKS = {
     "VIB-07": ("FAIL", "source maps shipped in build output"),
     "VIB-08": ("FAIL", ".git folder inside a web-served directory"),
     "VIB-09": ("WARN", "hardcoded secret-looking value"),
+    "VIB-10": ("WARN", "server bound to 0.0.0.0"),
+    "VIB-12": ("WARN", "hardcoded secret assigned across lines (Python AST)"),
 }
 
 
@@ -152,8 +166,12 @@ def redact_evidence(text):
         flags=re.IGNORECASE,
     )
     # Bare value after a sensitive-named variable:  api_key = sk-...
+    # The value class excludes opening brackets, so a call or a bracketed
+    # value is not half-eaten: api_key = get_key() redacts to
+    # api_key = [REDACTED](), not api_key = [REDACTED]) with a dangling
+    # closer, and key = [1, 2, 3] is left alone — it holds no credential.
     text = re.sub(
-        r"(" + _SENSITIVE_NAME + r"[\"']?\s*[:=]\s*)([^\s,;\)\]\}\"']+)",
+        r"(" + _SENSITIVE_NAME + r"[\"']?\s*[:=]\s*)([^\s,;\)\]\}\"'\([{]+)",
         r"\1[REDACTED]",
         text,
         flags=re.IGNORECASE,
@@ -328,13 +346,170 @@ def check_vib02(path, text):
     return findings
 
 
+_SQL_KEYWORD_RE = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
+
+
+def _string_expr(node):
+    """Static text of a string-building expression, or None.
+
+    Returns (text, dynamic): text is the string with every interpolated
+    part replaced by a placeholder, dynamic is True when any part comes
+    from outside the literal — an f-string placeholder, a concatenated
+    variable, a %-format value, or a .format() argument. A plain string
+    constant is (value, False); anything that is not a string expression
+    at all is None.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value, False
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        dynamic = False
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            elif isinstance(value, ast.FormattedValue):
+                dynamic = True
+                parts.append("{}")
+            else:
+                return None
+        return "".join(parts), dynamic
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _string_expr(node.left)
+        right = _string_expr(node.right)
+        if left is None and right is None:
+            return None
+        if left is None:
+            return right[0], True
+        if right is None:
+            return left[0], True
+        return left[0] + right[0], left[1] or right[1]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        left = _string_expr(node.left)
+        if left is None:
+            return None
+        return left[0], True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+        base = _string_expr(node.func.value)
+        if base is None:
+            return None
+        return base[0], bool(node.args or node.keywords)
+    return None
+
+
+def _ast_sql_findings(tree, lines):
+    """VIB-03 for Python, by parsing instead of matching lines.
+
+    Flags a string expression that contains a SQL keyword and is built
+    from outside the literal — an f-string with a placeholder, a
+    concatenation with a variable, %-formatting, or .format() with
+    arguments — when it is assigned to a name, returned, or passed to
+    execute() / executemany(). A static string, including a static
+    f-string with no placeholder, is not flagged: it is the query text
+    a parameterised call needs. A name first assigned a static SQL
+    string and then extended with += is flagged at the += line. What
+    this does not follow: SQL text built in another function, joined
+    with "".join, or formatted from a variable holding the template.
+    """
+    findings = []
+
+    def flag(node, message):
+        line_no = node.lineno
+        if ignored(lines[line_no - 1], "VIB-03"):
+            return
+        if not any(f[0] == line_no for f in findings):
+            findings.append((line_no, message, redact_evidence(lines[line_no - 1].strip())))
+
+    def check_expr(node, message):
+        parsed = _string_expr(node)
+        if parsed is None:
+            return False
+        text, dynamic = parsed
+        if dynamic and _SQL_KEYWORD_RE.search(text):
+            flag(node, message)
+            return True
+        return False
+
+    # Names first assigned a static SQL string: extending one with +=
+    # turns a safe query into string-built SQL.
+    sql_vars = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            if value is None:
+                continue
+            parsed = _string_expr(value)
+            if parsed is not None and _SQL_KEYWORD_RE.search(parsed[0]):
+                # Only a static assignment joins this set: a name first
+                # assigned dynamic SQL was already flagged at that line,
+                # so extending it needs no second finding.
+                if not parsed[1]:
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            sql_vars.add(target.id)
+            check_expr(
+                value,
+                "SQL built from strings with interpolation — use parameterised queries",
+            )
+        elif isinstance(node, ast.Return):
+            if node.value is not None:
+                check_expr(
+                    node.value,
+                    "SQL built from strings with interpolation — use parameterised queries",
+                )
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            if node.target.id in sql_vars and not (
+                isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+            ):
+                flag(
+                    node,
+                    "SQL string extended with a variable — use parameterised queries",
+                )
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else (
+                func.id if isinstance(func, ast.Name) else ""
+            )
+            if name in ("execute", "executemany") and node.args:
+                check_expr(
+                    node.args[0],
+                    "SQL built from strings passed to execute() — use parameterised queries",
+                )
+    return findings
+
+
+def _regex_python_sql_findings(lines):
+    """VIB-03 for Python when the file cannot be parsed: the old line
+    regex, kept so a syntax error does not also silence the check."""
+    findings = []
+    sql_vars = set()
+    assign = re.compile(
+        r"(\w+)\s*=\s*f['\"][^'\"]*\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE
+    )
+    for line in lines:
+        m = assign.search(line)
+        if m:
+            sql_vars.add(m.group(1))
+    for i, line in enumerate(lines, 1):
+        if ignored(line, "VIB-03"):
+            continue
+        if re.search(r"\.(execute|executemany)\s*\(\s*f['\"]", line):
+            findings.append((i, "f-string passed to execute() builds SQL from strings — use parameterised queries", redact_evidence(line.strip())))
+        elif sql_vars and re.search(r"\.(execute|executemany)\s*\(\s*(" + "|".join(sorted(sql_vars)) + r")\b", line):
+            findings.append((i, "f-string SQL executed through a variable — use parameterised queries", redact_evidence(line.strip())))
+    return findings
+
+
 def check_vib03(path, text):
     """SQL built from strings.
 
     Prisma's $queryRaw tagged template parameterises interpolated values,
     so a ${...} inside it is safe and is NOT flagged. The traps are
     $queryRawUnsafe, Prisma.raw, string concatenation, and f-string SQL
-    that reaches execute() through a variable.
+    that reaches execute() through a variable. For Python files the
+    f-string and concatenation traps are found by parsing the file
+    (see _ast_sql_findings): the line regex missed multiline SQL, and
+    it falsely flagged a static f-string with no interpolation.
     """
     findings = []
     lines = text.splitlines()
@@ -362,23 +537,16 @@ def check_vib03(path, text):
                 continue
             if sql_in_string.search(line) and re.search(r"\+\s*[A-Za-z_$]", line):
                 findings.append((i, "SQL built by string concatenation — use parameterised queries", redact_evidence(line.strip())))
-    # Python: f-string SQL assigned to a variable, then executed later.
+    # Python: parse the file; fall back to the line regex on a syntax error.
     if path.endswith(".py"):
-        sql_vars = set()
-        assign = re.compile(
-            r"(\w+)\s*=\s*f['\"][^'\"]*\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE
-        )
-        for line in lines:
-            m = assign.search(line)
-            if m:
-                sql_vars.add(m.group(1))
-        for i, line in enumerate(lines, 1):
-            if ignored(line, "VIB-03"):
-                continue
-            if re.search(r"\.(execute|executemany)\s*\(\s*f['\"]", line):
-                findings.append((i, "f-string passed to execute() builds SQL from strings — use parameterised queries", redact_evidence(line.strip())))
-            elif sql_vars and re.search(r"\.(execute|executemany)\s*\(\s*(" + "|".join(sorted(sql_vars)) + r")\b", line):
-                findings.append((i, "f-string SQL executed through a variable — use parameterised queries", redact_evidence(line.strip())))
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            findings.extend(_ast_sql_findings(tree, lines))
+        else:
+            findings.extend(_regex_python_sql_findings(lines))
     return findings
 
 
@@ -438,6 +606,14 @@ def check_vib07(path, text):
     return findings
 
 
+_SECRET_VALUE_RE = re.compile(
+    r"(api[_-]?key|secret|password|passwd|pwd|private[_-]?key)\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{8,}['\"]",
+    re.IGNORECASE,
+)
+_SECRET_PLACEHOLDERS = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
+_SECRET_ENV_MARKERS = ("process.env", "os.environ", "os.getenv", "getenv(", "environ[")
+
+
 def check_vib09(path, text):
     """Hardcoded secret-looking value in source."""
     findings = []
@@ -445,21 +621,181 @@ def check_vib09(path, text):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
-    pattern = re.compile(
-        r"(api[_-]?key|secret|password|passwd|pwd|private[_-]?key)\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{8,}['\"]",
-        re.IGNORECASE,
-    )
-    placeholders = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
     for i, line in enumerate(text.splitlines(), 1):
         if ignored(line, "VIB-09"):
             continue
-        if pattern.search(line):
+        if _SECRET_VALUE_RE.search(line):
             low = line.lower()
-            if any(p in low for p in ("process.env", "os.environ", "os.getenv", "getenv(", "environ[")):
+            if any(p in low for p in _SECRET_ENV_MARKERS):
                 continue
-            if any(p in low for p in placeholders):
+            if any(p in low for p in _SECRET_PLACEHOLDERS):
                 continue
             findings.append((i, "hardcoded secret-looking value — move it to a server-side environment variable", redact_evidence(line.strip())))
+    return findings
+
+
+def check_vib10(path, text):
+    """Server bound to 0.0.0.0.
+
+    0.0.0.0 answers on every network interface, so a dev server bound
+    to it is public on the local network, not local. A bind behind an
+    authenticated reverse proxy, or inside a container that must be
+    reachable, is legitimate — that is why this is a warning, not a
+    failure. An allowlist that names 0.0.0.0 is not a bind and is not
+    flagged. Test files are skipped, as in VIB-09.
+    """
+    findings = []
+    if is_test_file(path):
+        return findings
+    if os.path.basename(path) == ".env.example":
+        return findings
+    key_value = re.compile(
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*['\"]?0\.0\.0\.0['\"]?"
+    )
+    cli_host = re.compile(r"--host[= ]0\.0\.0\.0\b")
+    call_bind = re.compile(r"\b(bind|listen|serve)\s*\([^)]*['\"]0\.0\.0\.0['\"]")
+    for i, line in enumerate(text.splitlines(), 1):
+        if ignored(line, "VIB-10"):
+            continue
+        hit = False
+        for m in key_value.finditer(line):
+            key = m.group(1).lower()
+            if "allow" in key:
+                continue
+            if "host" in key or "bind" in key or "listen" in key:
+                hit = True
+                break
+        if not hit and (cli_host.search(line) or call_bind.search(line)):
+            hit = True
+        if hit:
+            findings.append((i, "server bound to 0.0.0.0 — confirm it sits behind an authenticated reverse proxy, or bind 127.0.0.1", redact_evidence(line.strip())))
+    return findings
+
+
+_SENSITIVE_NAME_RE = re.compile(
+    r"(key|secret|password|passwd|pwd|token|auth|private|credential|bearer)",
+    re.IGNORECASE,
+)
+
+
+def _contains_env_call(node):
+    """True when a value is read from the environment, not hardcoded."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Call):
+            func = child.func
+            name = ""
+            if isinstance(func, ast.Attribute):
+                name = func.attr
+            elif isinstance(func, ast.Name):
+                name = func.id
+            if name in ("getenv", "get") and isinstance(func, ast.Attribute):
+                value = func.value
+                if isinstance(value, ast.Attribute) and value.attr == "environ":
+                    return True
+                if isinstance(value, ast.Name) and value.id == "os":
+                    return True
+            if name == "getenv":
+                return True
+        if isinstance(child, ast.Attribute):
+            if child.attr == "environ" and isinstance(child.value, ast.Name) and child.value.id == "os":
+                return True
+    return False
+
+
+def _static_secret_text(node):
+    """Static text of a secret-value expression, or None.
+
+    A single string constant, an f-string's constant parts, or string
+    constants joined by +. Anything built from a call or a name is not
+    a hardcoded value, so it returns None.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            elif isinstance(value, ast.FormattedValue):
+                parts.append("{}")
+            else:
+                return None
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _static_secret_text(node.left)
+        right = _static_secret_text(node.right)
+        if left is None or right is None:
+            return None
+        return left + right
+    return None
+
+
+def check_vib12(path, text):
+    """Hardcoded secret assigned across lines (Python AST).
+
+    The VIB-09 line regex cannot see a secret whose value no single
+    line holds whole — a parenthesised implicit concatenation split
+    over lines, or a value built by + from short fragments — so this
+    check parses the file and reads the whole value. It fires only
+    where VIB-09 does not already fire on the assignment's first line,
+    so one secret is never reported twice. Dict values with a
+    sensitive key are covered the same way. A value read from the
+    environment, or a placeholder, is not flagged.
+    """
+    findings = []
+    if is_test_file(path):
+        return findings
+    if os.path.basename(path) == ".env.example":
+        return findings
+    if not path.endswith(".py"):
+        return findings
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return findings
+    lines = text.splitlines()
+
+    def check_value(line_no, value_node):
+        if _contains_env_call(value_node):
+            return
+        # Only the shapes the line regex cannot see: a concatenation,
+        # an f-string, or a constant that spans lines. A plain
+        # single-line string literal belongs to VIB-09.
+        if isinstance(value_node, ast.Constant):
+            if (value_node.end_lineno or line_no) <= line_no:
+                return
+        secret = _static_secret_text(value_node)
+        if secret is None or len(secret) < 8:
+            return
+        low = secret.lower()
+        if any(p in low for p in _SECRET_PLACEHOLDERS):
+            return
+        if _SECRET_VALUE_RE.search(lines[line_no - 1]):
+            return
+        if ignored(lines[line_no - 1], "VIB-12"):
+            return
+        findings.append((line_no, "hardcoded secret assigned across lines — move it to a server-side environment variable", redact_evidence(lines[line_no - 1].strip())))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and _SENSITIVE_NAME_RE.search(target.id):
+                    check_value(node.lineno, node.value)
+        elif isinstance(node, ast.AnnAssign):
+            if (
+                node.value is not None
+                and isinstance(node.target, ast.Name)
+                and _SENSITIVE_NAME_RE.search(node.target.id)
+            ):
+                check_value(node.lineno, node.value)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if (
+                    isinstance(key, ast.Constant)
+                    and isinstance(key.value, str)
+                    and _SENSITIVE_NAME_RE.search(key.value)
+                ):
+                    check_value(key.lineno, value)
     return findings
 
 
@@ -472,6 +808,8 @@ CODE_CHECKS = {
     "VIB-06": check_vib06,
     "VIB-07": check_vib07,
     "VIB-09": check_vib09,
+    "VIB-10": check_vib10,
+    "VIB-12": check_vib12,
 }
 
 

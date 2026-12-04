@@ -71,6 +71,7 @@ The template comes from a research note the user saved, titled "Research Note - 
 - Treat the model's confidence as the last signal, never the first.
 - Save checks.md with a row for each requirement: step, requirement, verdict and evidence.
 - Use pass, fail or unresolved as the only verdicts, and leave missing evidence visible instead of filling the gap with a guess.
+- Lint checks.md and progress.md with scripts/harness-prompt-lint.py in the skills repo before you hand the run off: run it with python3 scripts/harness-prompt-lint.py against the run directory and it checks the checks.md table header and verdict vocabulary, that a pass row carries evidence, that progress.md carries the handoff sections (plan or review scope, steps done, running and blocked, outputs with exact paths, decisions, open issues, next action), and that no fenced code block in progress.md runs past 50 lines — a longer block is a raw log pasted whole instead of a summary with a path behind it. It fails with file and line; exit code 0 means both files pass. The linter reads the files, it cannot verify the checks were actually run or the evidence points at a real output.
 - Run every check against the saved version of the output, not against a draft that was never written down.
 
 ## Layer 6: feedback

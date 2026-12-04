@@ -52,6 +52,7 @@ The worked example running through this skill comes from the November 2026 harne
 - Report cost and time at the end of the run
 - Note the cost the note reports for harness v2, $124.70 and 3 hr 14 min, and treat it as an example, not as a budget
 - Stop when every feature in the spec passes, or when a sprint hits the three-attempt cap — in which case that sprint stops with a blocked handoff to a human, as in the section below. Say plainly which exit the run took when it ends
+- Check the run record with scripts/harness-orchestrate.py in the skills repo before you report the run as a pass: give it the run record JSON and it enforces the three-attempt cap, the blocked handoff with the evaluator's objections, the attempts spent, the last failing evidence, and the decision the human has to make, and the whole-run spending ceiling checked before each sprint and each attempt with the next call's maximum possible cost reserved. Run it with python3 scripts/harness-orchestrate.py run.json from the repo root; exit code 0 means the record passes every check. The script checks the record, it cannot verify the agents did the work the record claims.
 
 ## Know what passing looks like, and when to stop
 

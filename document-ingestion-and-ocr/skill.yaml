@@ -1,0 +1,5 @@
+name: "document-ingestion-and-ocr"
+title: "Document Ingestion and OCR"
+description: "Ingest PDFs and scanned documents honestly: layout parsing failures, multi-column OCR corruption, bounding-box table extraction, figure-to-caption linking, and time to first token and barge-in metrics for voice and streaming agents."
+category: "Work and knowledge"
+include_in_prompt: true
