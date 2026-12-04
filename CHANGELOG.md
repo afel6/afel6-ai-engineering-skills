@@ -5,6 +5,85 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.12.0 — 2026-12-04
+
+Five new skills, the 25th to 29th, built in one round from the gaps the
+repo itself named: the plumbing around AI systems — moving data,
+shipping safely, proving performance under load, running the incident
+after launch, and designing the database underneath. Each skill was
+written against the grader lessons of the whole 78.4 → 95.4 climb:
+sourced numbers or explicitly labelled estimates, worked checks that
+name the exact command, file, metric or log to look at, thresholds
+pre-registered before the run, one outcome per failure path, and no
+empty evaluation passing.
+
+- New skill: `data-pipelines`, the 25th. Ingestion, cleaning, idempotent
+  loads, schema evolution, backfills, data-quality checks, dataset
+  versioning, pipeline failure modes and run observability, with one
+  fictional worked example carried through, in the shape of the
+  author's own systems: 10-K filings like SovereignFin-3M, lab
+  results like AegisMed-4M, OCR pages like folio-ocr. Ships with
+  `scripts/pipeline-check.py` (PIP-01–PIP-07, Experimental, 23 tests):
+  it validates a run manifest and fails on zero rows or zero checks
+  scored, on row-count mismatch beyond the declared tolerance, and on
+  a failed check inside a run marked success. It reads the manifest,
+  not the data, and says so.
+- New skill: `safe-deployment`, the 26th. Pipeline gates, rolling,
+  canary and blue-green rollouts with pre-registered thresholds,
+  rollbacks (what they restore and what they do not), feature flags,
+  backward-compatible migrations, deploy freezes, and the first five
+  minutes when a deploy goes wrong. Ships with
+  `scripts/deploy-check.py` (DEP-01–DEP-07, Experimental, 27 tests):
+  it validates a release record and fails when thresholds were
+  registered after the deploy started, when a destructive migration
+  ships in the same release as dependent code, or when a flag has no
+  owner. It checks the record, not the system, and says so.
+- New skill: `load-testing`, the 27th. Generating realistic load,
+  reading percentiles instead of means, finding the actual breaking
+  point (the knee, not the cliff), test types from smoke to
+  breakpoint, the four golden signals, production-like data and
+  environments, and what a passing test does not prove. Ships with
+  `scripts/loadtest-check.py` (LOAD-01–LOAD-08, Experimental, 21
+  tests): it validates a result file and fails on zero requests
+  recorded, on p99 absent with only a mean, and on missing
+  pre-registered thresholds. It does not judge whether the load was
+  realistic, and says so.
+- New skill: `incident-response`, the 28th. Severity by user impact,
+  the four command roles with the commander never debugging, comms
+  without silence, runbooks with one outcome per failure path,
+  mitigate-first triage, a live timeline, blameless postmortems with
+  owned action items, error-budget policy after an incident, and
+  practice through tabletops and game days. No script ships with it:
+  there is no genuine automated check for running an incident, and a
+  script pretending to do it would be dishonest. The skill says so.
+- New skill: `database-design`, the 29th. Hands-on Postgres: schema
+  design, keys and constraints, enums versus lookup tables, JSONB
+  versus columns, timestamptz, expand-and-contract migrations, EXPLAIN
+  tuning with BUFFERS, pool sizing, isolation levels, write skew and
+  40001 retries, materialised views, counter caches, and row-level
+  security. Ships with `scripts/db-check.py` (DB-01–DB-08,
+  Experimental, 32 tests including its `--self-test`): it scans
+  migration files for unsafe patterns and names file and line. It
+  cannot verify a DROP was preceded by a deprecation, and says so.
+- `install.sh` now lists all 29 skills: it was missing
+  `deterministic-agent-harness` and `system-design-fundamentals`
+  from earlier releases, and those are added here too.
+- The test suite is 317 tests, all passing, and the scripts index in
+  `scripts/README.md` is rewritten with accurate per-file counts.
+  Honest limits: all four new standards are Experimental — regression
+  suites exist, none has been independently validated against real
+  flawed and correct implementations. The thin research is flagged in
+  each skill and in SOURCES.md: Fowler's Parallel Change and the Delta
+  Lake time-travel mechanics via secondary summaries; Airflow defaults
+  via the Astronomer guide; the SRE Workbook canary points via
+  secondary summaries; Argo Rollouts from community guides; the
+  GitHub October 2018 and Cloudflare July 2019 and November 2025
+  postmortems via secondary summaries (their original pages would not
+  load); the Prime Day 2018 cost as an unconfirmed analyst estimate;
+  the PgBouncer prepared-statement version detail via a 2026 guide
+  summarising the release notes. No benchmark in `database-design`
+  was run — every example EXPLAIN output is illustrative.
+
 ## 0.11.0 — 2026-12-04
 
 New skill: `system-design-fundamentals`, the 24th skill. It covers the

@@ -35,6 +35,13 @@ SKILLS=(
   product-ai-architecture
   real-world-testing
   ship-and-signal
+  deterministic-agent-harness
+  system-design-fundamentals
+  data-pipelines
+  safe-deployment
+  load-testing
+  incident-response
+  database-design
 )
 
 echo "afel6-ai-engineering-skills — installer"

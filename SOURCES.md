@@ -186,13 +186,16 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   skill — not independently verified** — no arXiv ID is quoted.
 - **Google SRE Book and Workbook (sre.google)** — chapters Handling
   Overload, Addressing Cascading Failures, Managing Critical State,
-  Monitoring Distributed Systems, and Service-Level Objectives, plus the
-  Workbook chapters Alerting on SLOs and Implementing SLOs. The source for
-  the load-balancing capacity and queue examples, the cascading-failure
+  Monitoring Distributed Systems, Managing Incidents, Postmortem
+  Culture, and Service-Level Objectives, plus the Workbook chapters
+  Alerting on SLOs and Implementing SLOs. The source for the
+  load-balancing capacity and queue examples, the cascading-failure
   and retry-budget math, the CAP and critical-state warnings, the four
-  golden signals, and the SLI, SLO, error-budget, and burn-rate numbers.
-  Cited in: `system-design-fundamentals`. Status: **no link given in the
-  skill**.
+  golden signals, and the SLI, SLO, error-budget, and burn-rate numbers,
+  and for the incident lifecycle, command roles and explicit handoff,
+  the blameless postmortem triggers and review criteria, and the Wheel
+  of Misfortune practice. Cited in: `system-design-fundamentals`,
+  `incident-response`. Status: **no link given in the skill**.
 - **AWS documentation** — Network Load Balancer health checks and
   Application Load Balancer limits; CloudFront expiration and managed
   cache policies; SQS visibility timeout and quotas; RDS Multi-AZ DB
@@ -212,15 +215,24 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   per-endpoint limits, and the idempotency-key retention and replay
   behaviour. Cited in: `system-design-fundamentals`. Status: **no link
   given in the skill**.
-- **PostgreSQL documentation** — indexes introduction and types, and
-  building indexes concurrently. The source for the B-tree, Hash, GIN,
-  and BRIN operator coverage and the write-blocking build warning.
-  Cited in: `system-design-fundamentals`. Status: **no link given in the
-  skill**.
-- **Kubernetes HorizontalPodAutoscaler docs** — the source for the
-  control-loop interval, the replica formula, the tolerance, and the
-  downscale stabilisation and readiness windows. Cited in:
-  `system-design-fundamentals`. Status: **no link given in the skill**.
+- **PostgreSQL documentation** — indexes introduction and types,
+  building indexes concurrently, transaction isolation, using EXPLAIN,
+  row-level security, data types and date and time types, runtime
+  configuration defaults, and the ALTER TABLE lock table. The source
+  for the B-tree, Hash, GIN, and BRIN operator coverage, the
+  write-blocking build warning, the isolation anomaly table, the
+  planner cost defaults, the timestamptz rules, the pool and timeout
+  defaults, and the concurrent-build and enum restrictions. Cited in:
+  `system-design-fundamentals`, `database-design`. Status: **no link
+  given in the skill**.
+- **Kubernetes HorizontalPodAutoscaler and Deployment docs** — the
+  source for the control-loop interval, the replica formula, the
+  tolerance, and the downscale stabilisation and readiness windows,
+  and for the RollingUpdate defaults (maxSurge and maxUnavailable
+  25%), revisionHistoryLimit 10, progressDeadlineSeconds 600 seconds,
+  and rollback as a new revision. Cited in:
+  `system-design-fundamentals`, `safe-deployment`. Status: **no link
+  given in the skill**.
 - **Discord engineering blog** — How Discord Stores Trillions of Messages
   and How Discord Scaled Elixir to 5,000,000 Concurrent Users. The source
   for the partition-key and hot-partition numbers, the node migrations,
@@ -249,6 +261,128 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   pillars, logs, metrics, and traces, and the observability definition.
   Cited in: `system-design-fundamentals`. Status: **no link given in the
   skill**.
+- **dbt documentation (docs.getdbt.com)** — incremental models and the
+  merge strategy with `unique_key`, `on_schema_change` values, the four
+  generic data tests (`unique`, `not_null`, `accepted_values`,
+  `relationships`), enforced model contracts, and model versions. The
+  source for the idempotent-load and schema-evolution rules. Cited in:
+  `data-pipelines`. Status: **no link given in the skill**.
+- **Airflow defaults and backfill behaviour, as restated in the
+  Astronomer rerunning guide** — task retries default 0, `retry_delay`
+  300 seconds, `max_task_retry_delay` 86,400 seconds, catchup defaults
+  true, the `airflow dags backfill` CLI, and a retry repeating the whole
+  task instance. Cited in: `data-pipelines`. Status: **as cited in the
+  skill — not independently verified** — via the Astronomer guide, not
+  the Airflow configuration reference read in full.
+- **Great Expectations documentation (docs.greatexpectations.io)** —
+  Checkpoints as the primary means of validating data in production,
+  with Actions after validation. Cited in: `data-pipelines`. Status:
+  **no link given in the skill**.
+- **Delta Lake time travel, as summarised in Delta Lake tutorials, and
+  DVC** — `VERSION AS OF`, `TIMESTAMP AS OF`, `DESCRIBE HISTORY`,
+  `RESTORE`, and retention under VACUUM; DVC versions files through Git
+  content hashes. Cited in: `data-pipelines`. Status: **as cited in
+  the skill — not independently verified** — via tutorials summarising
+  the docs, not the Delta Lake docs read in full.
+- **Martin Fowler, Blue Green Deployment, and Parallel Change** — the
+  source for separating schema changes from application upgrades and
+  for the expand-and-contract phases. Cited in: `safe-deployment`,
+  `database-design`, `data-pipelines`. Status: **as cited in the
+  skill — not independently verified** — the Parallel Change phases are
+  cited via secondary summaries, not the original page.
+- **GitHub Actions environments documentation** — deployment protection
+  rules: at most 6 rules per environment, at most 6 required reviewers
+  of whom one approval suffices, wait timer 1 to 43,200 minutes, and
+  prevent self-review. Cited in: `safe-deployment`. Status: **no link
+  given in the skill**.
+- **Argo Rollouts guides** — canary steps (`setWeight`, `pause`,
+  `analysis`), failed analysis aborting to the stable version, and the
+  pod-ratio approximation without a traffic router. Cited in:
+  `safe-deployment`. Status: **as cited in the skill — not
+  independently verified** — community guides, not the official docs.
+- **LaunchDarkly documentation** — temporary versus permanent flags,
+  the stale definition, the 7-day launched rule, and the 30-day
+  minimum before code-removal recommendation. Cited in:
+  `safe-deployment`. Status: **no link given in the skill**.
+- **Flyway (Redgate) blue-green guide** — versioned migrations applied
+  exactly once with checksums in the schema history table, and the
+  expand step for a shared database. Cited in: `safe-deployment`.
+  Status: **as cited in the skill — not independently verified** — via
+  a secondary source that checked the Flyway docs, not read in the
+  Flyway docs themselves.
+- **PagerDuty severity classification page and incident response
+  practice** — the SEV-1 to SEV-5 definitions, the higher-level-when-
+  unsure rule, severity versus priority, and the "up to 40%" resolution-
+  time claim, which is PagerDuty's own claim. The first-notice (5
+  minutes), 20-minute update cadence, and postmortem review timing (3
+  calendar days SEV-1, 5 business days SEV-2) come from secondary
+  summaries of PagerDuty's docs. Cited in: `incident-response`.
+  Status: mixed — the severity page read directly; the cadence and
+  review-timing figures are second-hand, flagged in the skill.
+- **Atlassian incident handbook** — postmortems for severity 1 and 2
+  incidents, optional otherwise, and the SEV-1/SEV-2 major-incident
+  line. Cited in: `incident-response`. Status: **as cited in the
+  skill — not independently verified** — returned in search results
+  from Atlassian's own site, not read in full.
+- **GitHub October 2018 post-incident report, Cloudflare July 2019
+  outage report, and Cloudflare November 2025 outage report** — the
+  43-second split and 24h 11m degradation, the backtracking regex and
+  30+ minutes of 502s, and the duplicate-rows config file doubling to
+  about 3 hours of disruption. Cited in: `incident-response`. Status:
+  **as cited in the skill — not independently verified** — the original
+  blog pages would not load during research; all details come from
+  secondary summaries, flagged in the skill.
+- **Grafana k6 documentation** — test types and durations, open versus
+  closed workload models, the `dropped_iterations` metric, and the
+  threshold example `http_req_failed: ['rate<0.01']` with
+  `http_req_duration: ['p(99)<1000']`. Cited in: `load-testing`.
+  Status: **no link given in the skill**.
+- **Locust documentation** — `wait_time` with `between`,
+  `constant_throughput`, `constant_pacing`, and the warnings that wait
+  time applies after task execution and to tasks, not requests. Cited
+  in: `load-testing`. Status: **no link given in the skill**.
+- **Apache JMeter manual** — Thread Group controls, ramp-up arithmetic,
+  and the starting rule of ramp-up equal to thread count. Cited in:
+  `load-testing`. Status: **no link given in the skill** — the component
+  reference was cross-checked through search results.
+- **Artillery blog, load testing in production part II** — traffic
+  replay, synthetic traffic, and dark traffic, and the idempotence and
+  commutativity conditions for replay. Cited in: `load-testing`.
+  Status: **as cited in the skill — not independently verified** —
+  cross-checked via search results, not read in full.
+- **Amazon Prime Day 2018, CNBC's report on internal Amazon
+  documents** — the site failing within minutes of opening, the
+  scaled-down backup homepage, international traffic cut off, and the
+  Sable breakdown spreading to Prime, authentication and video. The
+  72 to 99 million dollar cost is an outside analyst estimate Amazon
+  never confirmed. Cited in: `load-testing`. Status: **as cited in
+  the skill — not independently verified** — via secondary summaries,
+  not Amazon's own account.
+- **HikariCP wiki, About Pool Sizing** — the pool-size formula
+  (connections = core count × 2 + effective spindle count), the
+  4-core + 1 disk = 9 worked example, and its own caveat that there
+  has been no analysis of how the formula holds on SSDs. Cited in:
+  `database-design`. Status: **no link given in the skill**.
+- **PgBouncer documentation** — the three pool modes (session,
+  transaction, statement) and what transaction mode breaks. The
+  prepared-statement version detail (support in 1.21, default in
+  1.24, max_prepared_statements 200) comes from a 2026 guide
+  summarising the release notes. Cited in: `database-design`. Status:
+  mixed — the docs read; the version detail not read in the release
+  notes in full, flagged in the skill.
+- **pganalyze engineering blog** — the expand-and-contract pattern and
+  zero-downtime migration practice. Cited in: `database-design`.
+  Status: **no link given in the skill**.
+- **PostgreSQL 11 release notes** — adding a column with a
+  non-volatile default without a table rewrite. Cited in:
+  `database-design`. Status: **no link given in the skill**.
+- **PostgreSQL wiki, Don't Do This** — the advice against timestamp
+  without time zone, alongside char(n) and money. Cited in:
+  `database-design`. Status: **no link given in the skill**.
+- **Use The Index, Luke** — the index and query-tuning background
+  behind the EXPLAIN section. Cited in: `database-design`. Status:
+  **no link given in the skill** — the planner costs and defaults
+  cited in the skill come from the PostgreSQL docs, not the book.
 
 ## Public repositories
 

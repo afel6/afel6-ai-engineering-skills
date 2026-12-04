@@ -65,6 +65,21 @@ each. As a guide, not a rule:
   load balancing, caching, replication, sharding, queues, idempotency,
   circuit breaking, and observability, with the trade-off and the failure
   mode for each.
+- It moves data into a store others trust: data-pipelines — ingestion,
+  cleaning, idempotent loads, schema evolution, backfills, data-quality
+  checks, dataset versioning, and the failure modes by their symptoms.
+- It must ship to production safely: safe-deployment — pipeline gates,
+  canary and blue-green rollouts with pre-registered thresholds,
+  rollbacks, feature flags, backward-compatible migrations, and deploy
+  freezes.
+- It must be proven under load: load-testing — realistic load, percentiles
+  instead of means, the actual breaking point, and what a passing test
+  does not prove.
+- It must survive the incident after launch: incident-response — severity
+  by user impact, command roles, comms without silence, mitigate first,
+  and blameless postmortems with owned action items.
+- It stores data in Postgres: database-design — schema, migrations,
+  EXPLAIN tuning, pooling, isolation levels, and safe denormalisation.
 - It is a whole app from a short idea: harness-design — plan it, build one
   feature per sprint, and let a separate evaluator check each sprint.
   Audit the harness itself with harness-anatomy, run a long task with

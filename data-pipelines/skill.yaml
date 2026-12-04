@@ -1,0 +1,5 @@
+name: "data-pipelines"
+title: "Data Pipelines"
+description: "Move data from a source into a store other people can trust: ingestion, cleaning, idempotent loads, schema evolution, backfills, data-quality checks, dataset versioning, pipeline failure modes and run observability, with the trade-off, the failure mode and a worked check for each."
+category: "Work and knowledge"
+include_in_prompt: true

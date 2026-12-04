@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Validate a deployment release record the way safe-deployment says to.
+
+This is the executable half of the safe-deployment skill: the skill says
+every production deploy writes a release record before it starts, naming
+the rollback plan, the pre-registered canary thresholds, the migration
+safety attestation and the flag inventory. This script checks that the
+record is complete and internally consistent, and fails the build when
+it is not.
+
+Usage:
+    python3 deploy-check.py /path/to/release.json
+    python3 deploy-check.py /path/to/release.json --strict
+    python3 deploy-check.py --self-test
+        # checks the skill's own example release record.
+
+Input format (one JSON object):
+    {"version": "1.4.2",
+     "rollback_plan": {"mechanism": "kubectl rollout undo",
+                       "target_revision": "42"},
+     "canary": {"steps": [1, 5, 25, 50],
+                "promote_error_rate": 0.002,
+                "rollback_error_rate": 0.005,
+                "min_requests_per_step": 30000,
+                "thresholds_registered_at": "2026-12-04T10:00:00Z",
+                "deploy_started_at": "2026-12-04T10:05:00Z"},
+     "migration": {"has_migration": true, "destructive": false,
+                   "backward_compatible": true,
+                   "same_release_as_dependent_code": false,
+                   "old_code_retired": false},
+     "flags": [{"key": "new-checkout", "type": "temporary",
+                "owner": "Raouf", "expires": "2027-01-31",
+                "kill_switch": true}],
+     "freeze": {"in_freeze": false, "exception": null}}
+
+The checks, DEP-01 to DEP-07:
+- DEP-01: the record is readable JSON, an object, not empty, with a version.
+- DEP-02: a rollback plan names a mechanism and a target revision.
+- DEP-03: canary thresholds are pre-registered: promote and rollback
+  error rates, a minimum sample per step, and a registration time that
+  is not after the deploy started.
+- DEP-04: the migration attestation is present and consistent: no
+  destructive migration in the same release as dependent code, and no
+  destructive migration while old code that reads the dropped shape
+  is still running.
+- DEP-05: the flag inventory is present, every flag has an owner, and
+  every temporary flag has an expiry date.
+- DEP-06: a deploy inside a freeze has a recorded exception with an
+  approver.
+- DEP-07: the summary of what was checked, so the JSON output carries it.
+
+Exit code 0 means no failing check; 1 means at least one check failed.
+With --strict, warnings also fail. Standard library only.
+
+A record that is empty, or that is missing a required section, fails
+instead of passing silently: no evidence cannot satisfy a release gate.
+The number of fields checked is printed beside every verdict, so a
+reader can see what the verdict rests on.
+
+What this script does NOT do: it does not prove the thresholds are the
+right numbers, the rollback will work, the migration is truly safe, or
+the flags are the right ones. It only checks that the record says what
+the skill requires it to say. A passing run means only that the
+implemented checks passed. The worked checks in safe-deployment/SKILL.md
+are what catch a record that passes and is still wrong.
+"""
+
+import argparse
+import json
+import os
+import sys
+from datetime import date, datetime
+
+CHECKS = {
+    "DEP-01": ("FAIL", "record unreadable, empty, or missing a version"),
+    "DEP-02": ("FAIL", "rollback plan missing or incomplete"),
+    "DEP-03": ("FAIL", "canary thresholds missing or registered too late"),
+    "DEP-04": ("FAIL", "migration attestation missing or unsafe"),
+    "DEP-05": ("FAIL", "flag inventory missing, or a flag without an owner or expiry"),
+    "DEP-06": ("FAIL", "deploy inside a freeze with no recorded exception"),
+    "DEP-07": ("PASS", "release record summary"),
+}
+
+# Fields the record must carry for the verdict to mean anything.
+REQUIRED_SECTIONS = ("version", "rollback_plan", "canary", "migration", "flags", "freeze")
+
+
+def parse_time(value):
+    """Parse an ISO 8601 timestamp. Returns a datetime or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def read_record(path):
+    """Read the release record. Returns (obj, problems).
+
+    obj is the parsed JSON object or None. problems is a list of
+    (line_no, message); line_no is 0 because a JSON file has no
+    per-field line the script can point at reliably.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as exc:
+        return None, [(0, f"cannot read file: {exc}")]
+    if not text.strip():
+        return None, [(0, "record is empty")]
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return None, [(0, f"not valid JSON: {exc}")]
+    if not isinstance(obj, dict):
+        return None, [(0, "record is not a JSON object")]
+    return obj, []
+
+
+def evaluate(obj, filename):
+    """Run the checks over a parsed record.
+
+    Returns (findings, summary). summary always carries n_checked, the
+    number of required fields the run looked at, so a caller can see
+    what the verdict rests on.
+    """
+    findings = []
+    checked = 0
+
+    def fail(check_id, message, evidence, remediation):
+        findings.append({
+            "id": check_id,
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": message,
+            "evidence": evidence,
+            "remediation": remediation,
+        })
+
+    def warn(check_id, message, evidence, remediation):
+        findings.append({
+            "id": check_id,
+            "severity": "WARN",
+            "file": filename,
+            "line": 0,
+            "message": message,
+            "evidence": evidence,
+            "remediation": remediation,
+        })
+
+    # DEP-01: the record exists, is an object, and names a version.
+    checked += 1
+    if not obj:
+        fail("DEP-01", "release record is empty",
+             "no fields present",
+             "Write the release record before the deploy starts: version, "
+             "rollback plan, canary thresholds, migration attestation, "
+             "flag inventory, freeze statement.")
+        return findings, {"n_checked": checked, "n_sections": 0}
+    if not obj.get("version"):
+        fail("DEP-01", "release record has no version",
+             f"fields present: {sorted(obj.keys())}",
+             "Name the version being deployed, for example the image tag "
+             "or the git commit, so the rollback target is unambiguous.")
+    for section in REQUIRED_SECTIONS[1:]:
+        checked += 1
+        if section not in obj:
+            fail("DEP-01", f"release record has no '{section}' section",
+                 f"fields present: {sorted(obj.keys())}",
+                 f"Add the '{section}' section to the record before the "
+                 "deploy starts. A missing section is not a passing check.")
+
+    # DEP-02: the rollback plan names a mechanism and a target.
+    plan = obj.get("rollback_plan")
+    if isinstance(plan, dict):
+        checked += 1
+        if not plan.get("mechanism"):
+            fail("DEP-02", "rollback plan names no mechanism",
+                 f"rollback_plan: {plan}",
+                 "Name the mechanism, for example kubectl rollout undo, "
+                 "a router flip back to blue, or a flag flip to the old value.")
+        checked += 1
+        if not plan.get("target_revision"):
+            fail("DEP-02", "rollback plan names no target revision",
+                 f"rollback_plan: {plan}",
+                 "Name the revision to roll back to, for example the "
+                 "previous ReplicaSet revision, so the rollback is one "
+                 "command, not a decision made during the incident.")
+
+    # DEP-03: canary thresholds are pre-registered, before the deploy.
+    canary = obj.get("canary")
+    if isinstance(canary, dict):
+        for field in ("promote_error_rate", "rollback_error_rate",
+                      "min_requests_per_step", "steps"):
+            checked += 1
+            if field not in canary:
+                fail("DEP-03", f"canary thresholds have no '{field}'",
+                     f"canary fields present: {sorted(canary.keys())}",
+                     "Pre-register the promotion threshold, the rollback "
+                     "threshold, the minimum sample per step and the step "
+                     "schedule before the deploy starts.")
+        registered = parse_time(canary.get("thresholds_registered_at"))
+        started = parse_time(canary.get("deploy_started_at"))
+        checked += 1
+        if registered is None:
+            fail("DEP-03", "canary thresholds have no registration time",
+                 "thresholds_registered_at is missing or not an ISO 8601 timestamp",
+                 "Record when the thresholds were registered, so a later "
+                 "reader can tell they were chosen before the metrics moved.")
+        elif started is not None and registered > started:
+            fail("DEP-03", "canary thresholds were registered after the deploy started",
+                 f"registered at {canary.get('thresholds_registered_at')}, "
+                 f"deploy started at {canary.get('deploy_started_at')}",
+                 "Choose the thresholds before the deploy starts and record "
+                 "them then. A threshold written after the metrics moved is "
+                 "a rationalisation, not a decision.")
+        checked += 1
+        steps = canary.get("steps")
+        if isinstance(steps, list) and steps and steps[-1] != 100:
+            warn("DEP-03", "canary step schedule does not end at 100 percent",
+                 f"steps: {steps}",
+                 "End the schedule at 100 percent, or record that the last "
+                 "step is a manual promotion, so the rollout has a defined end.")
+
+    # DEP-04: the migration attestation is present and consistent.
+    migration = obj.get("migration")
+    if isinstance(migration, dict):
+        checked += 1
+        if "has_migration" not in migration:
+            fail("DEP-04", "migration attestation does not say whether there is a migration",
+                 f"migration fields present: {sorted(migration.keys())}",
+                 "State has_migration explicitly, true or false, so a "
+                 "missing migration section cannot pass as no migration.")
+        elif migration.get("has_migration"):
+            checked += 1
+            if migration.get("destructive") and migration.get("same_release_as_dependent_code"):
+                fail("DEP-04", "destructive migration ships in the same release as dependent code",
+                     f"migration: {migration}",
+                     "Split the release: the expand ships first, the code "
+                     "ships second, and the contract ships third. A "
+                     "destructive change in the same release breaks every "
+                     "old instance still serving.")
+            checked += 1
+            if migration.get("destructive") and not migration.get("old_code_retired"):
+                fail("DEP-04", "destructive migration runs while old code that reads the dropped shape is still running",
+                     f"migration: {migration}",
+                     "Retire the old code first, confirm no instance reads "
+                     "the dropped column or table, and only then run the "
+                     "contract step.")
+            checked += 1
+            if migration.get("backward_compatible") is not True and not (
+                    migration.get("destructive") and migration.get("old_code_retired")):
+                fail("DEP-04", "migration is not backward compatible and is not a contract step after the old code retired",
+                     f"migration: {migration}",
+                     "Make the migration backward compatible so old and new "
+                     "code can run side by side, or record it as a contract "
+                     "step with old_code_retired true.")
+
+    # DEP-05: the flag inventory is present and every flag has an owner.
+    flags = obj.get("flags")
+    if isinstance(flags, list):
+        checked += 1
+        for flag in flags:
+            if not isinstance(flag, dict):
+                fail("DEP-05", "flag inventory entry is not an object",
+                     f"entry: {flag!r}",
+                     "Give every flag a key, a type, an owner, and an expiry "
+                     "date when it is temporary.")
+                continue
+            checked += 1
+            key = flag.get("key", "(no key)")
+            if not flag.get("owner"):
+                fail("DEP-05", f"flag {key!r} has no owner",
+                     f"flag: {flag}",
+                     "Give every flag an owner at creation, so someone is "
+                     "accountable for deciding when it has served its purpose.")
+            if not flag.get("type"):
+                warn("DEP-05", f"flag {key!r} has no type recorded",
+                     f"flag: {flag}",
+                     "Mark the flag temporary or permanent. A flag with no "
+                     "type is treated as temporary and gets an expiry date.")
+            if flag.get("type") == "temporary" and not flag.get("expires"):
+                fail("DEP-05", f"temporary flag {key!r} has no expiry date",
+                     f"flag: {flag}",
+                     "Give every temporary flag an expiry or review date at "
+                     "creation, and a removal ticket in the same backlog as "
+                     "the story that created it.")
+
+    # DEP-06: a deploy inside a freeze needs a recorded exception.
+    freeze = obj.get("freeze")
+    if isinstance(freeze, dict):
+        checked += 1
+        if freeze.get("in_freeze"):
+            exception = freeze.get("exception")
+            if not isinstance(exception, dict) or not exception.get("approver"):
+                fail("DEP-06", "deploy inside a freeze has no recorded exception with an approver",
+                     f"freeze: {freeze}",
+                     "Record the exception, the approver, the rollback plan "
+                     "and the watcher, or wait until the freeze lifts.")
+    elif "freeze" in obj:
+        warn("DEP-06", "freeze statement is not an object",
+             f"freeze: {freeze!r}",
+             "Record the freeze statement as an object with in_freeze and, "
+             "when true, an exception with an approver.")
+
+    # DEP-07: the summary, so the JSON output carries what was checked.
+    n_sections = sum(1 for s in REQUIRED_SECTIONS if s in obj)
+    summary = {"n_checked": checked, "n_sections": n_sections}
+    findings.append({
+        "id": "DEP-07",
+        "severity": "PASS",
+        "file": filename,
+        "line": 0,
+        "message": f"checked {checked} required fields across {n_sections} of "
+                   f"{len(REQUIRED_SECTIONS)} sections",
+        "evidence": f"version: {obj.get('version')}",
+        "remediation": "No action. Compare against the previous release record "
+                       "before claiming the release process improved.",
+    })
+    return findings, summary
+
+
+def load_waivers(path):
+    """Load a waiver file. Returns a list of waiver dicts.
+
+    Format: {"waivers": [{"id", "file", "reason", "owner", "expires"}]}.
+    A waiver without a parseable expiry date is invalid and skipped with
+    a warning on stderr — an exception with no expiry is not an exception.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"cannot read waivers file {path}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    waivers = []
+    for w in data.get("waivers", []):
+        try:
+            w["expires_date"] = date.fromisoformat(w["expires"])
+        except (KeyError, ValueError, TypeError):
+            print(
+                f"warning: skipping waiver without a valid expiry date: {w}",
+                file=sys.stderr,
+            )
+            continue
+        if "id" not in w or "file" not in w:
+            print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
+            continue
+        waivers.append(w)
+    return waivers
+
+
+def apply_waivers(findings, waivers):
+    """Mark findings covered by a live waiver as WAIVED.
+
+    A finding is waived when its check id matches and the waiver's file
+    string appears in the finding's file path, and today is on or before
+    the expiry date. An expired waiver leaves the finding active, with a
+    note that it expired.
+    """
+    today = date.today()
+    waived = 0
+    for f in findings:
+        for w in waivers:
+            if f["id"] != w["id"]:
+                continue
+            if w["file"] not in f["file"]:
+                continue
+            if today <= w["expires_date"]:
+                f["severity"] = "WAIVED"
+                f["message"] = f"{f['message']} (waived by {w.get('owner', 'unknown')} until {w['expires']}: {w.get('reason', '')})"
+                waived += 1
+            else:
+                f["message"] = f"{f['message']} (waiver expired {w['expires']})"
+            break
+    return waived
+
+
+def self_test():
+    """Check the skill's own example release record.
+
+    The skill's example record is a complete release: a rollback plan
+    with a mechanism and a target revision, canary thresholds registered
+    5 minutes before the deploy started, a non-destructive backward
+    compatible migration, one temporary flag with an owner and an expiry,
+    and no freeze. It must pass every check. A second record, identical
+    except that the thresholds were registered after the deploy started,
+    must fail DEP-03. Returns (findings, failed, warned).
+    """
+    findings = []
+
+    good = {
+        "version": "1.4.2",
+        "rollback_plan": {"mechanism": "kubectl rollout undo", "target_revision": "42"},
+        "canary": {"steps": [1, 5, 25, 50, 100],
+                   "promote_error_rate": 0.002,
+                   "rollback_error_rate": 0.005,
+                   "min_requests_per_step": 30000,
+                   "thresholds_registered_at": "2026-12-04T10:00:00Z",
+                   "deploy_started_at": "2026-12-04T10:05:00Z"},
+        "migration": {"has_migration": True, "destructive": False,
+                      "backward_compatible": True,
+                      "same_release_as_dependent_code": False,
+                      "old_code_retired": False},
+        "flags": [{"key": "new-checkout", "type": "temporary",
+                   "owner": "Raouf", "expires": "2027-01-31",
+                   "kill_switch": True}],
+        "freeze": {"in_freeze": False, "exception": None},
+    }
+    found, summary = evaluate(good, "self-test")
+    failed = sum(1 for f in found if f["severity"] == "FAIL")
+    if failed == 0 and summary["n_checked"] >= 10:
+        findings.append({
+            "id": "DEP-S1",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": f"the skill's example record passes every check ({summary['n_checked']} fields checked)",
+            "evidence": "version 1.4.2, thresholds registered 5 minutes before the deploy started",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "DEP-S1",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": f"the skill's example record should pass, but {failed} checks failed",
+            "evidence": "",
+            "remediation": "Fix the checks in this script, or fix the example record in the skill.",
+        })
+
+    late = json.loads(json.dumps(good))
+    late["canary"]["thresholds_registered_at"] = "2026-12-04T10:06:00Z"
+    found, _ = evaluate(late, "self-test")
+    if any(f["id"] == "DEP-03" and f["severity"] == "FAIL" for f in found):
+        findings.append({
+            "id": "DEP-S2",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "thresholds registered after the deploy started fail DEP-03",
+            "evidence": "registered 10:06, deploy started 10:05",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "DEP-S2",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "thresholds registered after the deploy started did not fail DEP-03",
+            "evidence": "",
+            "remediation": "Fix the DEP-03 time comparison in this script.",
+        })
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    return findings, failed, warned
+
+
+def print_text(findings, summary, scanned, unreadable):
+    order = {"FAIL": 0, "WARN": 1, "WAIVED": 2, "PASS": 3}
+    for f in sorted(findings, key=lambda x: (order[x["severity"]], x["id"], x["line"])):
+        loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
+        print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
+        if f["evidence"]:
+            print(f"        {f['evidence'][:200]}")
+    if summary is not None:
+        print(f"\nChecked {summary['n_checked']} required fields across "
+              f"{summary['n_sections']} of {len(REQUIRED_SECTIONS)} sections.")
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    waived = sum(1 for f in findings if f["severity"] == "WAIVED")
+    print(f"\nScanned {scanned} files ({unreadable} could not be read).")
+    print(f"{failed} failed, {warned} warnings, {waived} waived.")
+    print("Still needs a human: whether the thresholds are the right numbers,")
+    print("whether the rollback will work, whether the migration is truly safe,")
+    print("and whether the flags are the right ones — see safe-deployment/SKILL.md.")
+    print("A passing run means only that the implemented checks passed. It is not")
+    print("proof the release is safe.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Validate a deployment release record against the safe-deployment skill."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="release record JSON file, or a directory containing one .json file (default: current directory)")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--waivers", default=None, help="waiver file in the shared format (see scripts/waivers.example.json)")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's own example release record")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        findings, failed, warned = self_test()
+        if args.json:
+            print(json.dumps({"findings": findings, "failed": failed, "warnings": warned}, indent=2))
+        else:
+            print_text(findings, None, 0, 0)
+        return 1 if failed or (args.strict and warned) else 0
+
+    path = os.path.abspath(args.path)
+    if os.path.isdir(path):
+        candidates = sorted(f for f in os.listdir(path) if f.endswith(".json"))
+        if len(candidates) != 1:
+            print(f"expected exactly one .json file in {path}, found {len(candidates)}", file=sys.stderr)
+            return 2
+        record_path = os.path.join(path, candidates[0])
+    else:
+        record_path = path
+    if not os.path.exists(record_path):
+        print(f"no such file: {record_path}", file=sys.stderr)
+        return 2
+
+    filename = os.path.basename(record_path)
+    obj, read_problems = read_record(record_path)
+    findings = [
+        {
+            "id": "DEP-01",
+            "severity": "FAIL",
+            "file": filename,
+            "line": line_no,
+            "message": msg,
+            "evidence": "",
+            "remediation": "Fix the release record file so it is a readable JSON object.",
+        }
+        for line_no, msg in read_problems
+    ]
+    scanned = 1
+    unreadable = sum(1 for _, msg in read_problems if msg.startswith("cannot read file"))
+
+    if obj is not None:
+        more, summary = evaluate(obj, filename)
+        findings += more
+    else:
+        summary = {"n_checked": 0, "n_sections": 0}
+
+    waived = 0
+    if args.waivers:
+        waivers = load_waivers(args.waivers)
+        waived = apply_waivers(findings, waivers)
+
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+
+    if args.json:
+        print(json.dumps({
+            "root": record_path,
+            "scanned_files": scanned,
+            "unreadable_files": unreadable,
+            "failed": failed,
+            "warnings": warned,
+            "waived": waived,
+            "summary": summary,
+            "findings": findings,
+        }, indent=2))
+        return 1 if failed or (args.strict and warned) else 0
+
+    print_text(findings, summary, scanned, unreadable)
+    return 1 if failed or (args.strict and warned) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

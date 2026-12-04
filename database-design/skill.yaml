@@ -1,0 +1,5 @@
+name: "database-design"
+title: "Database Design"
+description: "Design Postgres schemas, migrations, queries, pools and transactions that survive production: normalisation versus denormalisation, keys and constraints, enums and JSONB, timestamptz, expand-and-contract migrations, reading EXPLAIN ANALYZE, pool sizing and PgBouncer modes, isolation levels and serialization retries, materialised views and counter caches, with a worked check for each."
+category: "Work and knowledge"
+include_in_prompt: true

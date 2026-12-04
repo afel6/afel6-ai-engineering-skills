@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+"""Scan SQL migration files against the unsafe patterns in the database-design skill.
+
+This is the executable half of the skill: the skill tells you what a safe
+migration looks like, this script tests whether the migration files actually
+do it. It checks the items that can be found by reading the SQL — the rest
+of the skill still needs the manual checks (deploy order, rollback tested,
+tested against production-sized data, and whether a DROP was genuinely
+preceded by a deprecation).
+
+Usage:
+    python3 db-check.py /path/to/your/migrations
+    python3 db-check.py /path/to/your/migrations --strict   # warnings also fail
+    python3 db-check.py /path/to/your/migrations --json     # machine-readable output
+    python3 db-check.py /path/to/your/migrations --no-evidence   # findings without excerpts
+    python3 db-check.py /path/to/your/migrations --waivers scripts/waivers.json
+    python3 db-check.py --self-test   # check the skill's own example migrations
+
+Exit code 0 means no failing check; 1 means at least one check failed.
+With --strict, any warning also fails the run, and so does any path the
+scan could not read. Standard library only.
+
+A finding is a signal to look, not a verdict: read the flagged line before
+you fix or waive it. To record a justified exception, put an ignore comment
+on the flagged line, for example:
+    -- db-check: ignore DB-02
+For a longer-lived exception, use a waiver file instead (see
+scripts/waivers.example.json):
+    {"waivers": [{"id": "DB-02", "file": "0001_init.sql",
+                  "reason": "initial schema, no live table to lock",
+                  "owner": "Raouf", "expires": "2027-01-31"}]}
+A finding is waived when its check id matches and the waiver's file string
+appears in the finding's file path, and today is on or before the expiry
+date. A waived finding is reported as WAIVED and does not fail the run. An
+expired waiver is reported normally, with a note that it expired — renew
+the waiver with a new expiry date or fix the finding.
+A passing scan means only that the implemented checks passed. It is not
+proof a migration is safe.
+
+Checks (IDs match the skill's sections):
+    DB-01  FAIL  DROP COLUMN / DROP TABLE (destructive drop)
+    DB-02  WARN  CREATE INDEX without CONCURRENTLY (locks out writes)
+    DB-03  FAIL  ALTER COLUMN TYPE change (rewrites the table under
+                  an ACCESS EXCLUSIVE lock)
+    DB-04  FAIL  ADD COLUMN NOT NULL without a DEFAULT (existing rows
+                  cannot satisfy it)
+    DB-05  WARN  CREATE INDEX CONCURRENTLY inside an explicit
+                  transaction block (it cannot run in one)
+    DB-06  WARN  ALTER TYPE ADD VALUE inside an explicit transaction
+                  block (it cannot run in one)
+    DB-07  WARN  migration file with DDL and no transaction wrapper
+    DB-08  WARN  ADD FOREIGN KEY without NOT VALID (validates the
+                  whole table under a lock)
+
+Known limits, stated plainly:
+    - DB-01 cannot tell whether a DROP was preceded by a deprecation in
+      an earlier release. It flags every destructive drop; confirm the
+      deprecation by hand, then waive or ignore it in writing.
+    - DB-02 flags plain CREATE INDEX in initial-schema migrations too,
+      where no live table exists to lock. Use an ignore comment or a
+      waiver for those files.
+    - DB-07 cannot tell whether the migration runner wraps migrations
+      in a transaction (most frameworks do). It flags files with no
+      explicit wrapper; confirm the runner's behaviour, then waive it.
+    - The statement splitter is deliberately simple: it understands
+      single-quoted strings, double-quoted identifiers and dollar-quoted
+      bodies, and strips line and block comments. SQL that hides a
+      keyword inside a comment or an exotic quoted literal can fool it.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+from datetime import date
+
+SQL_EXTS = {".sql"}
+SKIP_DIRS = {
+    "node_modules", ".git", ".venv", "venv", "__pycache__",
+    ".tox", ".pytest_cache", "coverage", ".next", "dist", "build",
+}
+
+CHECKS = {
+    "DB-01": ("FAIL", "destructive DROP COLUMN / DROP TABLE"),
+    "DB-02": ("WARN", "CREATE INDEX without CONCURRENTLY"),
+    "DB-03": ("FAIL", "ALTER COLUMN TYPE change rewrites the table"),
+    "DB-04": ("FAIL", "ADD COLUMN NOT NULL without a DEFAULT"),
+    "DB-05": ("WARN", "CREATE INDEX CONCURRENTLY inside a transaction block"),
+    "DB-06": ("WARN", "ALTER TYPE ADD VALUE inside a transaction block"),
+    "DB-07": ("WARN", "migration file with DDL and no transaction wrapper"),
+    "DB-08": ("WARN", "ADD FOREIGN KEY without NOT VALID"),
+}
+
+DDL_KEYWORDS = re.compile(
+    r"\b(CREATE|ALTER|DROP|TRUNCATE|COMMENT\s+ON)\b", re.IGNORECASE
+)
+
+
+def strip_comments(text):
+    """Remove -- line comments and /* */ block comments, keeping line numbers.
+
+    Comment characters are replaced with spaces so every surviving
+    character keeps its original line and column.
+    """
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text.startswith("--", i):
+            j = text.find("\n", i)
+            if j == -1:
+                out.append(" " * (n - i))
+                break
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j == -1:
+                out.append(" " * (n - i))
+                break
+            seg = text[i:j + 2]
+            out.append("".join("\n" if c == "\n" else " " for c in seg))
+            i = j + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def split_statements(text):
+    """Split cleaned SQL into (start_line, statement_text) pairs.
+
+    Semicolons inside single-quoted strings, double-quoted identifiers
+    and dollar-quoted bodies do not split. Line numbers are 1-based.
+    """
+    statements = []
+    buf = []
+    stmt_start_line = 1
+    line = 1
+    i = 0
+    n = len(text)
+    in_single = False
+    in_double = False
+    dollar_tag = None
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+        if dollar_tag is not None:
+            if text.startswith(dollar_tag, i):
+                buf.append(dollar_tag)
+                i += len(dollar_tag)
+                dollar_tag = None
+                continue
+            buf.append(c)
+            i += 1
+            continue
+        if in_single:
+            buf.append(c)
+            if c == "'":
+                if text.startswith("''", i):
+                    buf.append("'")
+                    i += 2
+                    continue
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            buf.append(c)
+            if c == '"':
+                if text.startswith('""', i):
+                    buf.append('"')
+                    i += 2
+                    continue
+                in_double = False
+            i += 1
+            continue
+        m = re.match(r"\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$", text[i:])
+        if m:
+            if not buf:
+                stmt_start_line = line
+            dollar_tag = m.group(0)
+            buf.append(dollar_tag)
+            i += len(dollar_tag)
+            continue
+        if c == "'":
+            if not buf:
+                stmt_start_line = line
+            in_single = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == '"':
+            if not buf:
+                stmt_start_line = line
+            in_double = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == ";":
+            buf.append(c)
+            stmt = "".join(buf).strip()
+            if stmt:
+                statements.append((stmt_start_line, stmt))
+            buf = []
+            stmt_start_line = line
+            i += 1
+            continue
+        if not buf and c in " \t\r\n":
+            # Leading whitespace is not part of the statement: skipping it
+            # keeps buf empty so the first real character sets the start line.
+            i += 1
+            continue
+        if not buf:
+            stmt_start_line = line
+        buf.append(c)
+        i += 1
+    stmt = "".join(buf).strip()
+    if stmt:
+        statements.append((stmt_start_line, stmt))
+    return statements
+
+
+def blank_literals(stmt):
+    """Blank the contents of single-quoted strings and double-quoted identifiers.
+
+    Keywords inside a string literal are data, not SQL: an INSERT of the
+    text 'never DROP TABLE users' must not trip the DROP check. Positions
+    are preserved (contents become spaces) so line numbers stay valid.
+    Dollar-quoted bodies are left intact: they contain real SQL.
+    """
+    out = []
+    i = 0
+    n = len(stmt)
+    while i < n:
+        c = stmt[i]
+        if c == "'":
+            out.append(c)
+            i += 1
+            while i < n:
+                if stmt[i] == "'":
+                    if stmt.startswith("''", i):
+                        out.append("  ")
+                        i += 2
+                        continue
+                    out.append("'")
+                    i += 1
+                    break
+                out.append(" " if stmt[i] != "\n" else "\n")
+                i += 1
+            continue
+        if c == '"':
+            out.append(c)
+            i += 1
+            while i < n:
+                if stmt[i] == '"':
+                    if stmt.startswith('""', i):
+                        out.append("  ")
+                        i += 2
+                        continue
+                    out.append('"')
+                    i += 1
+                    break
+                out.append(" " if stmt[i] != "\n" else "\n")
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def ignored(lines, line_no, check_id):
+    """True when the flagged line carries an ignore comment for this check."""
+    if 1 <= line_no <= len(lines):
+        return f"db-check: ignore {check_id}" in lines[line_no - 1]
+    return False
+
+
+def check_db01(line_no, stmt, lines):
+    findings = []
+    m = re.search(r"\bDROP\s+(COLUMN|TABLE)\b", stmt, re.IGNORECASE)
+    if m and not ignored(lines, line_no, "DB-01"):
+        what = m.group(1).lower()
+        findings.append((
+            "DB-01",
+            line_no,
+            f"destructive DROP {what.upper()} in a migration — confirm the column "
+            "or table was deprecated and unused in a prior release, and ship the "
+            "drop in a separate deploy after the old code is gone",
+            stmt.splitlines()[0].strip()[:160] if stmt else "",
+        ))
+    return findings
+
+
+def check_db02(line_no, stmt, lines):
+    findings = []
+    m = re.search(
+        r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY)",
+        stmt, re.IGNORECASE,
+    )
+    if m and "CONCURRENTLY" not in stmt.upper() and not ignored(lines, line_no, "DB-02"):
+        findings.append((
+            "DB-02",
+            line_no,
+            "CREATE INDEX without CONCURRENTLY locks out writes for the whole "
+            "build — use CREATE INDEX CONCURRENTLY, which takes two scans and "
+            "no write lock",
+            stmt.splitlines()[0].strip()[:160] if stmt else "",
+        ))
+    return findings
+
+
+def check_db03(line_no, stmt, lines):
+    findings = []
+    if re.search(
+        r"\bALTER\s+TABLE\b.*\bALTER\s+COLUMN\b.*\b(TYPE|SET\s+DATA\s+TYPE)\b",
+        stmt, re.IGNORECASE | re.DOTALL,
+    ) and not ignored(lines, line_no, "DB-03"):
+        findings.append((
+            "DB-03",
+            line_no,
+            "ALTER COLUMN TYPE rewrites the whole table under an ACCESS EXCLUSIVE "
+            "lock — use expand and contract instead: add the new column, "
+            "backfill, switch readers, drop the old one",
+            stmt.splitlines()[0].strip()[:160] if stmt else "",
+        ))
+    return findings
+
+
+def check_db04(line_no, stmt, lines):
+    findings = []
+    if re.search(r"\bADD\s+COLUMN\b", stmt, re.IGNORECASE):
+        if re.search(r"\bNOT\s+NULL\b", stmt, re.IGNORECASE) and not re.search(
+            r"\bDEFAULT\b", stmt, re.IGNORECASE
+        ) and not ignored(lines, line_no, "DB-04"):
+            findings.append((
+                "DB-04",
+                line_no,
+                "ADD COLUMN NOT NULL without a DEFAULT fails on existing rows — "
+                "add the column nullable with a default, backfill, then add the "
+                "NOT NULL constraint",
+                stmt.splitlines()[0].strip()[:160] if stmt else "",
+            ))
+    return findings
+
+
+def check_db05_db06(line_no, stmt, lines, has_begin):
+    findings = []
+    if not has_begin:
+        return findings
+    if re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", stmt, re.IGNORECASE):
+        if not ignored(lines, line_no, "DB-05"):
+            findings.append((
+                "DB-05",
+                line_no,
+                "CREATE INDEX CONCURRENTLY cannot run inside a transaction block — "
+                "split it into its own migration outside a transaction, or remove "
+                "the BEGIN wrapper",
+                stmt.splitlines()[0].strip()[:160] if stmt else "",
+            ))
+    if re.search(r"\bALTER\s+TYPE\b.*\bADD\s+VALUE\b", stmt, re.IGNORECASE | re.DOTALL):
+        if not ignored(lines, line_no, "DB-06"):
+            findings.append((
+                "DB-06",
+                line_no,
+                "ALTER TYPE ADD VALUE cannot run inside a transaction block — "
+                "split it into its own migration outside a transaction, or remove "
+                "the BEGIN wrapper",
+                stmt.splitlines()[0].strip()[:160] if stmt else "",
+            ))
+    return findings
+
+
+def check_db08(line_no, stmt, lines):
+    findings = []
+    if re.search(r"\bADD\b.*\bFOREIGN\s+KEY\b", stmt, re.IGNORECASE | re.DOTALL):
+        if "NOT VALID" not in stmt.upper() and not ignored(lines, line_no, "DB-08"):
+            findings.append((
+                "DB-08",
+                line_no,
+                "ADD FOREIGN KEY without NOT VALID validates the whole table under "
+                "a lock — add it as NOT VALID, then run VALIDATE CONSTRAINT "
+                "separately",
+                stmt.splitlines()[0].strip()[:160] if stmt else "",
+            ))
+    return findings
+
+
+STATEMENT_CHECKS = (
+    check_db01,
+    check_db02,
+    check_db03,
+    check_db04,
+    check_db08,
+)
+
+
+def scan_file(path, rel):
+    """Return (findings, has_ddl, has_begin, first_ddl_line) for one .sql file."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    lines = raw.splitlines()
+    cleaned = strip_comments(raw)
+    statements = split_statements(cleaned)
+    found = {cid: [] for cid in CHECKS}
+    has_ddl = False
+    first_ddl_line = 0
+    # First pass: an explicit transaction wrapper anywhere in the file
+    # applies to every statement in it, whatever the order.
+    has_begin = any(
+        re.match(r"\s*(BEGIN|START\s+TRANSACTION)\b", blank_literals(stmt), re.IGNORECASE)
+        for _, stmt in statements
+    )
+    for line_no, stmt in statements:
+        code = blank_literals(stmt)
+        if DDL_KEYWORDS.search(code):
+            if not has_ddl:
+                has_ddl = True
+                first_ddl_line = line_no
+        for fn in STATEMENT_CHECKS:
+            for cid, f_line, msg, snippet in fn(line_no, code, lines):
+                found[cid].append((rel, f_line, msg, snippet))
+        for cid, f_line, msg, snippet in check_db05_db06(line_no, code, lines, has_begin):
+            found[cid].append((rel, f_line, msg, snippet))
+    if has_ddl and not has_begin and not ignored(lines, first_ddl_line, "DB-07"):
+        # A file that must run outside a transaction by design, such as one
+        # holding only a CREATE INDEX CONCURRENTLY, is exempt: flagging it
+        # for having no wrapper would push the reader toward adding a BEGIN
+        # that DB-05 then flags.
+        must_run_outside_tx = any(
+            re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", blank_literals(stmt), re.IGNORECASE)
+            or re.search(r"\bALTER\s+TYPE\b.*\bADD\s+VALUE\b", blank_literals(stmt), re.IGNORECASE | re.DOTALL)
+            for _, stmt in statements
+        )
+        if not must_run_outside_tx:
+            found["DB-07"].append((
+                rel,
+                first_ddl_line,
+                "migration file contains DDL and no transaction wrapper — confirm the "
+                "migration runner wraps migrations in a transaction, or add BEGIN and "
+                "COMMIT, so a failure rolls the whole migration back",
+                lines[first_ddl_line - 1].strip()[:160] if lines else "",
+            ))
+    return found, has_ddl, has_begin
+
+
+def walk_sql(root, traversal_errors):
+    """Yield .sql files, skipping vendored dirs, recording traversal gaps."""
+    root_real = os.path.realpath(root)
+
+    def on_error(exc):
+        traversal_errors.setdefault(
+            os.path.relpath(getattr(exc, "filename", root), root), str(exc)
+        )
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
+        flagged_dirs = set()
+        flagged_files = set()
+        for entry in list(dirnames) + list(filenames):
+            full = os.path.join(dirpath, entry)
+            if os.path.islink(full):
+                target = os.path.realpath(full)
+                if not os.path.exists(full):
+                    reason = "symlinked path excluded from the scan (dangling link — target does not exist)"
+                elif not (
+                    target == root_real or target.startswith(root_real + os.sep)
+                ):
+                    reason = "symlinked path excluded from the scan (target outside the scanned tree)"
+                else:
+                    continue
+                traversal_errors.setdefault(os.path.relpath(full, root), reason)
+                if entry in dirnames:
+                    flagged_dirs.add(entry)
+                else:
+                    flagged_files.add(entry)
+        dirnames[:] = [d for d in dirnames if d not in flagged_dirs and d not in SKIP_DIRS]
+        filenames[:] = [f for f in filenames if f not in flagged_files]
+        for name in filenames:
+            if os.path.splitext(name)[1].lower() in SQL_EXTS:
+                yield os.path.join(dirpath, name)
+
+
+def load_waivers(path):
+    """Load a waiver file. Returns a list of waiver dicts."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"cannot read waivers file {path}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    waivers = []
+    for w in data.get("waivers", []):
+        try:
+            w["expires_date"] = date.fromisoformat(w["expires"])
+        except (KeyError, ValueError, TypeError):
+            print(
+                f"warning: skipping waiver without a valid expiry date: {w}",
+                file=sys.stderr,
+            )
+            continue
+        if "id" not in w or "file" not in w:
+            print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
+            continue
+        waivers.append(w)
+    return waivers
+
+
+def apply_waivers(found, waivers):
+    """Split findings into active, waived and expired-waiver notes."""
+    today = date.today()
+    active = {cid: [] for cid in found}
+    waived = []
+    expired = []
+    for cid, items in found.items():
+        for rel, line_no, msg, snippet in items:
+            match = None
+            for w in waivers:
+                if w["id"] == cid and w["file"] in rel:
+                    match = w
+                    break
+            if match is None:
+                active[cid].append((rel, line_no, msg, snippet))
+            elif today <= match["expires_date"]:
+                waived.append((cid, rel, line_no, msg, snippet, match))
+            else:
+                expired.append((cid, rel, line_no, match))
+                active[cid].append((rel, line_no, msg, snippet))
+    return active, waived, expired
+
+
+def self_test():
+    """Check the skill's own example migrations.
+
+    A safe migration (an additive nullable column inside a transaction)
+    must produce no findings. An unsafe migration (a DROP COLUMN and a
+    plain CREATE INDEX with no transaction wrapper) must fail DB-01.
+    Returns (findings, failed, warned).
+    """
+    import tempfile
+
+    findings = []
+    safe = "BEGIN;\nALTER TABLE orders ADD COLUMN notes text;\nCOMMIT;\n"
+    unsafe = ("ALTER TABLE orders DROP COLUMN legacy_code;\n"
+              "CREATE INDEX idx_orders_email ON orders (email);\n")
+    with tempfile.TemporaryDirectory() as root:
+        safe_path = os.path.join(root, "0001_safe.sql")
+        unsafe_path = os.path.join(root, "0002_unsafe.sql")
+        with open(safe_path, "w") as f:
+            f.write(safe)
+        with open(unsafe_path, "w") as f:
+            f.write(unsafe)
+        safe_found, _, _ = scan_file(safe_path, "0001_safe.sql")
+        unsafe_found, _, _ = scan_file(unsafe_path, "0002_unsafe.sql")
+    safe_n = sum(len(v) for v in safe_found.values())
+    if safe_n == 0:
+        findings.append({
+            "id": "DB-S1",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "the skill's safe example migration produces no findings",
+            "evidence": "BEGIN, ADD COLUMN notes text, COMMIT",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "DB-S1",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": f"the skill's safe example migration should be clean, but produced {safe_n} findings",
+            "evidence": "",
+            "remediation": "Fix the checks in this script, or fix the example migration in the skill.",
+        })
+    if unsafe_found.get("DB-01"):
+        findings.append({
+            "id": "DB-S2",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "the unsafe example migration fails DB-01 (DROP COLUMN)",
+            "evidence": "ALTER TABLE orders DROP COLUMN legacy_code",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "DB-S2",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "the unsafe example migration did not fail DB-01",
+            "evidence": "",
+            "remediation": "Fix the DB-01 check in this script.",
+        })
+    failed = sum(1 for f in findings if f["severity"] == "FAIL")
+    warned = sum(1 for f in findings if f["severity"] == "WARN")
+    return findings, failed, warned
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Scan SQL migration files against the unsafe patterns in the database-design skill."
+    )
+    parser.add_argument("path", nargs="?", default=".", help="directory of .sql migrations, or a single .sql file (default: current directory)")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--no-evidence", action="store_true", help="omit evidence excerpts from text and JSON output")
+    parser.add_argument("--waivers", metavar="FILE", default=None, help="JSON waiver file (see scripts/waivers.example.json)")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's own example migrations")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        findings, failed, warned = self_test()
+        if args.json:
+            print(json.dumps({"findings": findings, "failed": failed, "warnings": warned}, indent=2))
+        else:
+            for f in findings:
+                loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
+                print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
+                if f["evidence"]:
+                    print(f"        {f['evidence'][:200]}")
+        return 1 if failed or (args.strict and warned) else 0
+
+    root = os.path.abspath(args.path)
+    if os.path.isfile(root) and root.endswith(".sql"):
+        files = [root]
+        scan_root = os.path.dirname(root) or "."
+    elif os.path.isdir(root):
+        files = None
+        scan_root = root
+    else:
+        print(f"not a directory or .sql file: {root}", file=sys.stderr)
+        return 2
+
+    found = {cid: [] for cid in CHECKS}
+    scanned = 0
+    unreadable_paths = set()
+    traversal_errors = {}
+    if files is None:
+        files = list(walk_sql(scan_root, traversal_errors))
+    for path in files:
+        rel = os.path.relpath(path, scan_root)
+        result = scan_file(path, rel)
+        if result is None:
+            unreadable_paths.add(rel)
+            continue
+        scanned += 1
+        file_found, _, _ = result
+        for cid, items in file_found.items():
+            found[cid].extend(items)
+    unreadable_paths.update(traversal_errors)
+    unreadable = len(unreadable_paths)
+
+    waivers = load_waivers(args.waivers) if args.waivers else []
+    found, waived, expired = apply_waivers(found, waivers)
+    expired_keys = {(cid, rel, line_no): w for cid, rel, line_no, w in expired}
+
+    failed = sum(len(found[cid]) for cid, (sev, _) in CHECKS.items() if sev == "FAIL")
+    warned = sum(len(found[cid]) for cid, (sev, _) in CHECKS.items() if sev == "WARN")
+
+    if args.json:
+        findings = []
+        for cid in sorted(CHECKS):
+            for rel, line_no, msg, snippet in found[cid]:
+                message, _, remediation = msg.partition(" — ")
+                entry = {
+                    "id": cid,
+                    "severity": CHECKS[cid][0],
+                    "file": rel,
+                    "line": line_no,
+                    "message": message,
+                    "evidence": "" if args.no_evidence else snippet,
+                    "remediation": remediation,
+                }
+                w = expired_keys.get((cid, rel, line_no))
+                if w is not None:
+                    entry["waiver"] = {
+                        "status": "expired",
+                        "expires": w["expires"],
+                        "owner": w.get("owner", ""),
+                        "reason": w.get("reason", ""),
+                    }
+                findings.append(entry)
+        for cid, rel, line_no, msg, snippet, w in waived:
+            message, _, remediation = msg.partition(" — ")
+            findings.append({
+                "id": cid,
+                "severity": "WAIVED",
+                "file": rel,
+                "line": line_no,
+                "message": message,
+                "evidence": "" if args.no_evidence else snippet,
+                "remediation": remediation,
+                "waiver": {
+                    "status": "waived",
+                    "expires": w["expires"],
+                    "owner": w.get("owner", ""),
+                    "reason": w.get("reason", ""),
+                },
+            })
+        out = {
+            "root": root,
+            "scanned_files": scanned,
+            "unreadable_files": unreadable,
+            "unreadable_paths": sorted(unreadable_paths),
+            "failed": failed,
+            "warnings": warned,
+            "waived": len(waived),
+            "expired_waivers": len(expired),
+            "findings": findings,
+        }
+        print(json.dumps(out, indent=2))
+        return 1 if failed or (args.strict and warned) or (args.strict and unreadable) else 0
+
+    print(f"database-design migration scan — {root}\n")
+    for cid in sorted(CHECKS):
+        severity, title = CHECKS[cid]
+        items = found[cid]
+        if not items:
+            print(f"PASS  {cid}  {title}")
+            continue
+        for rel, line_no, msg, snippet in items:
+            loc = f"{rel}:{line_no}" if line_no else rel
+            print(f"{severity}  {cid}  {loc}  {msg}")
+            if snippet and not args.no_evidence:
+                print(f"        {snippet[:160]}")
+            w = expired_keys.get((cid, rel, line_no))
+            if w is not None:
+                print(f"        waiver expired {w['expires']} (owner: {w.get('owner', '')}) — renew it or fix the finding")
+
+    if waived:
+        print("\nWaived findings:")
+        for cid, rel, line_no, msg, snippet, w in waived:
+            loc = f"{rel}:{line_no}" if line_no else rel
+            print(f"WAIVED  {cid}  {loc}  {msg} (waived until {w['expires']}, owner: {w.get('owner', '')})")
+
+    print(f"\nScanned {scanned} files ({unreadable} path(s) could not be read).")
+    summary = f"{failed} failed, {warned} warnings"
+    if waived:
+        summary += f", {len(waived)} waived"
+    print(summary + ".")
+    if unreadable:
+        print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
+        shown = sorted(unreadable_paths)[:5]
+        print("Unreadable: " + ", ".join(shown) + (" ..." if len(unreadable_paths) > 5 else ""))
+    if args.strict and unreadable:
+        print(f"WITHHELD — the release verdict is withheld: {unreadable} path(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
+    print("Not checked here (needs a human): deploy order, whether a DROP was")
+    print("preceded by a deprecation, whether the rollback was tested, whether the")
+    print("migration was tested against production-sized data — see database-design/SKILL.md.")
+    if failed or (args.strict and warned) or (args.strict and unreadable):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
