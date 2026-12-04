@@ -9,7 +9,7 @@ The lists below come from Aidan Murphy's videos and Walaa's videos. The videos l
 These eight close most of the gap between a vibecoder and a senior dev, from Aidan Murphy's "vibecoder vs senior dev, ep. 1: security". They are rules, not copy-and-paste prompts — only the last one is a literal command.
 
 - Put API keys in a server-side environment variable, with the .env file gitignored. Keys in frontend code or frontend env vars are public — the Vite docs say so, as cited in the video. Never prefix a server secret with NEXT_PUBLIC_ or VITE_ — that prefix bakes the variable into the frontend build, which is exactly how AI agents leak server secrets to the browser.
-- Check every package on npm before you install it. The AI invents package names — about 6 percent of them, 6.1 percent as shown on screen, citing an arXiv 2026 study — and a hallucinated name can be a malicious package.
+- Check every package on npm before you install it. The AI invents package names — about 6 percent of them, 6.1 percent [UNVERIFIED — secondary source] as shown on screen, citing an arXiv 2026 study — and a hallucinated name can be a malicious package.
 - Keep the default permission prompts on, and use bypass mode only inside a container or a virtual machine. That is what the Claude Code docs say, as cited in the video.
 - Put row-level security on every table, and test it from a second account. Testing as yourself proves nothing — you are the owner.
 - Never roll your own auth. Use a proven provider, such as Supabase Auth or Clerk.
@@ -30,7 +30,7 @@ From Walaa's video about AI-built login systems.
 
 ## The 20 ways someone gets into a vibecoded app
 
-From Aidan Murphy's video of the same name. One script wiped about 4,000 open databases, and AI-written code had security flaws in 45 percent of Veracode's tests — both figures are as claimed in the video's caption, not measured here. Check the app for all twenty, and fix or waive each one in writing.
+From Aidan Murphy's video of the same name. One script wiped about 4,000 [UNVERIFIED — secondary source] open databases, and AI-written code had security flaws in 45 percent [UNVERIFIED — secondary source] of Veracode's tests — both figures are as claimed in the video's caption, not measured here. Check the app for all twenty, and fix or waive each one in writing.
 
 - Next.js header login skip — someone skips your login with one header. Never trust a header for auth; verify the session server-side on every request.
 - Exposed .git folder — someone downloads your whole .git folder. Block .git in the web server config, and never deploy the repository directory itself.
@@ -57,7 +57,7 @@ From Aidan Murphy's video of the same name. One script wiped about 4,000 open da
 
 From Aidan Murphy's video of the same name. Apart from Google Cloud on the first item and Spotify on the last, the video does not map a named company to each attack — do not claim it does. Okta and GitLab are named only in the caption, in general, with no attack attached to them.
 
-- HTTP/2 Rapid Reset — it knocks you offline. Google Cloud stopped one at 398 million requests a second in October 2023, as shown in the video. Keep your server and proxy patched, rate-limit streams, and put a CDN or web application firewall in front.
+- HTTP/2 Rapid Reset — it knocks you offline. Google Cloud stopped one at 398 million requests a second [UNVERIFIED — secondary source] in October 2023, as shown in the video. Keep your server and proxy patched, rate-limit streams, and put a CDN or web application firewall in front.
 - 52-character username — someone logs in with a 52-character username. Enforce length and format rules server-side, and test boundary inputs.
 - SAML bypass — someone forges your SAML login. Validate signatures, check audience and issuer strictly, and test with tampered assertions.
 - nOAuth email spoof — someone spoofs your Microsoft login email. Verify the email claim comes from the trusted identity provider and matches the account; never trust an unverified email attribute.
@@ -82,16 +82,16 @@ From Aidan Murphy's video of the same name. Apart from Google Cloud on the first
 
 From Aidan Murphy's video of the same name. Each item gives the risk, the law, and a real case with the amount, exactly as shown on the video's cards. These are the video's claims, not independently verified here.
 
-- Face recognition without consent in Illinois — up to $5,000 per person. Facebook settled for $650 million, Illinois BIPA, 2021.
-- Voice AI that records when nobody asks — up to $10,000 per person. Apple settled for $95 million over Siri, Wiretap Act.
-- Face scans without consent in Texas — up to $25,000 per violation. Meta settled for $1.4 billion, Texas CUBI, Texas Attorney General, 2024.
-- Kids' data training your AI — up to $53,000 per violation. Weight Watchers paid $1.5 million, COPPA, FTC, 2022, and had to delete the algorithms.
-- Keeping kids' voice recordings after they hit delete — up to $53,000 per violation. Amazon paid $25 million over Alexa, COPPA, FTC and DOJ, 2023.
-- Your AI says it is a lawyer — $193,000. DoNotPay paid $193,000, FTC Act, FTC order, 2025.
-- Training on user uploads without asking — $5.8 million, and you delete your AI. Ring paid $5.8 million, FTC Act, FTC, 2023, and the models were deleted.
-- AI app that promises users cash they never get — $17 million. Cleo AI paid $17 million, FTC Act and ROSCA, FTC, 2025.
-- Scraping faces off the internet in Europe — up to 4 percent of global revenue. Clearview AI was fined 30.5 million euros, GDPR, Dutch data protection authority, 2024.
-- Training your AI on pirated books — up to $150,000 per book. Anthropic settled for $1.5 billion, Copyright Act, 2026.
+- Face recognition without consent in Illinois — up to $5,000 per person. Facebook settled for $650 million [UNVERIFIED — secondary source], Illinois BIPA, 2021.
+- Voice AI that records when nobody asks — up to $10,000 per person. Apple settled for $95 million [UNVERIFIED — secondary source] over Siri, Wiretap Act.
+- Face scans without consent in Texas — up to $25,000 per violation. Meta settled for $1.4 billion [UNVERIFIED — secondary source], Texas CUBI, Texas Attorney General, 2024.
+- Kids' data training your AI — up to $53,000 per violation. Weight Watchers paid $1.5 million [UNVERIFIED — secondary source], COPPA, FTC, 2022, and had to delete the algorithms.
+- Keeping kids' voice recordings after they hit delete — up to $53,000 per violation. Amazon paid $25 million [UNVERIFIED — secondary source] over Alexa, COPPA, FTC and DOJ, 2023.
+- Your AI says it is a lawyer — $193,000 [UNVERIFIED — secondary source]. DoNotPay paid $193,000, FTC Act, FTC order, 2025.
+- Training on user uploads without asking — $5.8 million, and you delete your AI. Ring paid $5.8 million [UNVERIFIED — secondary source], FTC Act, FTC, 2023, and the models were deleted.
+- AI app that promises users cash they never get — $17 million. Cleo AI paid $17 million [UNVERIFIED — secondary source], FTC Act and ROSCA, FTC, 2025.
+- Scraping faces off the internet in Europe — up to 4 percent of global revenue. Clearview AI was fined 30.5 million euros [UNVERIFIED — secondary source], GDPR, Dutch data protection authority, 2024.
+- Training your AI on pirated books — up to $150,000 per book. Anthropic settled for $1.5 billion [UNVERIFIED — secondary source], Copyright Act, 2026.
 
 What to do about them: get consent before you collect biometrics, voice recordings or kids' data. Never train on user uploads without asking. Never let the AI claim a professional role it does not hold. Never promise money the user will not get. Check the licence of every dataset you train on. And this is not legal advice — ask a lawyer before you ship a product that touches biometrics, children, or training data.
 

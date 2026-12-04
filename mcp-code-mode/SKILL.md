@@ -2,7 +2,7 @@
 
 Use this skill whenever the user connects an agent to MCP servers with many tools, or whenever tool schemas and tool outputs start eating the context window. It turns tools into code the agent opens on demand, filters outputs before they reach the model, and keeps private data and secrets out of the prompt. It covers tool files, on demand loading, filtering in code, loops in code, privacy by token, reusable skills, and a typed sandbox.
 
-The worked example running through this skill comes from Anthropic's engineering post on MCP tools run as code. The note says a standard client pushes every tool schema into context, so an agent connected to hundreds of tools burns 150,000 tokens before it even reads the task. In Anthropic's published example, context shrank from 150,000 to 2,000 tokens, which the note reports as 98.7% less in time and cost. Those numbers are the example, not a promise for every setup. Copy the method, not the numbers.
+The worked example running through this skill comes from Anthropic's engineering post on MCP tools run as code. The note says a standard client pushes every tool schema into context, so an agent connected to hundreds of tools burns 150,000 tokens [UNVERIFIED — secondary source] before it even reads the task. In Anthropic's published example, context shrank from 150,000 [UNVERIFIED — secondary source] to 2,000 tokens [UNVERIFIED — secondary source], which the note reports as 98.7% [UNVERIFIED — secondary source] less in time and cost. Those numbers are the example, not a promise for every setup. Copy the method, not the numbers.
 
 ## Turn tools into files
 

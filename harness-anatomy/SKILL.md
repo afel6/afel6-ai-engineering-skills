@@ -54,6 +54,7 @@ The source for this skill is a paper called "Harness Engineering: Anatomy, Archi
 - Note that even first-party frameworks go unused. The paper reports that Gemini CLI uses neither of Google's own frameworks.
 - Expect deterministic retrieval, not vector search for code. The paper reports that no system retrieves code with vector embeddings, and that the field runs on hand-rolled async loops and deterministic retrieval with ripgrep, tree-sitter and glob.
 - Compare extension standards by counting systems. The paper reports that SKILL.md skills lead MCP in context files, in 9 of 11 systems against 8 of 11, with ACP in 6 systems.
+- Read that 9 of 11 count as a count of the eleven production coding harnesses the paper studies, not of application repos in general, so do not quote it as a share of all repos.
 - Check harness hosting when one harness runs another. The paper reports that harness hosting appeared in six systems, with OpenHands running Claude Code, Codex or Gemini CLI as interchangeable backends.
 - Treat every figure in this section as the paper's report on the code it studied, not as a measurement of any system the user builds.
 

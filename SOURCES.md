@@ -531,22 +531,8 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   read in the primary source, December 2026. Note: the post ships a
   Google profile but does not publish what changed; no Google deltas are
   recorded.
-- **OpenTelemetry GenAI semantic conventions
-  (open-telemetry/semantic-conventions-genai repository)** — the client
-  inference, retrieval, tool execution, agent and events documents: span
-  names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool,
-  invoke_agent, invoke_workflow), the gen_ai.* attribute table including
-  opt-in content attributes, and the standard metrics; Development
-  status. Attribute registry:
-  https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/
-  Cited in: `product-ai-architecture`, `otel-genai-tracing`,
-  `agent-production`. Status: **verified** — read in the repository,
-  December 2026. Note: every GenAI name is Development status; the
-  released v1.41.0 client metric names gen_ai.client.token.usage and
-  gen_ai.client.operation.duration were renamed on the repository's main
-  branch after release; the old attribute names gen_ai.system,
-  gen_ai.usage.prompt_tokens and gen_ai.usage.completion_tokens are
-  deprecated.
+- **OpenTelemetry GenAI semantic conventions v0.1.0 (open-telemetry/semantic-conventions-genai repository, release v0.1.0, 21 November 2026)** — the client inference, retrieval, tool execution, agent and metrics documents: span names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool, invoke_agent), the gen_ai.* attribute table including opt-in content attributes, and the standard metrics; Development status. The v0.1.0 release notes list the breaking changes since v1.41.0: gen_ai.usage.cache_creation.input_tokens renamed to gen_ai.usage.cache_write.input_tokens; gen_ai.client.token.usage histogram and gen_ai.token.type replaced by the gen_ai.client.inference.usage.* counters and gen_ai.client.inference.operation.* histograms; inference calls moved off gen_ai.client.operation.duration onto the new gen_ai.client.inference.duration; gen_ai.workflow.name replaced by gen_ai.agent.name; gen_ai.agent.id and gen_ai.agent.version removed from the internal agent span. Release notes: https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0 Cited in: `product-ai-architecture`, `otel-genai-tracing`, `agent-production`. Status: **verified** — read in the repository and the release notes, 5 December 2026. Note: every GenAI name is Development status; gen_ai.client.operation.duration still exists on main but must not be used for inference, embeddings, tool execution, agent invocation or retrieval.
+- **Anthropic pricing page (Claude Platform docs)** — current model rates per million tokens, read 5 December 2026: Claude Opus 5.5 $4 input / $20 output, Claude Sonnet 5.5 $2 / $10, Claude Haiku 5.5 $0.10 / $0.50 for prompts up to 100,000 tokens, Claude Fable 5.2 $8 / $40; legacy Opus 4.5/4.6/4.7/4.8/5 $5 / $25, Sonnet 4.6 $3 / $15, retired Opus 4/4.1 $15 / $75. Prompt caching: 5-minute write 1.25x, 1-hour write 2x, cache read 0.1x on most models, 0.05x on Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10), 0.025x on Fable 5.2, Mythos 5.2 ($0.20) and Fable 5.1, Mythos 5.1 ($0.25). https://platform.claude.com/docs/en/about-claude/pricing Cited in: none in this batch — verification record only. Status: **verified** — read on the official pricing docs, 5 December 2026.
 - **OWASP Top 10 for Agentic Applications 2026** — OWASP GenAI Security
   Project, Agentic Security Initiative, published 9 December 2025 —
   https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
