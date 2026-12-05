@@ -18,7 +18,7 @@ Input format (one JSON object):
     {"version": "1.4.2",
      "rollback_plan": {"mechanism": "kubectl rollout undo",
                        "target_revision": "42"},
-     "canary": {"steps": [1, 5, 25, 50],
+     "canary": {"steps": [1, 5, 25, 50, 100],
                 "promote_error_rate": 0.002,
                 "rollback_error_rate": 0.005,
                 "min_requests_per_step": 30000,

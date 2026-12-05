@@ -15,7 +15,7 @@ Usage:
     python3 cost-check.py costs.json
     python3 cost-check.py costs.json --prices '{"input_per_1k": 1, "output_per_1k": 3}'
     python3 cost-check.py costs.json --prices-file prices.json --budget 500
-    python3 cost-check.py --before before.json --after after.json --method caching
+    python3 cost-check.py --before before.json --after after.json --method cache
     python3 cost-check.py --self-test
     python3 cost-check.py costs.json --verbose   # print every recomputation
     python3 cost-check.py costs.json --json

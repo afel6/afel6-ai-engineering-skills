@@ -65,6 +65,24 @@ def findings_of(out):
     return json.loads(out)["findings"]
 
 
+def docstring_example():
+    """The release record printed in the script's docstring, found by
+    brace matching from its opening brace so the test runs the
+    documented example rather than a copy of it."""
+    with open(SCRIPT, encoding="utf-8") as f:
+        source = f.read()
+    start = source.index('{"version": "1.4.2",')
+    depth = 0
+    for i in range(start, len(source)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return json.loads(source[start:i + 1])
+    raise ValueError("docstring example is not balanced JSON")
+
+
 class TestDeployCheck(unittest.TestCase):
     def test_good_record_passes(self):
         rc, out, _ = run_deploy_record(good_record())
@@ -256,6 +274,18 @@ class TestDeployCheck(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("DEP-S1", proc.stdout)
         self.assertIn("DEP-S2", proc.stdout)
+
+    def test_docstring_example_passes_strict(self):
+        # The release record printed in the script's own docstring,
+        # extracted by brace matching so the test runs the documented
+        # example rather than a copy of it: the example once ended
+        # its canary steps at 50, which DEP-03 warns about and
+        # --strict fails.
+        record = docstring_example()
+        self.assertEqual(record["canary"]["steps"][-1], 100)
+        rc, out, _ = run_deploy_record(record, args=["--strict"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0 failed, 0 warnings", out)
 
     def test_unreadable_waiver_file_exits_2(self):
         record = good_record()

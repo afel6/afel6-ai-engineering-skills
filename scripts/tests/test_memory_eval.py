@@ -1026,5 +1026,99 @@ class TestSignAndUnits(unittest.TestCase):
         self.assertFalse(memory_eval.answer_matches("10", "10 tablets"))
 
 
+class TestArabicAnswers(unittest.TestCase):
+    """Unicode-aware tokenisation: an Arabic answer used to
+    normalise to the empty string, so answer_matches returned
+    False for every pure-Arabic answer and the baseline scored 0%
+    on Arabic questions by construction. The shared tokeniser
+    keeps Arabic words and Eastern Arabic numerals as tokens, so
+    the same verbatim rule that scores English now scores Arabic.
+    No diacritic or letter-variant normalisation is applied: neither
+    skill states such a rule, so matching is exact on the tokens
+    as written."""
+
+    def test_normalize_keeps_arabic_words(self):
+        # The old [a-z0-9]+ pattern returned "" for this.
+        self.assertEqual(
+            memory_eval.normalize("نجيب محفوظ"), "نجيب محفوظ"
+        )
+        self.assertEqual(
+            memory_eval.tokenize("نجيب محفوظ كاتب"),
+            {"نجيب", "محفوظ", "كاتب"},
+        )
+        # Eastern Arabic numerals are tokens too.
+        self.assertEqual(
+            memory_eval.normalize("السنة ١٩٨٨"), "السنة ١٩٨٨"
+        )
+
+    def test_no_diacritic_or_alef_normalisation_is_invented(self):
+        # A word written with diacritics, and an Alef variant, stay
+        # exactly as written — they are different tokens from the
+        # bare forms, because no skill states a rule for them.
+        self.assertEqual(memory_eval.normalize("نَجِيب"), "نَجِيب")
+        self.assertNotEqual(
+            memory_eval.normalize("نَجِيب"),
+            memory_eval.normalize("نجيب"),
+        )
+        self.assertNotEqual(
+            memory_eval.normalize("أحمد"),
+            memory_eval.normalize("احمد"),
+        )
+
+    def test_arabic_expected_answer_matches(self):
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "الكاتب نجيب محفوظ كتب أولاد حارتنا", "نجيب محفوظ"
+            )
+        )
+        self.assertFalse(
+            memory_eval.answer_matches(
+                "الكاتب طه حسين كتب الأيام", "نجيب محفوظ"
+            )
+        )
+        # Mixed Arabic and English in one answer.
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "The author is نجيب محفوظ", "نجيب محفوظ"
+            )
+        )
+        # A Latin transliteration is not the Arabic name: matching
+        # is on the tokens as written, in either script.
+        self.assertFalse(
+            memory_eval.answer_matches(
+                "نجيب محفوظ is the author", "Naguib Mahfouz"
+            )
+        )
+        self.assertTrue(
+            memory_eval.answer_matches(
+                "نجيب محفوظ is the author", "نجيب محفوظ"
+            )
+        )
+
+    def test_arabic_baseline_scores_above_zero(self):
+        # End to end: the keyword baseline retrieves and scores an
+        # Arabic question instead of 0% by construction.
+        items = [
+            {
+                "question": "من كتب أولاد حارتنا؟",
+                "answer": "نجيب محفوظ",
+                "facts": ["نجيب محفوظ كتب أولاد حارتنا"],
+                "split": "held_out",
+            },
+            {
+                "question": "من كتب الأيام؟",
+                "answer": "طه حسين",
+                "facts": ["طه حسين كتب الأيام"],
+                "split": "train",
+            },
+        ]
+        report = memory_eval.run_baseline(items)
+        self.assertEqual(report["held_out"], 1)
+        self.assertEqual(
+            report["single_doc"]["answer_accuracy"], 1.0
+        )
+        self.assertTrue(report["results"][0]["answer_correct"])
+
+
 if __name__ == "__main__":
     unittest.main()

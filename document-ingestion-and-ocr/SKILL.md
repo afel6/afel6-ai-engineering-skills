@@ -22,7 +22,7 @@ Use this skill whenever the user ingests a PDF or a scanned document into a syst
 ## Extract tables by their boxes, not by their text
 
 - Extract a table from its cell bounding boxes, because text order alone cannot tell which cell belongs to which row and column once a cell wraps or spans.
-- Check that no two cells in one table overlap, that every row holds the same number of cells, and that no cell extends outside the table box: the checker flags all three as DOC-03, and a ragged row usually means a merged cell was missed or a row was split.
+- Check that no two cells in one table overlap, that every row holds the same effective column count once spans are counted, and that no cell extends outside the table box: the checker flags all three as DOC-03, and a ragged row usually means a merged cell was missed or a row was split.
 - Treat a merged or spanning cell as a cell with its full span recorded, not as two cells or as a missing cell: record the row span and column span on the cell, and confirm the row counts still agree after the span is counted.
 - Check numeric alignment inside table cells before you trust a number from a table, because a right-aligned number read into the wrong column becomes a wrong value attached to the right label: confirm each numeric cell sits under its header's box, and reject the table when a number's box overlaps the neighbouring column.
 - Keep the table header inside every extracted row, because a row without its header is a set of numbers with no meaning, and a downstream answer cannot cite a header it never received.
@@ -31,8 +31,8 @@ Use this skill whenever the user ingests a PDF or a scanned document into a syst
 ## Link every figure to its caption
 
 - Link every figure to its caption before the document enters the index, because an uncaptioned figure cannot be cited, and a figure cited to the wrong caption is worse than no figure at all.
-- Check that each figure has a caption on the same page whose text starts with "Figure" or "Fig." and whose box lies within the pre-registered caption distance of the figure's box: the checker flags a figure with no such caption as DOC-04, with a default distance of 40 points that you set for your documents before the run and record beside the result.
-- Link by caption id when the distance rule cannot decide, for example when two figures sit close together: record the caption id on the figure, and the checker accepts the link even when the caption sits further than the distance threshold.
+- Check that each figure has a caption on the same page whose text starts with "Figure", "Fig." or the Arabic "شكل" and whose box lies within the pre-registered caption distance of the figure's box: the checker flags a figure with no such caption as DOC-04, with a default distance of 40 points that you set for your documents before the run and record beside the result.
+- Link by caption id when the distance rule cannot decide, for example when two figures sit close together: record the caption id on the figure, and the checker accepts the link even when the caption sits further than the distance threshold, whatever its text says.
 - Check that the caption describes the figure it is linked to, by reading the caption text against the figure: the checker can only test that a caption exists and sits nearby, and a caption that describes the wrong figure passes the check, so a human reads a sample of linked pairs on every new document type.
 - Record a figure with no caption as uncaptioned in the ingestion log, instead of dropping it silently: a dropped figure is a gap nobody can see, and a logged one is a gap the team can close.
 
@@ -59,7 +59,7 @@ Use this skill whenever the user ingests a PDF or a scanned document into a syst
 ## Check before you ship
 
 - Confirm the layout check passes on the ingested documents, and the DOC-07 summary counts are beside the release.
-- Confirm every figure is linked to its caption or logged as uncaptioned, and every table's rows agree in cell count.
+- Confirm every figure is linked to its caption or logged as uncaptioned, and every table's rows agree in effective column count once spans are counted.
 - Confirm a multi-column sample was read in column order by a human, not only by the checker.
 - Confirm the time to first token p50 and p95 and the barge-in detection latency, false barge-in rate and recovery time were measured on the deployment target, with pre-registered thresholds, for any voice or streaming agent in the release.
 - Confirm the limits are stated in the release notes, including which pages, tables or figures were dropped or left unchecked.

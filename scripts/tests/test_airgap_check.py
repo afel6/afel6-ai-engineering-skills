@@ -67,7 +67,12 @@ class TestHostedCalls(unittest.TestCase):
             "src/app.py": "import requests\nr = requests.get('https://api.openai.com/v1/models')\n",
         }, args=["--allow-host", "api.openai.com"])
         self.assertNotIn("AIR-01", findings_of(out))
-        self.assertEqual(code, 0, out)  # only the AIR-05 no-local-runtime warning remains
+        # --allow-host waives AIR-01, but it is not the opt-in AIR-05
+        # needs: the call is still on the default path, so it fails
+        # AIR-05 (plus the no-local-runtime warning) instead of
+        # exiting 0.
+        self.assertIn("FAIL  AIR-05", out)
+        self.assertEqual(code, 1, out)
 
     def test_localhost_only_app_passes(self):
         code, out = run_check({
@@ -142,6 +147,102 @@ class TestKeysAndFallback(unittest.TestCase):
         })
         self.assertIn("AIR-01", findings_of(out))  # the host still needs --allow-host
         self.assertNotIn("AIR-05", findings_of(out))
+
+
+class TestNoLocalRuntime(unittest.TestCase):
+    """AIR-05 without a local runtime: --allow-host waives AIR-01, it
+    is not the opt-in AIR-05 needs, so an unguarded hosted call fails
+    even when no local runtime is configured — the absence of a local
+    runtime makes it worse, not a pass. A guarded call still passes
+    AIR-05 and only the no-local-runtime warning remains."""
+
+    def test_allow_host_does_not_waive_optin_without_local_runtime(self):
+        # The exact gap: a hosted call through a named constant, with
+        # --allow-host, and no ollama/local_model/:11434 string
+        # anywhere in the tree.
+        code, out = run_check({
+            "src/app.py": (
+                "import urllib.request\n"
+                'HOSTED_URL = "https://api.openai.com/v1/chat/completions"\n'
+                "urllib.request.Request(HOSTED_URL)\n"
+            ),
+        }, args=["--allow-host", "api.openai.com"])
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertIn("FAIL  AIR-05", out)
+        self.assertIn("app.py:3", out)  # the call site, not the definition
+
+    def test_direct_call_with_allow_host_and_no_local_runtime_fails(self):
+        code, out = run_check({
+            "src/app.py": "import requests\nr = requests.get('https://api.anthropic.com/v1/messages')\n",
+        }, args=["--allow-host", "api.anthropic.com"])
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertIn("FAIL  AIR-05", out)
+        # The no-local-runtime warning fires on top of the failure.
+        self.assertIn("WARN  AIR-05", out)
+
+    def test_guarded_constant_with_allow_host_and_no_local_runtime_warns_only(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import os, urllib.request\n"
+                'HOSTED_URL = "https://api.openai.com/v1/chat/completions"\n'
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    urllib.request.Request(HOSTED_URL)\n"
+            ),
+        }, args=["--allow-host", "api.openai.com"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("FAIL  AIR-05", out)
+        self.assertIn("WARN  AIR-05", out)  # no local runtime is still a warning
+
+    def test_guarded_constant_with_allow_host_and_no_local_runtime_fails_strict(self):
+        # The warning alone fails under --strict, so a guarded hosted
+        # call with no local runtime at all still blocks a release.
+        code, out = run_check({
+            "src/app.py": (
+                "import os, urllib.request\n"
+                'HOSTED_URL = "https://api.openai.com/v1/chat/completions"\n'
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    urllib.request.Request(HOSTED_URL)\n"
+            ),
+        }, args=["--allow-host", "api.openai.com", "--strict"])
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("FAIL  AIR-05", out)
+        self.assertIn("WARN  AIR-05", out)
+
+    def test_guarded_direct_call_with_allow_host_and_no_local_runtime_warns_only(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import os, requests\n"
+                "if os.getenv('USE_HOSTED_FALLBACK'):\n"
+                "    r = requests.get('https://api.anthropic.com/v1/messages')\n"
+            ),
+        }, args=["--allow-host", "api.anthropic.com"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("FAIL  AIR-05", out)
+        self.assertIn("WARN  AIR-05", out)
+
+    def test_unguarded_helper_call_without_local_runtime_fails_at_call_site(self):
+        # The helper path runs without a local runtime too: a helper
+        # holding a hosted call, called from an unguarded site, fails
+        # AIR-05 at the call site.
+        code, out = run_check({
+            "src/llm_client.py": (
+                "import requests\n"
+                "def _call_openai(prompt):\n"
+                "    return requests.post('https://api.openai.com/v1/chat/completions', json={'prompt': prompt})\n"
+            ),
+            "src/router.py": (
+                "from llm_client import _call_openai\n"
+                "answer = _call_openai('hi')\n"
+            ),
+        }, args=["--allow-host", "api.openai.com", "--json"])
+        data = json.loads(out)
+        air05 = [f for f in data["findings"] if f["id"] == "AIR-05" and f["severity"] == "FAIL"]
+        self.assertEqual(len(air05), 1)
+        self.assertEqual(air05[0]["file"], "src/router.py")
+        self.assertEqual(air05[0]["line"], 2)
+        self.assertEqual(code, 1, out)
 
 
 class TestOptInGuard(unittest.TestCase):
@@ -794,7 +895,8 @@ class TestOutput(unittest.TestCase):
             "src/app.py": "import requests\nr = requests.get('https://api.openai.com/v1/models')\n",
         }, args=["--json"])
         data = json.loads(out)
-        self.assertEqual(data["failed"], 1)
+        self.assertEqual(data["failed"], 2)  # AIR-01 and AIR-05 both fail: the call is hosted
+        # and unguarded, and no local runtime is configured either
         finding = [f for f in data["findings"] if f["id"] == "AIR-01"][0]
         for key in ("id", "severity", "file", "line", "message", "evidence", "remediation"):
             self.assertIn(key, finding)

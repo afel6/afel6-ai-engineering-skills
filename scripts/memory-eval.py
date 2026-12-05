@@ -93,23 +93,32 @@ import json
 import re
 import sys
 
+try:
+    from unicode_tokens import TOKEN_RE, word_tokens
+except ImportError:  # loaded by path (e.g. from the test suite), not as a package
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from unicode_tokens import TOKEN_RE, word_tokens
+
 STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "what", "which", "who",
     "whom", "whose", "when", "where", "how", "does", "do", "did", "of",
     "in", "on", "at", "to", "for", "by", "with", "and", "or", "as",
 }
 
-TOKEN_RE = re.compile(r"[a-z0-9]+")
+# Tokens come from scripts/unicode_tokens.py, shared with
+# rag-eval.py: Latin plus the Arabic script range, so an Arabic
+# answer normalises to its own words instead of the empty string.
 
 
 def tokenize(text):
     return {
-        t for t in TOKEN_RE.findall(text.lower()) if t not in STOPWORDS
+        t for t in word_tokens(text) if t not in STOPWORDS
     }
 
 
 def normalize(text):
-    return " ".join(TOKEN_RE.findall(text.lower()))
+    return " ".join(word_tokens(text))
 
 
 # Numbers in text: a number next to a digit is part of a longer number,

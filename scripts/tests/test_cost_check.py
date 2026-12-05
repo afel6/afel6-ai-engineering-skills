@@ -13,6 +13,7 @@ given prices, not that the system is cheap or the prices are right.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -715,6 +716,49 @@ class TestCacheWriteEconomics(unittest.TestCase):
         self.assertAlmostEqual(savings["cache_read_saving_after"], 10.0)
         self.assertAlmostEqual(savings["cache_net_after"], 8.75)
         self.assertAlmostEqual(savings["cache_reads_per_write_after"], 10.0)
+
+
+class TestDocumentedInvocation(unittest.TestCase):
+    """The invocation the skill documents must be the one the script
+    accepts. A positional before/after pair used to exit 2, and the
+    script's own docstring once said --method caching, which argparse
+    rejects. The documented command is read out of the docstring and
+    run, so it cannot drift again without this test failing."""
+
+    BEFORE = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 0, "cost": 3.5}
+        for _ in range(10)
+    ]
+    AFTER = [
+        {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+         "output_tokens": 500, "cached_input_tokens": 1000,
+         "cache_write_tokens": 100, "cost": 2.525}
+        for _ in range(10)
+    ]
+
+    def test_documented_before_after_invocation_runs(self):
+        with open(SCRIPT, encoding="utf-8") as f:
+            source = f.read()
+        match = re.search(
+            r"python3 cost-check\.py (--before before\.json --after after\.json --method \S+)",
+            source,
+        )
+        self.assertIsNotNone(match, "docstring has no documented before/after invocation")
+        args = match.group(1).split()
+        method = args[args.index("--method") + 1]
+        self.assertIn(method, ("cache", "routing", "filtering"))
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": self.AFTER}, args=args)
+        self.assertEqual(code, 0, out)
+        self.assertIn("saving", out.lower())
+
+    def test_positional_before_after_pair_is_rejected(self):
+        code, out = run_cost(
+            {"before.json": self.BEFORE, "after.json": self.AFTER},
+            args=["before.json", "after.json", "--method", "cache"],
+        )
+        self.assertEqual(code, 2, out)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,15 @@ against it in throwaway directories:
 Usage:
     python3 patch-harness-check.py
     python3 patch-harness-check.py --json
+    python3 patch-harness-check.py --path path/to/your/store.py
+
+Pass --path to run the four tests against your own module instead of
+the reference implementation: the module must expose AtomicStore with
+the same stage, approve, recover, live_version, live_state,
+snapshot_versions, changelog and has_pending surface, plus the
+VersionClaimError, SimulatedCrash and NeedsHuman exceptions. Without
+--path the runner checks the reference in
+examples/deterministic-agent-harness/atomic_commit.py.
 
 Exit code 0 means all four tests passed; 1 means at least one failed.
 Standard library only.
@@ -65,8 +74,10 @@ REF_PATH = os.path.normpath(os.path.join(
     HERE, "..", "examples", "deterministic-agent-harness", "atomic_commit.py"))
 
 
-def load_reference():
-    spec = importlib.util.spec_from_file_location("atomic_commit_ref", REF_PATH)
+def load_reference(path=REF_PATH):
+    if not os.path.isfile(path):
+        raise FileNotFoundError("no such module: %s" % path)
+    spec = importlib.util.spec_from_file_location("atomic_commit_ref", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -230,8 +241,8 @@ def check_post_reservation_double_restart(ref):
         return True, "first restart finished the commit, second restart changed nothing"
 
 
-def run_all():
-    ref = load_reference()
+def run_all(ref_path=REF_PATH):
+    ref = load_reference(ref_path)
     checks = [
         ("PHC-01", check_sequential_double_approval),
         ("PHC-02", check_barrier_parallel_approval),
@@ -253,13 +264,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Run the four required concurrency and crash tests for the deterministic-agent-harness atomic commit.")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
+    parser.add_argument("--path", default=REF_PATH,
+                        help="module to check instead of the reference implementation "
+                             "(default: %(default)s)")
     args = parser.parse_args(argv)
 
-    findings = run_all()
+    try:
+        findings = run_all(args.path)
+    except (OSError, ImportError) as err:
+        print("cannot load module to check: %s" % err, file=sys.stderr)
+        return 2
     failed = sum(1 for f in findings if not f["passed"])
     if args.json:
-        print(json.dumps({"failed": failed, "findings": findings}, indent=2))
+        print(json.dumps({"reference": os.path.abspath(args.path),
+                          "failed": failed, "findings": findings}, indent=2))
         return 1 if failed else 0
+    print("checking %s" % os.path.abspath(args.path))
     for f in findings:
         state = "PASS" if f["passed"] else "FAIL"
         print("%s  %s  %s — %s" % (state, f["id"], f["check"], f["message"]))

@@ -124,19 +124,30 @@ class ReferenceEdgeTest(unittest.TestCase):
     def test_rollback_then_new_commit_uses_high_water_mark(self):
         """A change committed after a rollback takes the next version
         past the highest version ever created, not past the live
-        version."""
+        version. Uses the real rollback command: the v2 snapshot
+        stays on disk, the rollback is logged, and the new commit
+        notes it was based on the rollback."""
         with tempfile.TemporaryDirectory() as root:
             store = ref.AtomicStore(root)
             first = store.stage([{"path": "/a", "value": 1}], 1, "w", "v2")
             store.approve(first)
             self.assertEqual(store.live_version(), 2)
-            # Roll back live to v1 by hand, as the skill's rollback
-            # command would: the v2 snapshot stays on disk.
-            with open(os.path.join(root, "live.json"), "w", encoding="utf-8") as f:
-                json.dump({"version": 1, "state": {}, "high_water": 2}, f)
+            self.assertEqual(store.rollback(1), 1)
+            self.assertEqual(store.live_version(), 1)
+            self.assertEqual(store.high_water(), 2)
+            self.assertEqual(store.live_state(), {})
+            self.assertEqual(sorted(store.snapshot_versions()), [1, 2])
+            rollbacks = [e for e in store.changelog() if e.get("event") == "rollback"]
+            self.assertEqual(len(rollbacks), 1)
+            self.assertEqual(rollbacks[0].get("version"), 1)
+            self.assertEqual(rollbacks[0].get("from"), 2)
+            self.assertIn("time", rollbacks[0])
             second = store.stage([{"path": "/b", "value": 2}], 1, "w", "after rollback")
             self.assertEqual(store.approve(second), 3)
             self.assertEqual(sorted(store.snapshot_versions()), [1, 2, 3])
+            commits = [e for e in store.changelog() if e.get("event") == "commit"]
+            self.assertTrue(commits[-1].get("based_on_rollback"),
+                            "the commit after a rollback must note it in the changelog")
 
     def test_typescript_port_exists(self):
         ts_path = os.path.join(os.path.dirname(REF), "atomic_commit.ts")
@@ -145,6 +156,188 @@ class ReferenceEdgeTest(unittest.TestCase):
             text = f.read()
         for token in ("finishCommit", "recover", "VersionClaimError", "NeedsHuman"):
             self.assertIn(token, text, "TypeScript port is missing %s" % token)
+
+
+class ReferencePatchTest(unittest.TestCase):
+    """Array paths, add/remove ops and rollback against the reference:
+    the skill claims RFC 6902 add, replace and remove, and the worked
+    example walks /products/0/price, so the reference must implement
+    them, not just flat-dict replacement."""
+
+    def _seeded_store(self, root):
+        store = ref.AtomicStore(root)
+        store.approve(store.stage(
+            [{"path": "/products", "value": [
+                {"name": "a", "price": 65},
+                {"name": "b", "price": 58},
+                {"name": "c", "price": 90},
+            ]}], 1, "w", "seed"))
+        return store
+
+    def test_array_index_replace(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._seeded_store(root)
+            store.approve(store.stage(
+                [{"path": "/products/0/price", "value": 58.5}], 2, "w", "discount"))
+            self.assertEqual(store.live_state()["products"][0]["price"], 58.5)
+            self.assertEqual(store.live_state()["products"][1]["price"], 58)
+
+    def test_add_appends_to_list_and_inserts_at_index(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._seeded_store(root)
+            store.approve(store.stage(
+                [{"op": "add", "path": "/products/-",
+                  "value": {"name": "d", "price": 10}}], 2, "w", "append"))
+            self.assertEqual(len(store.live_state()["products"]), 4)
+            store.approve(store.stage(
+                [{"op": "add", "path": "/products/1",
+                  "value": {"name": "x", "price": 1}}], 3, "w", "insert"))
+            names = [p["name"] for p in store.live_state()["products"]]
+            self.assertEqual(names, ["a", "x", "b", "c", "d"])
+
+    def test_add_sets_dict_key(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = ref.AtomicStore(root)
+            store.approve(store.stage(
+                [{"op": "add", "path": "/flag", "value": True}], 1, "w", "add key"))
+            self.assertTrue(store.live_state()["flag"])
+
+    def test_remove_dict_key_and_list_item(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._seeded_store(root)
+            store.approve(store.stage(
+                [{"op": "remove", "path": "/products/2"}], 2, "w", "drop c"))
+            names = [p["name"] for p in store.live_state()["products"]]
+            self.assertEqual(names, ["a", "b"])
+            store.approve(store.stage(
+                [{"op": "add", "path": "/flag", "value": True}], 3, "w", "add flag"))
+            store.approve(store.stage(
+                [{"op": "remove", "path": "/flag"}], 4, "w", "drop flag"))
+            self.assertNotIn("flag", store.live_state())
+
+    def test_multi_remove_runs_in_descending_index_order(self):
+        """Removals listed in ascending index order must still remove
+        the items they named: removing /products/0 first would shift
+        /products/1 onto the wrong item."""
+        with tempfile.TemporaryDirectory() as root:
+            store = self._seeded_store(root)
+            store.approve(store.stage(
+                [{"op": "remove", "path": "/products/0"},
+                 {"op": "remove", "path": "/products/1"}], 2, "w", "drop a and b"))
+            names = [p["name"] for p in store.live_state()["products"]]
+            self.assertEqual(names, ["c"])
+
+    def test_rollback_restores_snapshot_and_logs(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._seeded_store(root)
+            store.approve(store.stage(
+                [{"path": "/products/0/price", "value": 58.5}], 2, "w", "discount"))
+            # Roll back to v2, the seeded state: the discount is gone,
+            # the seed price is back, and v3's snapshot stays on disk.
+            self.assertEqual(store.rollback(2), 2)
+            self.assertEqual(store.live_version(), 2)
+            self.assertEqual(store.high_water(), 3)
+            self.assertEqual(store.live_state()["products"][0]["price"], 65)
+            self.assertEqual(store.snapshot_versions(), [1, 2, 3])
+            rollbacks = [e for e in store.changelog() if e.get("event") == "rollback"]
+            self.assertEqual(len(rollbacks), 1)
+            self.assertEqual(rollbacks[0]["version"], 2)
+            self.assertEqual(rollbacks[0]["from"], 3)
+            self.assertIn("time", rollbacks[0])
+
+    def test_rollback_unknown_version_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = ref.AtomicStore(root)
+            with self.assertRaises(ValueError):
+                store.rollback(99)
+            self.assertEqual(store.live_version(), 1)
+
+    def test_rollback_refuses_with_pending_commit(self):
+        """A rollback must never swallow an approved commit that is
+        mid-flight: with a durable pending record it refuses, and
+        recovery still finishes the commit."""
+        with tempfile.TemporaryDirectory() as root:
+            store = ref.AtomicStore(root)
+            session = store.stage([{"path": "/a", "value": 1}], 1, "w", "change")
+            with self.assertRaises(ref.SimulatedCrash):
+                store.approve(session, crash_after="reservation")
+            with self.assertRaises(RuntimeError):
+                store.rollback(1)
+            self.assertEqual(store.recover(), "recovered")
+            self.assertEqual(store.live_version(), 2)
+
+    def test_unsupported_op_fails_before_reservation(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = ref.AtomicStore(root)
+            session = store.stage([{"op": "move", "path": "/a", "value": 1}], 1, "w", "bad op")
+            with self.assertRaises(ValueError):
+                store.approve(session)
+            self.assertEqual(store.live_version(), 1)
+            self.assertFalse(store.has_pending())
+
+    def test_replace_missing_list_index_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._seeded_store(root)
+            session = store.stage([{"path": "/products/9/price", "value": 1}], 2, "w", "bad index")
+            with self.assertRaises(ValueError):
+                store.approve(session)
+            self.assertEqual(store.live_version(), 2)
+
+    def test_remove_missing_key_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = ref.AtomicStore(root)
+            session = store.stage([{"op": "remove", "path": "/nope"}], 1, "w", "bad remove")
+            with self.assertRaises(KeyError):
+                store.approve(session)
+            self.assertEqual(store.live_version(), 1)
+
+
+class RunnerPathTest(unittest.TestCase):
+    def test_cli_path_checks_copy_of_reference(self):
+        """--path runs the four checks against a module at another
+        location, so the runner checks a user's own store, not just
+        the repo's static example."""
+        import shutil
+        with tempfile.TemporaryDirectory() as root:
+            copy = os.path.join(root, "my_store.py")
+            shutil.copy(REF, copy)
+            code, out = run_cli(["--path", copy])
+            self.assertEqual(code, 0, out)
+            self.assertIn("4 passed, 0 failed.", out)
+            self.assertIn(copy, out)
+
+    def test_cli_path_checks_failing_user_module(self):
+        """A user module that cannot hold the protocol fails the run
+        instead of silently falling back to the reference."""
+        stub = (
+            "class SimulatedCrash(Exception):\n"
+            "    pass\n"
+            "class VersionClaimError(Exception):\n"
+            "    pass\n"
+            "class NeedsHuman(Exception):\n"
+            "    pass\n"
+            "class AtomicStore:\n"
+            "    def __init__(self, root):\n"
+            "        raise RuntimeError('not a store')\n"
+        )
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "broken_store.py")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(stub)
+            code, out = run_cli(["--path", path])
+            self.assertEqual(code, 1, out)
+            self.assertIn("0 passed, 4 failed.", out)
+
+    def test_cli_path_missing_file_exits_2(self):
+        code, out = run_cli(["--path", "/nonexistent/store.py"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+
+    def test_cli_json_names_reference(self):
+        code, out = run_cli(["--json"])
+        self.assertEqual(code, 0, out)
+        data = json.loads(out)
+        self.assertEqual(data["reference"], REF)
 
 
 if __name__ == "__main__":

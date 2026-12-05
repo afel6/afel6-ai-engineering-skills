@@ -61,8 +61,9 @@ EXPORT_RE = re.compile(
 def _find_matching_brace(text, open_idx):
     """Return the index of the } matching the { at open_idx, or -1.
 
-    Skips over string literals and line comments so a brace inside a
-    description or a comment cannot close the object early.
+    Skips over string literals and // line comments and /* */ block
+    comments so a brace inside a description or a comment cannot
+    close the object early.
     """
     depth = 0
     i = open_idx
@@ -78,6 +79,12 @@ def _find_matching_brace(text, open_idx):
         elif ch == "/" and i + 1 < len(text) and text[i + 1] == "/":
             while i < len(text) and text[i] != "\n":
                 i += 1
+        elif ch == "/" and i + 1 < len(text) and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            if end == -1:
+                i = len(text)
+            else:
+                i = end + 1
         elif ch == "{":
             depth += 1
         elif ch == "}":
@@ -99,9 +106,12 @@ def _field_value(obj_text, field):
     Only top-level fields count: a `description` inside a nested
     properties object is a property's description, not the tool's, so
     the scan tracks brace depth and string literals and never matches
-    a field nested inside another object. The value is the raw text up
-    to the matching close of its own braces, or up to the next
-    top-level comma for a scalar."""
+    a field nested inside another object. Comments are skipped the
+    same way _find_matching_brace skips them — a // line comment or a
+    /* */ block comment never starts a string, so an apostrophe in a
+    comment (// don't allow empty query) cannot corrupt the scan.
+    The value is the raw text up to the matching close of its own
+    braces, or up to the next top-level comma for a scalar."""
     depth = 0
     i = 0
     pattern = re.compile(re.escape(field) + r"\s*:")
@@ -114,6 +124,15 @@ def _field_value(obj_text, field):
                 if obj_text[i] == "\\":
                     i += 1
                 i += 1
+        elif ch == "/" and i + 1 < len(obj_text) and obj_text[i + 1] == "/":
+            while i < len(obj_text) and obj_text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < len(obj_text) and obj_text[i + 1] == "*":
+            end = obj_text.find("*/", i + 2)
+            if end == -1:
+                i = len(obj_text)
+            else:
+                i = end + 1
         elif ch == "{":
             depth += 1
         elif ch == "}":

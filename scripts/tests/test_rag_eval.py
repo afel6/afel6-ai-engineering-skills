@@ -357,6 +357,120 @@ class TestClaimSupport(unittest.TestCase):
         ))
 
 
+class TestClaimSupportArabic(unittest.TestCase):
+    def test_pure_arabic_claim_against_unrelated_passage_fails(self):
+        # The old [a-z0-9]+ tokeniser stripped the whole claim to
+        # an empty word set, so this unsupported Arabic claim passed
+        # by having nothing to fail on. It must fail now.
+        row = claim_row(
+            "نجيب محفوظ كاتب مصري",
+            "الإيرادات ارتفعت في الربع الرابع",
+        )
+        code, out, _ = run_rag_file(row)
+        self.assertEqual(code, 1, out)
+        self.assertIn("RAG-08", out)
+        self.assertIn("lexical claim-coverage proxy 0.00", out)
+
+    def test_pure_arabic_claim_against_supporting_passage_passes(self):
+        row = claim_row(
+            "نجيب محفوظ كاتب مصري",
+            "نجيب محفوظ كاتب مصري مشهور",
+        )
+        code, out, _ = run_rag_file(row, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "PASS"
+            for f in data["findings"]
+        ))
+
+    def test_mixed_arabic_and_english_claim_works(self):
+        # Half the content words are Arabic, half English: the
+        # supporting passage passes, the unrelated one fails.
+        row = claim_row(
+            "نجيب محفوظ wrote أولاد حارتنا",
+            "نجيب محفوظ wrote أولاد حارتنا in 1959",
+        )
+        code, out, _ = run_rag_file(row, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "PASS"
+            for f in data["findings"]
+        ))
+        row = claim_row(
+            "نجيب محفوظ wrote أولاد حارتنا",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(row)
+        self.assertEqual(code, 1, out)
+        self.assertIn("RAG-08", out)
+
+    def test_arabic_claim_coverage_is_measured_not_none(self):
+        # Direct unit check: Arabic words are content words now,
+        # so coverage is a number, not the None that used to mean
+        # "nothing to check".
+        module = load_rag_eval_module()
+        self.assertEqual(
+            module.claim_coverage(
+                "نجيب محفوظ كاتب مصري",
+                "نجيب محفوظ كاتب مصري مشهور",
+            ),
+            1.0,
+        )
+        self.assertEqual(
+            module.claim_coverage(
+                "نجيب محفوظ كاتب مصري",
+                "الإيرادات ارتفعت في الربع الرابع",
+            ),
+            0.0,
+        )
+        self.assertEqual(
+            module.claim_content_words("السنة ١٩٨٨"),
+            {"السنة", "١٩٨٨"},
+        )
+
+    def test_claim_with_no_content_words_is_skipped_never_passed(self):
+        # A claim of stopwords only has nothing to check: it is
+        # warned and skipped, and must never produce a RAG-08 PASS
+        # — not on its own, and not beside a passing claim, where
+        # the PASS summary must count only the checked claim.
+        row = claim_row("What is it?", "Revenue was 5.2 billion.")
+        code, out, _ = run_rag_file(row, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "WARN"
+            and "skipped" in f["message"]
+            and "not counted as passing" in f["message"]
+            for f in data["findings"]
+        ))
+        self.assertFalse(any(
+            f["id"] == "RAG-08" and f["severity"] == "PASS"
+            for f in data["findings"]
+        ))
+        rows = claim_row(
+            "Revenue was 5.2 billion.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        ) + claim_row("What is it?", "Revenue was 5.2 billion.")
+        # Two rows in one file: the second claim_row call builds a
+        # second line, so both claims are checked in one run.
+        code, out, _ = run_rag_file(rows, args=["--json"])
+        data = json.loads(out)
+        self.assertEqual(code, 0, out)
+        passed = [
+            f for f in data["findings"]
+            if f["id"] == "RAG-08" and f["severity"] == "PASS"
+        ]
+        self.assertEqual(len(passed), 1)
+        self.assertIn("all 1 checked claims passed", passed[0]["message"])
+        self.assertTrue(any(
+            f["id"] == "RAG-08" and f["severity"] == "WARN"
+            and "skipped" in f["message"]
+            for f in data["findings"]
+        ))
+
+
 class TestJudgeReport(unittest.TestCase):
     def test_nli_failure_is_warn_when_judge_uncalibrated(self):
         # Same stub refusal as the test above, but with no report

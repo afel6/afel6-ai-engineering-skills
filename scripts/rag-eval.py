@@ -85,11 +85,20 @@ import os
 import re
 import sys
 
+try:
+    from unicode_tokens import word_tokens
+except ImportError:  # loaded by path (e.g. from the test suite), not as a package
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from unicode_tokens import word_tokens
+
 NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
 
 # Content words for the RAG-08 lexical proxy: a claim's words minus
 # these are what the proxy counts. Numbers are content words — a
 # claim about a number must find that number in the passage.
+# Tokens come from scripts/unicode_tokens.py, shared with
+# memory-eval.py: Latin plus the Arabic script range, so an Arabic
+# claim yields Arabic content words instead of an empty set.
 CLAIM_STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "what", "which",
     "who", "whom", "whose", "when", "where", "how", "does", "do",
@@ -97,7 +106,6 @@ CLAIM_STOPWORDS = {
     "or", "as", "it", "its", "this", "that", "be", "been", "has",
     "have", "had", "from", "than", "then",
 }
-TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 CHECKS = {
     "RAG-01": ("FAIL", "citation to a doc never retrieved"),
@@ -116,7 +124,7 @@ def claim_content_words(text):
     minus stopwords. Numbers stay in, because a claim about a number
     must find that number in the passage."""
     return {
-        t for t in TOKEN_RE.findall((text or "").lower())
+        t for t in word_tokens(text)
         if t not in CLAIM_STOPWORDS
     }
 
@@ -353,7 +361,9 @@ def check_claim_support(usable, nli=None, min_coverage=0.2,
     (the caller then reports the check as skipped). One finding per
     failing claim, plus one PASS summary when claims were checked
     and all passed. A claim whose cited passages were not supplied
-    cannot be checked: it is a WARN, not a pass and not a fail.
+    cannot be checked: it is a WARN, not a pass and not a fail. A
+    claim with no extractable content words is the same: a WARN,
+    counted as skipped, never as checked and never as passing.
     Every proxy finding says it is a lexical proxy, never
     entailment; every NLI finding names the model only through the
     caller's message, and the proxy still runs alongside it so a
@@ -365,6 +375,7 @@ def check_claim_support(usable, nli=None, min_coverage=0.2,
     n_nli_failed = 0
     n_nli_untrusted = 0
     n_unchecked = 0
+    n_skipped = 0
     method = "lexical claim-coverage proxy" + (
         " plus NLI hook" if nli is not None else ""
     ) + (
@@ -400,9 +411,26 @@ def check_claim_support(usable, nli=None, min_coverage=0.2,
                 })
                 continue
             passage = " ".join(cited_texts)
-            n_checked += 1
             coverage = claim_coverage(text, passage)
-            if coverage is not None and coverage < min_coverage:
+            if coverage is None:
+                # No extractable content words: there is nothing to
+                # check, so the claim is skipped and reported — it is
+                # never counted as checked and never counted as
+                # passing. Counting it would let an unsupported claim
+                # pass by having no words to fail on.
+                n_skipped += 1
+                findings.append({
+                    "id": "RAG-08",
+                    "severity": "WARN",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": "claim skipped: it has no extractable content words, so it cannot be checked and is not counted as passing",
+                    "evidence": f"claim: {text[:120]}",
+                    "remediation": "Rewrite the claim so it names something checkable, or drop it — a claim the proxy cannot read is not a supported claim.",
+                })
+                continue
+            n_checked += 1
+            if coverage < min_coverage:
                 n_proxy_failed += 1
                 findings.append({
                     "id": "RAG-08",
@@ -450,9 +478,9 @@ def check_claim_support(usable, nli=None, min_coverage=0.2,
                             "evidence": f"claim: {text[:120]}",
                             "remediation": "Calibrate the judge with scripts/judge-eval.py on a 50-item human-labelled split and pass --judge-report with the report, then re-run; until then the lexical proxy result above is the only verdict that stands.",
                         })
-    if n_checked == 0 and n_unchecked == 0:
+    if n_checked == 0 and n_unchecked == 0 and n_skipped == 0:
         return []
-    if n_proxy_failed == 0 and n_nli_failed == 0 and n_unchecked == 0 and n_nli_untrusted == 0:
+    if n_checked > 0 and n_proxy_failed == 0 and n_nli_failed == 0 and n_unchecked == 0 and n_nli_untrusted == 0:
         findings.append({
             "id": "RAG-08",
             "severity": "PASS",

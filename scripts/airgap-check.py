@@ -45,8 +45,16 @@ Checks:
                   parses the file (ast module) and requires the call
                   to sit inside an if whose condition names an opt-in
                   flag — a flag mentioned anywhere else in the file
-                  does not guard the call. Python files are read as
-                  logical lines and JavaScript and TypeScript files as
+                  does not guard the call. The check runs whether or
+                  not a local runtime is configured: a hosted call
+                  with no local runtime behind it is still on the
+                  default path unless an opt-in wraps it, so it fails
+                  instead of warning only — the absence of a local
+                  runtime makes an unguarded hosted call worse, not a
+                  pass. --allow-host waives AIR-01 for that host; it
+                  is not the opt-in this check needs, so an allowed
+                  but unguarded call still fails here. Python files
+                  are read as logical lines and JavaScript and TypeScript files as
                   joined statements (see js_statements.py), so a call
                   split over lines is one statement with its URL in
                   either language, and a multiline fetch is no longer
@@ -59,9 +67,11 @@ Checks:
                   use the constant are checked instead, with the
                   constant's URL resolved at each site. Other files,
                   and Python files that cannot be parsed, keep the old
-                  check: an opt-in word anywhere in the file. WARN when
-                  hosted calls exist but no local runtime is
-                  configured at all. Limits: a guard by early return
+                  check: an opt-in word anywhere in the file. WARN,
+                  in addition to any AIR-05 failure above, when hosted
+                  calls exist but no local runtime is configured at
+                  all — a hosted-only app has no local path to fall
+                  back to. Limits: a guard by early return
                   is not recognised; helpers are matched by name, not
                   by import, so two helpers sharing a name count as
                   one; dynamic dispatch, decorators, and re-exports
@@ -1173,7 +1183,15 @@ def scan(root, allow_hosts):
     # chains of helpers to a fixed point. A helper that is never
     # called in the scanned tree is reported at the hosted call inside
     # it, because nothing in the tree shows it guarded.
-    if hosted_sites and local_runtime:
+    # The check runs whether or not a local runtime is configured:
+    # --allow-host waives AIR-01 for a host, it is not the opt-in this
+    # check needs, and the absence of a local runtime makes an
+    # unguarded hosted call worse, not a pass — so an unguarded call
+    # fails AIR-05 here even when no local runtime exists. The
+    # no-local-runtime warning still fires on top of any failure,
+    # because a hosted call with no local path at all is a second
+    # problem, not the same one.
+    if hosted_sites:
         helpers, call_sites, internal, all_names = _index_helpers(files_text, hosted_sites)
         by_file = {}
         for rel, line_no, host in hosted_sites:
@@ -1231,14 +1249,14 @@ def scan(root, allow_hosts):
                         "evidence": redact_evidence(lines[line_no - 1].strip())[:160],
                         "remediation": "wrap the call in an if that checks an explicit opt-in (for example if os.getenv('USE_HOSTED_FALLBACK'):), or remove the helper",
                     })
-    elif hosted_sites and not local_runtime:
-        rel, line_no, host = hosted_sites[0]
-        findings.append({
-            "id": "AIR-05", "severity": "WARN", "file": rel, "line": line_no,
-            "message": "no local runtime (Ollama/localhost) configured — every model call leaves the machine; the skill says run the model with a local runtime and no hosted model in the default path",
-            "evidence": "",
-            "remediation": "configure a local runtime and make the hosted call an explicit opt-in fallback",
-        })
+        if not local_runtime:
+            rel, line_no, host = hosted_sites[0]
+            findings.append({
+                "id": "AIR-05", "severity": "WARN", "file": rel, "line": line_no,
+                "message": "no local runtime (Ollama/localhost) configured — every model call leaves the machine; the skill says run the model with a local runtime and no hosted model in the default path",
+                "evidence": "",
+                "remediation": "configure a local runtime and make the hosted call an explicit opt-in fallback",
+            })
 
     _, built_paths = count_unreadable_build_artifacts(root, traversal_errors)
     unreadable_paths.update(built_paths)

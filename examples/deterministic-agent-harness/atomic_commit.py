@@ -27,6 +27,17 @@ The protocol, from the skill:
   history entry; if it already equals the new version, write only the
   missing snapshot and history entry; if it equals anything else,
   stop and require a human. A second restart changes nothing.
+- Patches are standard RFC 6902 operations: add, replace, and remove.
+  Paths walk dict keys and list indices, so /products/0/price reaches
+  the first product's price, and add to /products/- appends to the
+  list. A patch with no "op" is a replace, for the callers that only
+  ever replace. Multi-item removals from one array run in descending
+  index order, so removing one item never shifts the index of the
+  next. rollback(target) is a deterministic command, not a patch: it
+  restores the live state from that version's snapshot, leaves the
+  snapshot on disk, keeps the high-water mark so the next commit
+  still takes the next version past it, and records the rollback in
+  the changelog with the target version and the time.
 
 Layout inside the store directory:
     live.json       {"version": int, "state": {...}, "high_water": int}
@@ -51,6 +62,7 @@ same directory at once (the claim lock is in-process only).
 import json
 import os
 import threading
+from datetime import datetime, timezone
 
 
 class SimulatedCrash(Exception):
@@ -170,9 +182,10 @@ class AtomicStore:
     def stage(self, patches, base_version, owner, explanation):
         """Stage a proposal against a base version.
 
-        Patches are a list of {"path": "/a/b", "value": ...} replace
-        operations applied to a clone of the live state. Returns a
-        session id. Raises VersionClaimError when the live state has
+        Patches are RFC 6902 operations — {"op": "add"|"replace"|
+        "remove", "path": "/a/0/b", "value": ...} — applied to a clone
+        of the live state. A patch with no "op" is a replace. Returns
+        a session id. Raises VersionClaimError when the live state has
         moved past the base version.
         """
         with self._lock:
@@ -257,15 +270,21 @@ class AtomicStore:
         if not any(e.get("event") == "commit"
                    and e.get("version") == pending["new_version"]
                    for e in self.changelog()):
+            entry = {
+                "event": "commit",
+                "version": pending["new_version"],
+                "base": pending["base"],
+                "owner": pending["owner"],
+                "explanation": pending["explanation"],
+                "patches": pending["patches"],
+            }
+            if pending["base"] < pending["new_version"] - 1:
+                # The live version sat below the high-water mark when
+                # this commit was built, so the store had been rolled
+                # back: note that in the history entry.
+                entry["based_on_rollback"] = True
             with open(self._changelog_path(), "a", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "event": "commit",
-                    "version": pending["new_version"],
-                    "base": pending["base"],
-                    "owner": pending["owner"],
-                    "explanation": pending["explanation"],
-                    "patches": pending["patches"],
-                }) + "\n")
+                f.write(json.dumps(entry) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
         if os.path.exists(self._pending_path()):
@@ -283,17 +302,167 @@ class AtomicStore:
             os.fsync(f.fileno())
 
     @staticmethod
-    def _apply(state, patches):
-        """Apply replace patches to a copy of the state. Paths are
-        slash-separated keys, for example /a/b."""
+    def _split_path(path):
+        """Split an RFC 6902 path into its parts, unescaping ~1 to /
+        and ~0 to ~. Raises ValueError when the path does not start
+        with /."""
+        if not isinstance(path, str) or not path.startswith("/"):
+            raise ValueError("patch path must start with /: %r" % (path,))
+        return [part.replace("~1", "/").replace("~0", "~")
+                for part in path.split("/")[1:]]
+
+    @staticmethod
+    def _list_index(part, length, allow_end=False):
+        """Parse a path part as a list index. Raises ValueError for a
+        part that is not a number or is out of range; allow_end also
+        accepts the index one past the last item, for add."""
+        try:
+            idx = int(part)
+        except (TypeError, ValueError):
+            raise ValueError("array index must be a number: %r" % (part,))
+        limit = length if allow_end else length - 1
+        if idx < 0 or idx > limit:
+            raise ValueError("array index %d out of range for length %d" % (idx, length))
+        return idx
+
+    @classmethod
+    def _resolve_parent(cls, state, parts):
+        """Return (parent, last_part) for a path's parent node, so the
+        final step can read or write it. Intermediate dict keys and
+        list indices must already exist; a missing step raises
+        KeyError or ValueError instead of inventing state."""
+        node = state
+        for part in parts[:-1]:
+            if isinstance(node, list):
+                node = node[cls._list_index(part, len(node))]
+            elif isinstance(node, dict):
+                if part not in node:
+                    raise KeyError("no such key in patch path: %r" % (part,))
+                node = node[part]
+            else:
+                raise ValueError("patch path crosses a scalar value at %r" % (part,))
+        return node, parts[-1]
+
+    @classmethod
+    def _apply_one(cls, state, patch):
+        """Apply one RFC 6902 patch to the state in place. A patch
+        with no "op" is a replace."""
+        op = patch.get("op", "replace")
+        if op not in ("add", "replace", "remove"):
+            raise ValueError("unsupported patch op %r — only add, replace and remove" % (op,))
+        parts = cls._split_path(patch["path"])
+        parent, last = cls._resolve_parent(state, parts)
+        if op == "replace":
+            if isinstance(parent, list):
+                parent[cls._list_index(last, len(parent))] = patch["value"]
+            elif isinstance(parent, dict):
+                # A replace on a dict key sets it whether or not it
+                # already exists: the PHC checks stage /price against
+                # an empty store, so a strict replace that required
+                # the key would fail every first commit. A replace on
+                # a list index still requires the index to exist.
+                parent[last] = patch["value"]
+            else:
+                raise ValueError("cannot replace a field of a scalar value")
+        elif op == "add":
+            if isinstance(parent, list):
+                if last == "-":
+                    parent.append(patch["value"])
+                else:
+                    parent.insert(cls._list_index(last, len(parent), allow_end=True),
+                                  patch["value"])
+            elif isinstance(parent, dict):
+                parent[last] = patch["value"]
+            else:
+                raise ValueError("cannot add a field to a scalar value")
+        else:  # remove
+            if isinstance(parent, list):
+                del parent[cls._list_index(last, len(parent))]
+            elif isinstance(parent, dict):
+                if last not in parent:
+                    raise KeyError("cannot remove missing key: %r" % (last,))
+                del parent[last]
+            else:
+                raise ValueError("cannot remove a field of a scalar value")
+
+    @classmethod
+    def _order_removals(cls, patches):
+        """Return the patches with remove operations reordered so
+        removals from the same parent array run in descending index
+        order. The positions of the remove patches stay where they
+        were — only which remove runs at each remove position changes
+        — so every other patch keeps its place in the order, and
+        removing one item never shifts the index of the next."""
+        removals = [p for p in patches if p.get("op", "replace") == "remove"]
+        if len(removals) < 2:
+            return list(patches)
+
+        def sort_key(patch):
+            parts = cls._split_path(patch["path"])
+            try:
+                idx = int(parts[-1])
+            except ValueError:
+                idx = None
+            return (tuple(parts[:-1]), -idx if idx is not None else 0)
+
+        ordered = sorted(removals, key=sort_key)
+        it = iter(ordered)
+        return [next(it) if p.get("op", "replace") == "remove" else p
+                for p in patches]
+
+    @classmethod
+    def _apply(cls, state, patches):
+        """Apply RFC 6902 patches to a copy of the state, one at a
+        time, in order, with multi-item removals from one array sorted
+        into descending index order first. Paths walk dict keys and
+        list indices, for example /products/0/price; add to
+        /products/- appends to the list. Raises ValueError or KeyError
+        on a bad op or a path that does not exist, and leaves the
+        caller's state untouched because the work happens on a copy."""
         new = json.loads(json.dumps(state))
-        for patch in patches:
-            parts = [p for p in patch["path"].split("/") if p]
-            node = new
-            for part in parts[:-1]:
-                node = node.setdefault(part, {})
-            node[parts[-1]] = patch["value"]
+        for patch in cls._order_removals(patches):
+            cls._apply_one(new, patch)
         return new
+
+    # -- rollback ------------------------------------------------------
+
+    def rollback(self, target_version):
+        """Restore the live state from the snapshot of target_version.
+
+        A deterministic command, not a patch: the live state returns
+        to the snapshot's state, the snapshot stays on disk, and the
+        high-water mark is untouched, so the next commit still takes
+        the next version past the highest version ever created. The
+        rollback is recorded in the changelog with the target version
+        and the time. Returns the target version. Raises ValueError
+        when no snapshot exists for the target, and refuses while a
+        commit is pending, so a rollback can never swallow an approved
+        commit mid-flight."""
+        with self._lock:
+            if os.path.exists(self._pending_path()):
+                raise RuntimeError(
+                    "cannot roll back while a commit is pending — "
+                    "recover the pending commit first")
+            snapshot_path = self._snapshot_path(target_version)
+            if not os.path.exists(snapshot_path):
+                raise ValueError("no snapshot for version %s" % (target_version,))
+            live = _read_json(self._live_path())
+            snapshot = _read_json(snapshot_path)
+            _write_durable(self._live_path(), json.dumps({
+                "version": target_version,
+                "state": snapshot["state"],
+                "high_water": live["high_water"],
+            }))
+            with open(self._changelog_path(), "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "event": "rollback",
+                    "version": target_version,
+                    "from": live["version"],
+                    "time": datetime.now(timezone.utc).isoformat(),
+                }) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            return target_version
 
     # -- recovery ------------------------------------------------------
 

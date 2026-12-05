@@ -120,6 +120,7 @@ Use this skill whenever the user builds or reviews a system that needs knowledge
   "10,000" is not a match either. Integers must be exactly equal;
   decimals agree within 1%. The substring rule stays for names and
   places, where verbatim containment is the right test.
+- Tokenise and normalise with Unicode-aware word tokens, so an Arabic answer matches by the same verbatim rule as an English one: Arabic words and Eastern Arabic numerals count as tokens, and no diacritic or letter-variant normalisation is applied.
 - The sign is part of the number. An expected answer of "-10" matches
   only a negative number: "+10" does not earn credit for "-10", and a
   bare "10" never matches "-10". A bare expected number matches the

@@ -34,6 +34,11 @@ Input format (one JSON object):
                               "text": "Figure 1: Revenue by year.",
                               "x0": 72, "y0": 505, "x1": 300, "y1": 520}]}]}
 
+A cell may carry row_span and col_span (each default 1): a merged
+cell is one cell with its full span recorded, and row widths are
+compared after the spans are counted, so a merged header does not
+read as a ragged row.
+
 Coordinates are points in a page coordinate system where y grows
 downwards, as in most PDF extractors. Blocks are read in file order
 as the reading order: the order the blocks appear in the "blocks"
@@ -89,7 +94,17 @@ CHECKS = {
 OVERLAP_FRACTION = 0.10
 DEFAULT_CAPTION_DISTANCE = 40.0
 DEFAULT_MIN_CONFIDENCE = 0.80
-CAPTION_RE = re.compile(r"^\s*(figure|fig\.)\b", re.IGNORECASE)
+CAPTION_RE = re.compile(r"^\s*(figure|fig\.|شكل)\b", re.IGNORECASE)
+
+
+def _span(cell, key):
+    """A cell's row_span or col_span, defaulting to 1. Anything that
+    is not a positive integer counts as 1, so a misrecorded span can
+    never inflate a row's width."""
+    value = cell.get(key) if isinstance(cell, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return 1
 
 
 def finding(check_id, severity, message, evidence="", remediation="",
@@ -276,8 +291,11 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                     break
 
         # DOC-03: table extraction. Cells must not overlap each
-        # other, every row must hold the same number of cells, and
-        # no cell may extend outside the table box.
+        # other, every row must hold the same effective number of
+        # columns once spans are counted, and no cell may extend
+        # outside the table box. A merged cell counts its full span:
+        # a header with col_span 2 counts as two columns in its row,
+        # and a cell with row_span 2 counts in the row below it too.
         for table in page.get("tables") or []:
             n_tables += 1
             cells = table.get("cells")
@@ -293,7 +311,7 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                 continue
             table_box = _bbox(table)
             cell_boxes = []
-            rows = {}
+            widths = {}
             for cell in cells:
                 box = _bbox(cell)
                 if box is None:
@@ -307,7 +325,16 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                     ))
                     continue
                 cell_boxes.append((cell, box))
-                rows.setdefault(cell.get("row"), []).append(cell)
+                row = cell.get("row")
+                col_span = _span(cell, "col_span")
+                if isinstance(row, int) and not isinstance(row, bool):
+                    for r in range(row, row + _span(cell, "row_span")):
+                        widths[r] = widths.get(r, 0) + col_span
+                else:
+                    # A cell with no usable row still counts, in its
+                    # own group, so a missing row cannot hide a
+                    # ragged table by vanishing from the count.
+                    widths[row] = widths.get(row, 0) + col_span
                 if table_box is not None:
                     if (box[0] < table_box[0] or box[1] < table_box[1]
                             or box[2] > table_box[2]
@@ -335,23 +362,27 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                             "Fix the table extraction: two cells "
                             "cannot occupy the same area.",
                         ))
-            counts = {len(v) for v in rows.values()}
+            counts = set(widths.values())
             if len(counts) > 1:
                 findings.append(finding(
                     "DOC-03", "FAIL",
                     f"table {table.get('id', '?')!r} on page {page_no} "
-                    f"has ragged rows: row cell counts are {sorted(counts)}",
+                    f"has ragged rows: row column counts are {sorted(counts)}",
                     "",
-                    "Fix the table extraction: a row with fewer "
-                    "cells than the others usually means a merged "
-                    "cell was missed or a row was split.",
+                    "Fix the table extraction: rows that disagree in "
+                    "effective column count usually mean a merged "
+                    "cell was missed, a span was misrecorded, or a "
+                    "row was split.",
                 ))
 
         # DOC-04: figure-to-caption linking. Every figure needs a
         # caption on the same page: a caption block whose text
-        # starts with "Figure" or "Fig." and whose box lies within
-        # the caption distance of the figure's box, or one linked
-        # by caption_id.
+        # starts with "Figure", "Fig." or the Arabic "شكل" and whose
+        # box lies within the caption distance of the figure's box,
+        # or one linked by caption_id. The link is checked first: a
+        # caption linked by caption_id passes whatever its text
+        # says, because the link is explicit and the text pattern is
+        # only a fallback for unlinked captions.
         captions = page.get("captions") or []
         caption_boxes = [
             (c, _bbox(c)) for c in captions
@@ -363,12 +394,12 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
             linked = False
             if figure_box is not None:
                 for caption, caption_box in caption_boxes:
-                    if not CAPTION_RE.match(caption.get("text", "")):
-                        continue
                     if caption.get("id") is not None and \
                             caption.get("id") == figure.get("caption_id"):
                         linked = True
                         break
+                    if not CAPTION_RE.match(caption.get("text", "")):
+                        continue
                     if _gap(figure_box, caption_box) <= caption_distance:
                         linked = True
                         break

@@ -69,6 +69,35 @@ def run_cli(files):
         return proc.returncode, proc.stdout
 
 
+APOSTROPHE_COMMENT_TOOL = """export const search_docs = {
+  name: "search_docs",
+  // don't allow empty query
+  /* don't { break } on braces either */
+  description: "Search the documentation for a phrase.",
+  inputSchema: {
+    // don't forget the type
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Phrase to search for." }
+    }
+  }
+};
+"""
+
+BLOCK_COMMENT_BRACE_TOOL = """export const search_docs = {
+  name: "search_docs",
+  description: "Search the documentation for a phrase.",
+  inputSchema: {
+    type: "object",
+    /* a } brace in a comment must not close the object early */
+    properties: {
+      query: { type: "string", description: "Phrase to search for." }
+    }
+  }
+};
+"""
+
+
 class McpSchemaCheckTest(unittest.TestCase):
     def test_good_tool_passes(self):
         code, out = run_cli({"servers/docs/search_docs.ts": GOOD_TOOL})
@@ -147,6 +176,41 @@ class McpSchemaCheckTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 1)
             self.assertIn("zero tools", proc.stdout)
+
+    def test_apostrophe_line_comment_passes(self):
+        """A // comment holding an apostrophe (don't) must not corrupt
+        field extraction: the tool is valid and passes MSC-03/MSC-04."""
+        code, out = run_cli({"servers/docs/search_docs.ts": APOSTROPHE_COMMENT_TOOL})
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 tool file(s), all checks passed", out)
+
+    def test_block_comment_with_apostrophe_and_braces_passes(self):
+        code, out = run_cli({"servers/docs/search_docs.ts": APOSTROPHE_COMMENT_TOOL})
+        self.assertEqual(code, 0, out)
+
+    def test_block_comment_with_brace_does_not_truncate_object(self):
+        """A } inside a /* */ comment must not close the exported
+        object early, or the fields after it go missing."""
+        code, out = run_cli({"servers/docs/search_docs.ts": BLOCK_COMMENT_BRACE_TOOL})
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 tool file(s), all checks passed", out)
+
+    def test_apostrophe_comment_does_not_mask_missing_description(self):
+        """The comment fix must not hide a real failure: a tool with
+        an apostrophe comment and no description still fails MSC-03."""
+        bad = APOSTROPHE_COMMENT_TOOL.replace(
+            '  description: "Search the documentation for a phrase.",\n', "")
+        code, out = run_cli({"servers/docs/search_docs.ts": bad})
+        self.assertEqual(code, 1, out)
+        self.assertIn("MSC-03", out)
+
+    def test_apostrophe_comment_does_not_mask_missing_input_schema(self):
+        """The comment fix must not hide a real failure: a tool with
+        an apostrophe comment and no inputSchema still fails MSC-04."""
+        bad = APOSTROPHE_COMMENT_TOOL.replace("  inputSchema: {", "  inputs: {")
+        code, out = run_cli({"servers/docs/search_docs.ts": bad})
+        self.assertEqual(code, 1, out)
+        self.assertIn("MSC-04", out)
 
     def test_multiple_files_all_checked(self):
         code, out = run_cli({

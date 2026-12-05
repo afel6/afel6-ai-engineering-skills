@@ -180,6 +180,55 @@ class TestTables(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("DOC-03", out)
 
+    def test_merged_header_cell_passes(self):
+        # One header cell with col_span 2 counts as two columns, so
+        # the header row and the two-cell body row agree.
+        doc = clean_doc()
+        doc["pages"][0]["tables"][0]["cells"] = [
+            {"row": 0, "col": 0, "col_span": 2, "x0": 72, "y0": 200,
+             "x1": 300, "y1": 230, "text": "Header"},
+            {"row": 1, "col": 0, "x0": 72, "y0": 230,
+             "x1": 180, "y1": 260, "text": "A"},
+            {"row": 1, "col": 1, "x0": 180, "y0": 230,
+             "x1": 300, "y1": 260, "text": "1"},
+        ]
+        code, out, _ = run_layout_doc(doc)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DOC-03", out)
+
+    def test_row_span_cell_passes(self):
+        # A cell with row_span 2 counts in the row below it too, so
+        # the row it spans into is not short a column.
+        doc = clean_doc()
+        doc["pages"][0]["tables"][0]["cells"] = [
+            {"row": 0, "col": 0, "row_span": 2, "x0": 72, "y0": 200,
+             "x1": 180, "y1": 260, "text": "Side"},
+            {"row": 0, "col": 1, "x0": 180, "y0": 200,
+             "x1": 300, "y1": 230, "text": "Value"},
+            {"row": 1, "col": 1, "x0": 180, "y0": 230,
+             "x1": 300, "y1": 260, "text": "1"},
+        ]
+        code, out, _ = run_layout_doc(doc)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DOC-03", out)
+
+    def test_merged_cell_with_wrong_span_still_fails(self):
+        # A header claiming col_span 3 in a two-column table is a
+        # ragged row, not a merged cell.
+        doc = clean_doc()
+        doc["pages"][0]["tables"][0]["cells"] = [
+            {"row": 0, "col": 0, "col_span": 3, "x0": 72, "y0": 200,
+             "x1": 300, "y1": 230, "text": "Header"},
+            {"row": 1, "col": 0, "x0": 72, "y0": 230,
+             "x1": 180, "y1": 260, "text": "A"},
+            {"row": 1, "col": 1, "x0": 180, "y0": 230,
+             "x1": 300, "y1": 260, "text": "1"},
+        ]
+        code, out, _ = run_layout_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("DOC-03", out)
+        self.assertIn("ragged", out)
+
 
 class TestFigureCaptions(unittest.TestCase):
     def test_figure_without_caption_fails(self):
@@ -207,6 +256,40 @@ class TestFigureCaptions(unittest.TestCase):
         code, out, _ = run_layout_doc(doc)
         self.assertEqual(code, 0, out)
         self.assertNotIn("DOC-04", out)
+
+    def test_arabic_caption_linked_by_id_passes(self):
+        # The caption_id link is checked before the caption text, so
+        # an Arabic caption passes even though its text does not
+        # start with an English figure word.
+        doc = clean_doc()
+        doc["pages"][0]["captions"][0]["text"] = "شكل 1: الجدول."
+        doc["pages"][0]["captions"][0]["y0"] = 500
+        doc["pages"][0]["captions"][0]["y1"] = 515
+        doc["pages"][0]["figures"][0]["caption_id"] = "c1"
+        code, out, _ = run_layout_doc(doc)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DOC-04", out)
+
+    def test_arabic_caption_near_figure_passes(self):
+        # An Arabic figure caption next to its figure passes on the
+        # text pattern, without any caption_id link.
+        doc = clean_doc()
+        doc["pages"][0]["captions"][0]["text"] = "شكل 1: الجدول."
+        code, out, _ = run_layout_doc(doc)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DOC-04", out)
+
+    def test_arabic_caption_unlinked_and_far_still_fails(self):
+        # Broadening the caption pattern does not blanket-pass Arabic
+        # captions: one with no caption_id link, sitting further than
+        # the distance threshold, still fails DOC-04.
+        doc = clean_doc()
+        doc["pages"][0]["captions"][0]["text"] = "شكل 1: الجدول."
+        doc["pages"][0]["captions"][0]["y0"] = 500
+        doc["pages"][0]["captions"][0]["y1"] = 515
+        code, out, _ = run_layout_doc(doc)
+        self.assertEqual(code, 1, out)
+        self.assertIn("DOC-04", out)
 
 
 class TestConfidence(unittest.TestCase):
