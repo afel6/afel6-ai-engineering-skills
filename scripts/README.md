@@ -88,8 +88,10 @@ from the repo root with `python3 -m unittest discover -s scripts/tests
 - `test_verify_template.py` — 24 tests for the `verify-template.py` template in `examples/ship-and-signal/`.
 - `test_js_statements.py` — 28 tests for the shared `js_statements.py` statement normalizer.
 - `test_pre_tool_guard.py` — 74 tests for the `pre-tool-guard.py` runtime hook.
+- `test_documented_counts.py` — 5 tests pinning the counts in this file to the collected suite.
+- `test_launch_fastapi_example.py` — 20 tests for the `app_after.py` FastAPI example in `examples/launch-security-checklist-fastapi/` (run under stubbed `fastapi`/`pydantic` modules).
 
-646 tests in total. A suite proves what its standard catches and what it
+788 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

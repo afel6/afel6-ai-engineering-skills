@@ -18,7 +18,7 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 
 ## Abuse and fraud
 
-- Restrict redirects to your own domain, and refuse redirects anywhere else — only if the app sends redirects.
+- Restrict redirects to your own domain, over HTTPS, with the origin and port validated — only if the app sends redirects. The scheme must be https, the hostname must match your domain exactly (no suffix matching), the port must be absent or 443, and the URL must carry no userinfo or credentials; refuse scheme-relative URLs and any hostname containing percent-encoding. Refuse redirects anywhere else.
 
 - Set an alert for signup spikes, so a sudden flood of accounts is noticed the same day — only if the product has public signup.
 
@@ -31,6 +31,8 @@ Use this skill before any launch, in any project and any domain. It is the pre-l
 - Cap upload sizes, so one upload cannot fill your storage — only if the product accepts uploads.
 
 ## Keys and code
+
+- Authenticate clients with a separate app credential, never with a provider key. A client that sends the provider key must be refused, exactly like a client that sends no key: the provider key is used only for server-side provider calls, and it is never compared against client input and never returned in a response.
 
 - Restrict every API key to what the platform allows, and use a credential-specific alternative where domain restriction is not possible. A browser key that the provider can domain-restrict gets a domain or app restriction, so a stolen key is useless elsewhere. A server-side key cannot be domain-restricted, so restrict it by IP allowlisting instead, and give it the least privilege and a short rotation cycle. A mobile key cannot be domain-restricted either, so give it per-key scopes, a short expiry, and a separate key per environment, so a key leaked from one build cannot spend another environment's money. A key used from many origins gets a separate key per origin or per environment, each with only the scopes that origin needs. Record which restriction each key carries in the key list, and a key with no restriction recorded is a finding, not a default.
 

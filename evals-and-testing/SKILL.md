@@ -37,6 +37,15 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Keep the losing version in the record too, because knowing what did not work stops the team from retrying it.
 - Re-run the full set after every fix, and confirm the fix helped the failing cases without hurting the others.
 
+## Keep the evaluator independent
+
+- Use a separate evaluator for the verdict: a different session, a different agent, or a human — never the agent that built the change judging its own work.
+- Write the acceptance criteria before the change is built, and freeze them: the rates, the thresholds, and what counts as a pass. The builder does not write its own pass mark.
+- Give the evaluator the frozen criteria, the golden set, the per-row results, and the commit under test — and nothing the builder added after seeing the results.
+- After the evaluator reports, the builder may fix what failed, but it must not change the code to fit the result, redefine what success means, or edit the criteria to turn a failure into a pass. A criterion changes only by a human decision, written down with the reason.
+- Report every result as verified — recomputed from the committed per-row files at the stated commit — or as an assumption, labelled as one and never presented as a measured number.
+- The eval record format in scripts/eval-check.py carries per-row outcomes only, with no field for who evaluated or which criteria were frozen, so independence is a process rule the team follows, not something the checker enforces. Record the evaluator and the frozen criteria beside the run record, in the same commit as the per-row files.
+
 ## Test significance before claiming a win
 
 - Test significance before claiming an improvement, using McNemar for paired yes or no outcomes, and report the p value beside the improvement. The p value is exact, not an approximation: under the null the gains are Binomial(b + c, 0.5), so p = 2 * P(X <= min(b, c)), capped at 1.0. A balanced case proves the point — one gain and one loss (b = 1, c = 1) gives p = 1.0, no evidence of a difference at all, where the old chi-square approximation gave about 0.48. The confidence interval for the difference is still Newcombe method 10; the interval is a separate number from the p value and it stays.

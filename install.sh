@@ -53,6 +53,8 @@ SKILLS=(
 echo "afel6-ai-engineering-skills — installer"
 echo "----------------------------------------"
 echo
+echo "Using Codex, Cursor, Copilot or Gemini CLI instead? See docs/agent-adaptation.md for the equivalent paths."
+echo
 echo "Available skills:"
 i=1
 for skill in "${SKILLS[@]}"; do

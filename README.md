@@ -62,9 +62,64 @@ but for science" — the agent picks rag-quality, structured-retrieval, rag-patt
 agent-harness-safety, evals-and-testing, launch-security-checklist,
 token-economics-and-caching and ship-and-signal, then builds it sprint by sprint.
 
+## Which skill, when? (skill-selection map)
+
+Start from the job, not the skill name. The master prompt in
+[prompts/build-a-system.md](prompts/build-a-system.md) already picks skills
+per system type — this map is the short version for when you are choosing by
+hand.
+
+**Entry points**
+
+- Starting from an idea for a whole system: use the master prompt above.
+- You already have a system and want to know if a change helped:
+  `evals-and-testing`.
+- You are about to launch: `launch-security-checklist`, then
+  `vibecode-security` if the app was AI-built.
+- You are about to build anything with an AI assistant:
+  `vibe-code-safety` first.
+- You want to know if a number can be trusted: `evals-and-testing` for the
+  method, `judge-calibration` before you trust any automated judge.
+
+**The six harness skills — which one, when**
+
+| Your situation | Use |
+| --- | --- |
+| Building a whole app from a short idea, and the builder must not grade its own work | `harness-design` — planner, generator and evaluator around one prompt, sprint contracts, hard thresholds |
+| One long task, too big for a single chat, that must end with a verified result and an updated CLAUDE.md | `harness-prompt` — plan, context, tools, checks and rules in seven layers |
+| Auditing what a harness is made of | `harness-anatomy` — seven subsystems, minimal / adequate / maximal scoring, from a study of eleven production harnesses |
+| Auditing what you control day to day in a harness | `agent-control` — eight pillars, the three-file harness, prompt-as-code; it crosswalks its eight pillars against the seven subsystems |
+| The same harness runs under more than one model family | `harness-profiles` — one profile per model family; never transplant a tuned harness unchanged |
+| Improving a harness that repeats the same task and can be graded | `loop-engineering` — write the three scoring sets first, let a small editor propose edits, keep only the winner |
+
+Two common confusions: `agent-control` audits, `agent-harness-safety`
+enforces — the audit finds the missing hook, the safety skill is the deny
+hook, the per-agent identity and the audit log that fix it. And
+`harness-design` builds a whole app while `harness-prompt` runs one long
+task — if there is no app to build, you want the prompt, not the design.
+
+**Recommended sequences**
+
+- Building an agent: `agent-frameworks` → `agent-control` → `harness-design`
+  (or `harness-prompt` for one long task) → `agent-harness-safety` →
+  `agent-production` → `evals-and-testing` → `harness-profiles` if it runs
+  under more than one model → `loop-engineering` to keep improving it.
+- Shipping a RAG system: `document-ingestion-and-ocr` →
+  `rag-patterns` → `rag-quality` → `structured-retrieval` for long,
+  structured documents → `evals-and-testing` → `judge-calibration`
+  before trusting an automated judge → `token-economics-and-caching` →
+  `launch-security-checklist`.
+- Hardening an application: `vibe-code-safety` → `vibecode-security` →
+  `launch-security-checklist` → `agent-harness-safety` if agents act on
+  live state → `real-world-testing` → `safe-deployment` →
+  `incident-response`.
+
 ## How to use them with any coding agent
 
-Skills are plain Markdown. Any coding agent can read them.
+Skills are plain Markdown. Any coding agent can read them. Using Codex,
+Cursor, Copilot, or Gemini CLI instead of Claude Code? See
+[docs/agent-adaptation.md](docs/agent-adaptation.md) for the equivalent of
+CLAUDE.md, the skills folder, and hooks in each agent.
 
 **Quick install**
 

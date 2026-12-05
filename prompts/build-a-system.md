@@ -10,6 +10,8 @@ needs, plans it, builds it one feature at a time, and proves it works.
 2. Copy the whole prompt below into your agent, fill in the blanks, and send it.
 3. Answer the agent's questions, then let it work sprint by sprint.
 4. Do not accept a feature until its checks pass. That is the whole point.
+5. If two skills look like they fit the same job — especially the six harness
+   skills — check the skill-selection map in the repo README before you pick.
 
 ---
 
@@ -142,6 +144,25 @@ Before you call anything done, measure it:
   token-economics-and-caching.
 - Report only numbers you actually measured. Never invent a benchmark, a
   user, or a result. If something was not measured, say so plainly.
+
+STEP 4b — INDEPENDENT EVALUATION
+A builder must never grade its own work. The evaluator is a separate role
+from the generator: a different session, a different agent, or a human —
+never the agent that built the feature checking its own work.
+- Write the acceptance criteria before the build starts, in the plan, and
+  freeze them: what passes, what fails, and the numbers each sprint must
+  hit. The generator does not write its own pass mark.
+- Give the evaluator an evidence pack: the frozen criteria, the golden test
+  set, the per-row results, and the exact commit under test — nothing the
+  generator added after the fact.
+- After the evaluator reports, the generator may fix what failed, but it
+  must not change the implementation to fit the result, redefine what
+  success means, or edit the criteria to turn a failure into a pass. A
+  criterion changes only by a human decision, written down with the reason.
+- Report every result in one of two columns: verified — a number recomputed
+  from the committed per-row files at the stated commit — or assumed —
+  anything not yet measured, labelled as an assumption and never presented
+  as a measured number.
 
 STEP 5 — DELIVER
 Deliver the working system plus: plan.md, a README that explains the problem,
