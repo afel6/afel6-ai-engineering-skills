@@ -45,8 +45,18 @@ Statistics, kept honest and simple:
   p = 1.0, not the 0.48 the approximation returns. chi2 =
   (b - c)^2 / (b + c) is still reported for reference, but the
   significance decision uses the exact p-value.
-- If b + c < 10 the test is underpowered: the p-value is reported but no
-  significance is claimed, whatever it says.
+- Power is about the ability to detect an effect, and the exact test
+  is valid at any discordant count — there is no approximation to
+  break down — so a significant result proves the test had enough
+  power for the effect it found: b = 7, c = 0 on 25 questions gives
+  exact p = 0.015625, and the improvement stands. The underpowered
+  warning (EVAL-05) fires only when the result is NOT significant
+  and fewer than 10 discordant pairs back it, where the non-result
+  may be a power failure rather than a real absence. With fewer
+  than 6 discordant pairs the exact test cannot reach p below 0.05
+  at all (2 * 0.5^5 = 0.0625), so a non-significant result on that
+  few pairs says nothing either way. 10 is a judgment threshold for
+  trusting a non-result, not a validity threshold for the test.
 - The confidence interval for the accuracy difference is Newcombe
   (1998) method 10 for paired proportions: the Wilson score interval
   of each marginal proportion, combined with the phi correction for
@@ -479,9 +489,15 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
         "ci_hi": ci_hi,
     }
 
-    # EVAL-05: power. With fewer than 10 discordant pairs the test
-    # cannot say anything reliable, whatever the p-value says.
-    if b + c < 10:
+    # EVAL-05: power. The exact test is valid at any discordant
+    # count, so a significant result proves the test had enough power
+    # for the effect it found. The warning guards the opposite error:
+    # a non-significant result on fewer than 10 discordant pairs,
+    # where the non-result may be a power failure rather than a real
+    # absence. With no discordant pairs at all there is no test to
+    # warn about — identical outcomes are a fact about the sample,
+    # and the confidence interval says how much it leaves open.
+    if 0 < b + c < 10 and p >= ALPHA:
         findings.append({
             "id": "EVAL-05",
             "severity": "WARN",
@@ -537,16 +553,6 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, b={b} improvements, c={c} regressions, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
             "remediation": "Do not merge or release on this evidence. A human must decide explicitly whether these regressions are acceptable — the checker will not pass a candidate that regresses on nearly every discordant case.",
         })
-    elif b + c < 10:
-        findings.append({
-            "id": "EVAL-04",
-            "severity": "WARN",
-            "file": "comparison",
-            "line": 0,
-            "message": "not enough evidence — the test is underpowered, so no improvement is claimed",
-            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, p={p:.3f} on {b + c} discordant pairs",
-            "remediation": "Grow the golden set and re-run; do not present the difference as a win.",
-        })
     elif p < ALPHA and diff > 0:
         findings.append({
             "id": "EVAL-04",
@@ -566,6 +572,20 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "message": f"significant regression: candidate is worse and the difference is significant (p={p:.3f})",
             "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
             "remediation": "Do not merge. Diagnose the failing stage first — check retrieval before ranking, ranking before generation — and fix the stage that failed.",
+        })
+    elif b + c < 10:
+        # Non-significant on few discordant pairs: the non-result may
+        # be a power failure, so no improvement is claimed. A
+        # significant result never reaches this branch — it was
+        # decided above, whatever the discordant count.
+        findings.append({
+            "id": "EVAL-04",
+            "severity": "WARN",
+            "file": "comparison",
+            "line": 0,
+            "message": "not enough evidence — the test is underpowered, so no improvement is claimed",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, p={p:.3f} on {b + c} discordant pairs",
+            "remediation": "Grow the golden set and re-run; do not present the difference as a win.",
         })
     else:
         findings.append({
@@ -758,6 +778,75 @@ def self_test():
             "message": f"the skill does not state the sample size or the paired counts (b, c) for the numeric-match and citation comparisons — the p-values were reported without them — and the stated p-values imply they ran on at most {maxima['numeric match']} and {maxima['citation']} items, not the full 1782-question set",
             "evidence": "feasible ranges end at the exact binomial inversion maxima above; " + detail,
             "remediation": "Publish the paired counts (b and c) and the set size beside the numeric-match and citation numbers in the skill, as the skill itself now requires. Until then the worked p-values are reported, not recomputable.",
+        })
+
+    # EVAL-S7/S8: the power rule. A significant exact result stands
+    # whatever the discordant count — the test had enough power for
+    # the effect it found — while a non-significant result on fewer
+    # than 10 discordant pairs still warns that the non-result may
+    # be a power failure. The Gemini build case is the pin: 25
+    # questions, b=7, c=0, exact p=0.015625.
+    def _outcomes(a, b, c, d):
+        base, cand = {}, {}
+        i = 0
+        for count, base_ok, cand_ok in ((a, True, True), (b, False, True),
+                                        (c, True, False), (d, False, False)):
+            for _ in range(count):
+                i += 1
+                rid = f"q{i:03d}"
+                base[rid] = base_ok
+                cand[rid] = cand_ok
+        return base, cand
+
+    base, cand = _outcomes(18, 7, 0, 0)
+    s7, _ = compare(base, cand, None, "baseline.jsonl", "candidate.jsonl", "")
+    s7_verdict = [f for f in s7 if f["id"] == "EVAL-04"]
+    s7_power = [f for f in s7 if f["id"] == "EVAL-05"]
+    if s7_verdict and s7_verdict[0]["severity"] == "PASS" and not s7_power:
+        findings.append({
+            "id": "EVAL-S7",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "a significant exact result stands on few discordant pairs: b=7, c=0 on 25 questions gives p=0.015625 and the improvement passes with no underpowered warning",
+            "evidence": "EVAL-04 PASS improvement, no EVAL-05 finding",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "EVAL-S7",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "a significant exact result on few discordant pairs does not pass: b=7, c=0 on 25 questions must be an improvement, not an underpowered warning",
+            "evidence": "",
+            "remediation": "Fix the EVAL-04/EVAL-05 power rule: a significant result proves the test had enough power for the effect it found.",
+        })
+
+    base, cand = _outcomes(20, 2, 1, 2)
+    s8, _ = compare(base, cand, None, "baseline.jsonl", "candidate.jsonl", "")
+    s8_verdict = [f for f in s8 if f["id"] == "EVAL-04"]
+    s8_power = [f for f in s8 if f["id"] == "EVAL-05"]
+    if (s8_power and s8_power[0]["severity"] == "WARN"
+            and s8_verdict and s8_verdict[0]["severity"] == "WARN"):
+        findings.append({
+            "id": "EVAL-S8",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "a non-significant result on few discordant pairs still warns: b=2, c=1 on 25 questions gives p=1.000 and the underpowered warning fires",
+            "evidence": "EVAL-05 WARN underpowered, EVAL-04 WARN not enough evidence",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "EVAL-S8",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "a non-significant result on few discordant pairs does not warn: b=2, c=1 on 25 questions must carry the underpowered warning",
+            "evidence": "",
+            "remediation": "Fix the EVAL-05 rule: it must fire when the result is not significant and fewer than 10 discordant pairs back it.",
         })
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")

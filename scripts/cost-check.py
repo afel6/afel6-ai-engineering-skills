@@ -46,7 +46,7 @@ optional and defaults to 0: the tokens this invocation wrote to the
 provider's prompt cache. A cache write costs MORE than plain input —
 1.25x the base input rate for a short-lived cache on Anthropic and
 OpenAI, 2x for Anthropic's 1-hour cache, 2.5x for OpenAI's 12-hour
-cache (vendor pricing pages, read 2026-12-04) — so a row that reads
+cache (vendor pricing pages, read 2026-12-05) — so a row that reads
 from cache without recording what it paid to write the cache
 understates its bill, and a caching saving judged without the write
 cost is not a saving. Prices are per 1,000 tokens; the default prices are the skill's

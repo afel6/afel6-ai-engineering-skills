@@ -27,7 +27,10 @@ Checks:
     AIR-01  FAIL  outbound call to a known hosted-model/API host,
                   unless that host was passed with --allow-host
     AIR-02  WARN  outbound call to any other external host
-                  (it may be a legitimate local service — you decide)
+                  (it may be a legitimate local service — you decide).
+                  A call through a module-level string constant is
+                  resolved to the constant's URL, so a named constant
+                  is checked at its call sites, not at its definition.
     AIR-03  PASS  outbound call to a local host (localhost, private IP,
                   or a bare service name) — listed, not a problem
     AIR-04  FAIL  hardcoded key in code that could leave the machine
@@ -46,7 +49,11 @@ Checks:
                   a call with a dynamic URL. A hosted call inside a
                   helper function passes only when every call site of
                   that helper sits inside such an if, in the same file
-                  or another file in the scanned tree. Other files,
+                  or another file in the scanned tree. A named constant
+                  holding a hosted URL is not a call site: the
+                  definition is never flagged, and the call sites that
+                  use the constant are checked instead, with the
+                  constant's URL resolved at each site. Other files,
                   and Python files that cannot be parsed, keep the old
                   check: an opt-in word anywhere in the file. WARN when
                   hosted calls exist but no local runtime is
@@ -54,7 +61,10 @@ Checks:
                   is not recognised; helpers are matched by name, not
                   by import, so two helpers sharing a name count as
                   one; dynamic dispatch, decorators, and re-exports
-                  across packages are not tracked.
+                  across packages are not tracked; only module-level
+                  string constants are resolved — a URL built inside a
+                  function, by concatenation, or by formatting is
+                  reported as a dynamic URL.
 
 A finding is a signal to look, not a verdict. A call the script cannot
 classify — a dynamic URL, a host built from variables — is reported as a
@@ -735,6 +745,82 @@ def extract_host(line):
     return "", "dynamic"
 
 
+def _module_constants_py(text):
+    """{name: str} for module-level NAME = "string" assignments.
+
+    Only a plain string constant assigned at module level. A value
+    built by concatenation, formatting, or a call is not resolved:
+    the scanner says so instead of guessing what it holds.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return {}
+    constants = {}
+    for node in tree.body:
+        target, value = None, None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        ):
+            constants[target.id] = value.value
+    return constants
+
+
+_JS_CONST_RE = re.compile(
+    r"""^\s*(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(["'])(.*?)\2""",
+    re.DOTALL,
+)
+
+
+def _module_constants_js(statements):
+    """{name: str} for top-level const/let/var NAME = "string" statements.
+
+    Only a plain quoted string on the same joined statement. Template
+    literals and concatenated values are not resolved.
+    """
+    constants = {}
+    for stmt in statements:
+        m = _JS_CONST_RE.match(stmt.text)
+        if m:
+            constants[m.group(1)] = m.group(3)
+    return constants
+
+
+# A line that only defines a named URL constant is not a call site:
+# HOSTED_FALLBACK_URL = "https://api.openai.com/..." defines the
+# target, it does not call it. Flagging the definition as a hosted
+# call would punish the exact fix AIR-02 advises.
+_URL_ASSIGN_RE = re.compile(
+    r"""^\s*(?:(?:const|let|var)\s+)?[A-Za-z_$][A-Za-z0-9_$.]*\s*=\s*['"]https?://"""
+)
+
+# Quoted string contents, stripped before identifier lookup so a
+# constant's name inside a string argument does not resolve it.
+_QUOTED_RE = re.compile(r"""(['"])(?:(?!\1).)*\1""")
+
+
+def _resolve_constant_host(code_text, constants):
+    """Host of a module-level string constant named in code_text, or "".
+
+    code_text must already have string literals stripped, so only
+    identifiers that are actually code can resolve. The first named
+    constant holding a URL wins.
+    """
+    for name in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", code_text):
+        value = constants.get(name)
+        if isinstance(value, str) and value.startswith(("http://", "https://")):
+            m = URL_RE.search(value)
+            if m:
+                return host_of(m.group(1))
+    return ""
+
+
 def check_keys(path, text):
     """AIR-04: hardcoded key-like values in code (not in .env files,
     where keys belong, and not in tests)."""
@@ -795,20 +881,33 @@ def scan(root, allow_hosts):
         units, is_js = _call_units(path, text)
         if rel.endswith(".py"):
             file_guards[rel] = guarded_lines_for_python(text)
+            constants = _module_constants_py(text)
         elif is_js:
-            file_guards[rel] = guarded_lines(
-                normalize_js_statements(text), OPT_IN_RE
-            )
+            stmts = normalize_js_statements(text)
+            file_guards[rel] = guarded_lines(stmts, OPT_IN_RE)
+            constants = _module_constants_js(stmts)
+        else:
+            constants = {}
 
         for line_no, unit_text, first_line, end_line in units:
             # Call patterns match code, not words inside a string:
             # a string that mentions fetch( is not a call.
             code_text = strip_js_strings(unit_text) if is_js else unit_text
             is_call = any(p.search(code_text) for p in CALL_PATTERNS)
+            if not is_call and _URL_ASSIGN_RE.match(unit_text):
+                continue  # a named URL constant definition, not a call site
             has_url = bool(URL_RE.search(unit_text) or WSS_RE.search(unit_text))
             if not is_call and not has_url:
                 continue
             host, kind = extract_host(unit_text)
+            if is_call and kind == "dynamic":
+                # A call through a module-level string constant resolves
+                # to the constant's URL: the call is checked at this
+                # site with the real host, and is no longer "dynamic".
+                lookup = code_text if is_js else _QUOTED_RE.sub("", unit_text)
+                resolved = _resolve_constant_host(lookup, constants)
+                if resolved:
+                    host, kind = resolved, "literal"
             evidence = redact_evidence(lines[line_no - 1].strip())[:160]
             if kind == "relative":
                 continue  # same-origin path, not an outbound call
@@ -818,7 +917,7 @@ def scan(root, allow_hosts):
                         "id": "AIR-02", "severity": "WARN", "file": rel, "line": line_no,
                         "message": "outbound call with a dynamic URL — the target cannot be checked statically; confirm it is local",
                         "evidence": evidence,
-                        "remediation": "make the target explicit (a named constant or config value) so it can be audited, or waive it in writing",
+                        "remediation": "make the target explicit (a named constant or config value) so it can be audited — the scanner resolves a module-level string constant at its call sites — or waive it in writing",
                     })
                 continue
             if not host:

@@ -57,7 +57,8 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   Status: **verified** — figures checked against the paper abstract; the
   paper's code and benchmark links point at an anonymous review-time
   address that no longer answers (410 Gone), so the numbers cannot be
-  reproduced from released artifacts.
+  reproduced from released artifacts. Re-checked live 5 December 2026:
+  the arXiv page exists (submitted 3 Sep 2026, v2 13 Oct 2026).
 - **PageIndex** — a vectorless reasoning-based retrieval engine, described
   on its site, in its GitHub repo and in a Medium article by Vishal Mysore.
   The source for the structured-retrieval figures (98.7 percent on
@@ -531,7 +532,7 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   read in the primary source, December 2026. Note: the post ships a
   Google profile but does not publish what changed; no Google deltas are
   recorded.
-- **OpenTelemetry GenAI semantic conventions v0.1.0 (open-telemetry/semantic-conventions-genai repository, release v0.1.0, 21 November 2026)** — the client inference, retrieval, tool execution, agent and metrics documents: span names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool, invoke_agent), the gen_ai.* attribute table including opt-in content attributes, and the standard metrics; Development status. The v0.1.0 release notes list the breaking changes since v1.41.0: gen_ai.usage.cache_creation.input_tokens renamed to gen_ai.usage.cache_write.input_tokens; gen_ai.client.token.usage histogram and gen_ai.token.type replaced by the gen_ai.client.inference.usage.* counters and gen_ai.client.inference.operation.* histograms; inference calls moved off gen_ai.client.operation.duration onto the new gen_ai.client.inference.duration; gen_ai.workflow.name replaced by gen_ai.agent.name; gen_ai.agent.id and gen_ai.agent.version removed from the internal agent span. Release notes: https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0 Cited in: `product-ai-architecture`, `otel-genai-tracing`, `agent-production`. Status: **verified** — read in the repository and the release notes, 5 December 2026. Note: every GenAI name is Development status; gen_ai.client.operation.duration still exists on main but must not be used for inference, embeddings, tool execution, agent invocation or retrieval.
+- **OpenTelemetry GenAI semantic conventions v0.1.0 (open-telemetry/semantic-conventions-genai repository, release v0.1.0, 21 November 2026)** — the client inference, retrieval, tool execution, agent and metrics documents: span names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool, invoke_agent), the gen_ai.* attribute table including opt-in content attributes, and the standard metrics; Development status. The v0.1.0 release notes list the breaking changes since v1.41.0: gen_ai.usage.cache_creation.input_tokens renamed to gen_ai.usage.cache_write.input_tokens; gen_ai.client.token.usage histogram and gen_ai.token.type replaced by the gen_ai.client.inference.usage.* counters and gen_ai.client.inference.operation.* histograms; inference calls moved off gen_ai.client.operation.duration onto the new gen_ai.client.inference.duration; gen_ai.workflow.name replaced by gen_ai.agent.name; gen_ai.agent.id and gen_ai.agent.version removed from the internal agent span. Release notes: https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0 Cited in: `product-ai-architecture`, `otel-genai-tracing`, `agent-production`. Status: **verified** — read in the repository and the release notes, 5 December 2026. The v0.1.0 release itself was verified on the GitHub releases page that day; the 21 November 2026 date is the release record's date as corroborated by secondary sources — the GitHub page text does not expose the date directly. Note: every GenAI name is Development status; gen_ai.client.operation.duration still exists on main but must not be used for inference, embeddings, tool execution, agent invocation or retrieval.
 - **Anthropic pricing page (Claude Platform docs)** — current model rates per million tokens, read 5 December 2026: Claude Opus 5.5 $4 input / $20 output, Claude Sonnet 5.5 $2 / $10, Claude Haiku 5.5 $0.10 / $0.50 for prompts up to 100,000 tokens, Claude Fable 5.2 $8 / $40; legacy Opus 4.5/4.6/4.7/4.8/5 $5 / $25, Sonnet 4.6 $3 / $15, retired Opus 4/4.1 $15 / $75. Prompt caching: 5-minute write 1.25x, 1-hour write 2x, cache read 0.1x on most models, 0.05x on Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10), 0.025x on Fable 5.2, Mythos 5.2 ($0.20) and Fable 5.1, Mythos 5.1 ($0.25). https://platform.claude.com/docs/en/about-claude/pricing Cited in: none in this batch — verification record only. Status: **verified** — read on the official pricing docs, 5 December 2026.
 - **OWASP Top 10 for Agentic Applications 2026** — OWASP GenAI Security
   Project, Agentic Security Initiative, published 9 December 2025 —
@@ -566,14 +567,19 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1; break-even after one
   cache read for the 5-minute write and two for the 1-hour write. Cited
   in: `token-economics-and-caching`. Status: **verified** — read on the
-  pricing page 4 December 2026.
+  pricing page 5 December 2026. Anthropic has no 12-hour cache tier
+  (only the 5-minute and 1-hour writes); the 12-hour 2.5x tier is
+  OpenAI's, stated on the OpenAI line below.
 - **OpenAI pricing page** — prompt caching prices per million tokens:
   30-minute cache write 1.25x the input rate and 12-hour write 2.5x (for
   example GPT-6.2 Astra input $8.00, 30-minute write $10.00, 12-hour
   write $20.00); cached input 0.1x on GPT-6 Astra and 0.05x on GPT-6.1
   Sol, GPT-6.2 Sol and GPT-6.2 Astra; older models list no separate
   write price. Cited in: `token-economics-and-caching`. Status:
-  **verified** — read on the pricing page 4 December 2026.
+  **verified** — read on the pricing page 5 December 2026. GPT-6 Astra
+  ($10 input / $50 output per 1M tokens) and GPT-6.1 Sol ($2 / $10) are
+  listed on the same page, as are GPT-6.2 Astra ($8 / $40) and GPT-6.2
+  Sol ($2 / $10).
 - **WCAG 2.2 (W3C)** — the AA contrast thresholds the skill states:
   4.5:1 for normal text, 3:1 for large text, 3:1 for non-text interface
   components and graphical objects. Cited in: `real-world-testing`.

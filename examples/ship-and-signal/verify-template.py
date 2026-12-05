@@ -21,7 +21,9 @@ Claims file: JSON or JSONL. JSON accepts a list of claims or
 "command" is the argv list that recomputes it — exit 0 means the claim
 holds, any other exit means it failed. "command" may also be a string,
 which is split on whitespace. "contains" is optional: a substring that
-must appear in the command's standard output for the claim to pass.
+must appear in the command's standard output or standard error for the
+claim to pass — test runners such as unittest write their summary to
+standard error, so standard output alone would miss it.
 "cwd" is optional: the directory the command runs in, relative to the
 claims file.
 
@@ -122,7 +124,7 @@ def run_claim(claim, timeout, base_dir):
                 "reason": f"exit {proc.returncode}"
                           + (f": {detail}" if detail else "")}
     if claim.get("contains") is not None \
-            and claim["contains"] not in proc.stdout:
+            and claim["contains"] not in proc.stdout + proc.stderr:
         return {"id": claim["id"], "statement": claim["statement"],
                 "passed": False,
                 "reason": f"output did not contain {claim['contains']!r}"}

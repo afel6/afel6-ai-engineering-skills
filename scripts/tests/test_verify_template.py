@@ -134,6 +134,17 @@ class TestRunClaim(unittest.TestCase):
              "contains": "ok"}, 60, ".")
         self.assertTrue(result["passed"])
 
+    def test_contains_match_in_stderr_passes(self):
+        # python3 -m unittest writes its "OK" summary to stderr, not
+        # stdout: a contains check that reads stdout alone would fail
+        # a claim whose command is a passing test run.
+        result = verify.run_claim(
+            {"id": "C-01", "statement": "tests pass",
+             "command": ["python3", "-c",
+                         "import sys; sys.stderr.write('OK\\n')"],
+             "contains": "OK"}, 60, ".")
+        self.assertTrue(result["passed"])
+
     def test_string_command_is_split(self):
         result = verify.run_claim(
             {"id": "C-01", "statement": "ok",

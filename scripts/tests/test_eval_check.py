@@ -93,13 +93,24 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("identical outcomes", out)
 
-    def test_underpowered_test_claims_nothing(self):
-        # 6 discordant pairs, all favouring the candidate: the raw
-        # p-value is below 0.05, but the test is underpowered, so no
-        # improvement may be claimed.
-        base, cand = make_run(a=80, b=6, c=0, d=14)
-        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand})
+    def test_significant_result_on_few_discordant_pairs_passes(self):
+        # The Gemini build case: 25 questions, b=7, c=0, exact
+        # p=0.015625. A significant exact result proves the test had
+        # enough power for the effect it found, so the underpowered
+        # warning must not block it — not even under --strict.
+        base, cand = make_run(a=18, b=7, c=0, d=0)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--strict"])
         self.assertEqual(code, 0, out)
+        self.assertIn("improvement", out)
+        self.assertNotIn("underpowered", out)
+
+    def test_nonsignificant_small_sample_still_warns(self):
+        # The same small set, but no significant result: b=2, c=1,
+        # p=1.000. The non-result may be a power failure, so the
+        # underpowered warning still fires and --strict still fails it.
+        base, cand = make_run(a=20, b=2, c=1, d=2)
+        code, out, _ = run_eval({"baseline.jsonl": base, "candidate.jsonl": cand}, args=["--strict"])
+        self.assertEqual(code, 1, out)
         self.assertIn("underpowered", out)
         self.assertIn("not enough evidence", out)
         self.assertNotIn("improvement: candidate is better", out)

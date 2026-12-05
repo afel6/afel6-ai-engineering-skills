@@ -484,6 +484,82 @@ class TestHelperTaint(unittest.TestCase):
         self.assertEqual(code, 1, out)
 
 
+class TestModuleConstants(unittest.TestCase):
+    """A named URL constant is checked at its call sites, not at its
+    definition: defining HOSTED_FALLBACK_URL at module level and using
+    it only inside an opt-in if is exactly the fix AIR-02 advises,
+    so the definition must never be flagged and a guarded use must
+    pass, while an unguarded use still fails at the call site."""
+
+    LOCAL = (
+        "import requests\n"
+        "requests.post('http://127.0.0.1:11434/api/generate', json={})\n"
+    )
+    CONST = 'HOSTED_FALLBACK_URL = "https://api.openai.com/v1/chat/completions"\n'
+    ARGS = ["--allow-host", "api.openai.com", "--strict"]
+
+    def test_guarded_constant_use_passes(self):
+        code, out = run_check({
+            "local.py": self.LOCAL,
+            "app.py": self.CONST
+            + "import os, urllib.request\n"
+            + "if os.getenv(\"USE_HOSTED_FALLBACK\"):\n"
+            + "    urllib.request.Request(HOSTED_FALLBACK_URL)\n",
+        }, args=self.ARGS)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-05", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_unguarded_constant_use_fails_at_the_call_site(self):
+        code, out = run_check({
+            "local.py": self.LOCAL,
+            "app.py": self.CONST
+            + "import urllib.request\n"
+            + "urllib.request.Request(HOSTED_FALLBACK_URL)\n",
+        }, args=self.ARGS)
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-05", findings_of(out))
+        self.assertIn("app.py:3", out)  # the call site, not line 1
+
+    def test_constant_used_in_both_places_fails_only_at_the_unguarded_site(self):
+        code, out = run_check({
+            "local.py": self.LOCAL,
+            "app.py": self.CONST
+            + "import os, urllib.request\n"
+            + "if os.getenv(\"USE_HOSTED_FALLBACK\"):\n"
+            + "    urllib.request.Request(HOSTED_FALLBACK_URL)\n"
+            + "urllib.request.Request(HOSTED_FALLBACK_URL)\n",
+        }, args=self.ARGS)
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-05", findings_of(out))
+        fail_lines = [l for l in out.splitlines() if l.startswith("FAIL")]
+        air05 = [l for l in fail_lines if "AIR-05" in l]
+        self.assertEqual(len(air05), 1)
+        self.assertIn("app.py:5", air05[0])  # the unguarded site only;
+        # the guarded site on line 4 appears as a PASS AIR-01 line,
+        # which is correct — it is not a failure.
+
+    def test_constant_definition_alone_is_not_a_hosted_call(self):
+        code, out = run_check({
+            "local.py": self.LOCAL,
+            "app.py": self.CONST,
+        }, args=self.ARGS)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-05", findings_of(out))
+
+    def test_js_constant_use_guarded_passes(self):
+        code, out = run_check({
+            "app.js": (
+                "fetch('http://127.0.0.1:11434/api/generate');\n"
+                "const HOSTED_URL = \"https://api.openai.com/v1/chat/completions\";\n"
+                "if (process.env.USE_HOSTED_FALLBACK) { await fetch(HOSTED_URL); }\n"
+            ),
+        }, args=self.ARGS)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-05", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+
+
 class TestOutput(unittest.TestCase):
     def test_json_output_has_shared_format(self):
         code, out = run_check({
