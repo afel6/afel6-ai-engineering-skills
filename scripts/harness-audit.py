@@ -257,6 +257,65 @@ def _hook_id_field_re(hook_id):
                       re.IGNORECASE)
 
 
+_HOOK_COMMAND_INTERPRETERS = {"python", "python3", "node", "deno", "bun",
+                              "sh", "bash", "zsh", "pwsh", "powershell"}
+_HOOK_SCRIPT_EXTS = (".py", ".sh", ".js", ".ts", ".mjs", ".cjs")
+
+
+def _command_hook_name(command):
+    """Derive a hook's identity from its command string, else None.
+
+    A settings hook runs a command such as "python3 scripts/pre-tool-guard.py":
+    the identity is the script's name without its extension ("pre-tool-guard"),
+    because that is what a hooks log names in its hook field. The interpreter
+    ("python3") is not an identity, and neither is the event type. A bare
+    command with no path and no extension ("deny-write-prod") is its own
+    identity. Flags are skipped, and a command with no usable token yields
+    nothing rather than a guess.
+    """
+    if not isinstance(command, str):
+        return None
+    fallback = None
+    for token in command.split():
+        token = token.strip("\"'")
+        if token.startswith("-"):
+            continue
+        base = os.path.basename(token)
+        stem, ext = os.path.splitext(base)
+        if not stem or stem in _HOOK_COMMAND_INTERPRETERS:
+            continue
+        if ext.lower() in _HOOK_SCRIPT_EXTS or "/" in token or "\\" in token:
+            return stem
+        if fallback is None:
+            fallback = stem
+    return fallback
+
+
+def _hook_entry_names(entry):
+    """All identities one settings hook entry registers.
+
+    An entry may name itself ("name"), and it may run a command whose script
+    name is the identity the log records; a nested entry lists its hooks
+    under "hooks". Every identity counts: a log line matches when it names
+    any of them, so the event type, the entry name and the command-derived
+    name are all accepted.
+    """
+    names = []
+    if not isinstance(entry, dict):
+        return names
+    if entry.get("name"):
+        names.append(str(entry["name"]))
+    if entry.get("command"):
+        derived = _command_hook_name(entry["command"])
+        if derived:
+            names.append(derived)
+    hooks = entry.get("hooks")
+    if isinstance(hooks, list):
+        for hook in hooks:
+            names.extend(_hook_entry_names(hook))
+    return names
+
+
 def _names_registered_hook(content, hook_names):
     """Return the registered hook ID named in the content, else None.
 
@@ -663,11 +722,23 @@ def audit(root):
             hooks_registered = name
             hooks_value = data["hooks"]
             if isinstance(hooks_value, dict):
-                hook_names = [str(k) for k in hooks_value]
+                # Nested form: {"PreToolUse": [{"matcher": ..., "hooks":
+                # [{"type": "command", "command": "python3 scripts/pre-tool-guard.py"}]}]}
+                # The dict keys are event types, not hook identities, so
+                # each entry also contributes the identities from its
+                # command: a log line matches EITHER the event type OR
+                # the command-derived name.
+                for event_type, entries in hooks_value.items():
+                    hook_names.append(str(event_type))
+                    if isinstance(entries, list):
+                        for entry in entries:
+                            hook_names.extend(_hook_entry_names(entry))
+                    elif isinstance(entries, dict):
+                        hook_names.extend(_hook_entry_names(entries))
             elif isinstance(hooks_value, list):
                 for item in hooks_value:
-                    if isinstance(item, dict) and item.get("name"):
-                        hook_names.append(str(item["name"]))
+                    if isinstance(item, dict):
+                        hook_names.extend(_hook_entry_names(item))
                     elif isinstance(item, str):
                         hook_names.append(item)
             break

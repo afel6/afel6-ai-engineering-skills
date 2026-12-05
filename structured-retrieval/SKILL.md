@@ -42,7 +42,9 @@ The two sources behind this skill are STAIR, a generative retrieval system from 
 
 - Build a section tree from headings before changing anything else, using the document's own Table of Contents or its heading levels.
 - Store each section with its full path in the tree, such as chapter, section and subsection, so the retriever knows where every section sits.
+- Record form_type and filing_date in the metadata of every section that comes from a filing, beside the section path, so the retriever can tell an original filing from its amendment.
 - Retrieve whole sections instead of flat chunks, and pass the section path with the text so the model sees the context the headings carry.
+- Prefer the latest amendment at retrieval time: when two sections cover the same company and fiscal period, keep only the one from the filing with the newer filing_date, or the 10-K/A over the 10-K, and drop the superseded section from the candidate list before ranking, so the superseded version can never outrank the restatement. Log every superseded section you drop, because a dropped section is evidence you chose, not evidence you lost.
 - Constrain generated answers to real section titles, and reject any answer that cites a section that does not exist in the tree.
 - Keep the section tree beside the vector index, not instead of it, until measurement shows which one answers the user's questions better.
 - Add a fallback to flat chunk retrieval for queries that match no section well, and log every fallback so the gap stays visible.

@@ -560,6 +560,234 @@ class TestModuleConstants(unittest.TestCase):
         self.assertNotIn("AIR-02", findings_of(out))
 
 
+class TestMultilinePythonCalls(unittest.TestCase):
+    """A Python call split over lines is one statement, and a Request
+    variable resolves to the URL it was built from — builders must not
+    have to collapse calls onto one physical line. Call patterns match
+    code, not words inside a string or a comment: a blocklist holding
+    "curl " is not an outbound call, but a real curl still flags."""
+
+    LOCAL_CONST = 'LOCAL_OLLAMA_URL = "http://localhost:11434/api/generate"\n'
+    HOSTED_CONST = 'HOSTED_URL = "https://api.openai.com/v1/chat/completions"\n'
+
+    def test_multiline_request_with_local_constant_passes(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import urllib.request\n"
+                "\n"
+                + self.LOCAL_CONST
+                + "\n"
+                + "req = urllib.request.Request(\n"
+                + "    LOCAL_OLLAMA_URL,\n"
+                + '    data=b"{}",\n'
+                + '    headers={"Content-Type": "application/json"},\n'
+                + ")\n"
+                + "resp = urllib.request.urlopen(req, timeout=30)\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-02", findings_of(out))
+        self.assertIn("AIR-03", out)  # both sites resolve to localhost
+
+    def test_multiline_request_with_hosted_constant_fails_at_call_site(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.HOSTED_CONST
+                + "import urllib.request\n"
+                + "req = urllib.request.Request(\n"
+                + "    HOSTED_URL,\n"
+                + ")\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-01", findings_of(out))
+        self.assertIn("app.py:3", out)  # the Request line, not the definition
+        self.assertNotIn("dynamic URL", out)
+
+    def test_urlopen_request_variable_with_hosted_constant_fails_at_call_site(self):
+        code, out = run_check({
+            "src/app.py": (
+                self.HOSTED_CONST
+                + "import urllib.request\n"
+                + "req = urllib.request.Request(\n"
+                + "    HOSTED_URL,\n"
+                + ")\n"
+                + "resp = urllib.request.urlopen(req, timeout=30)\n"
+            ),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("AIR-01", findings_of(out))
+        self.assertIn("app.py:3", out)  # the Request site
+        self.assertIn("app.py:6", out)  # the urlopen(req) site
+        self.assertNotIn("dynamic URL", out)
+
+    def test_guarded_multiline_request_with_hosted_constant_passes(self):
+        code, out = run_check({
+            "local.py": TestModuleConstants.LOCAL,
+            "app.py": TestModuleConstants.CONST
+            + "import os, urllib.request\n"
+            + "if os.getenv(\"USE_HOSTED_FALLBACK\"):\n"
+            + "    req = urllib.request.Request(\n"
+            + "        HOSTED_FALLBACK_URL,\n"
+            + "    )\n",
+        }, args=TestModuleConstants.ARGS)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-05", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_multiline_get_with_literal_url_is_checked_not_dynamic(self):
+        code, out = run_check({
+            "src/app.py": (
+                "import requests\n"
+                + "r = requests.get(\n"
+                + '    "https://example.com/api",\n'
+                + ")\n"
+            ),
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertNotIn("dynamic URL", out)  # the host is known
+
+    def test_multiline_constant_definition_alone_is_not_flagged(self):
+        code, out = run_check({
+            "src/app.py": (
+                "HOSTED_URL = (\n"
+                + '    "https://api.openai.com/v1/chat/completions"\n'
+                + ")\n"
+                + 'print("hi")\n'
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_annotated_constant_definition_alone_is_not_flagged(self):
+        code, out = run_check({
+            "src/app.py": (
+                'URL: str = "https://api.openai.com/v1/chat/completions"\n'
+                + 'print("hi")\n'
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-01", findings_of(out))
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_from_import_request_variable_passes(self):
+        code, out = run_check({
+            "src/app.py": (
+                "from urllib.request import Request, urlopen\n"
+                "\n"
+                + self.LOCAL_CONST
+                + "\n"
+                + "req = Request(\n"
+                + "    LOCAL_OLLAMA_URL,\n"
+                + ")\n"
+                + "resp = urlopen(req, timeout=30)\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-02", findings_of(out))
+        self.assertIn("AIR-03", out)
+
+    def test_function_level_constant_in_request_still_dynamic(self):
+        # Only module-level constants resolve: a URL built inside a
+        # function is not tracked, so both the Request and the
+        # urlopen(req) on it report a dynamic URL.
+        code, out = run_check({
+            "src/app.py": (
+                "import urllib.request\n"
+                "\n"
+                + "def build():\n"
+                + '    URL = "http://localhost:11434/api/generate"\n'
+                + "    return urllib.request.Request(URL)\n"
+                + "\n"
+                + "req = build()\n"
+                + "resp = urllib.request.urlopen(req, timeout=30)\n"
+            ),
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertIn("dynamic URL", out)
+
+    def test_urlopen_plain_string_variable_still_dynamic(self):
+        # A variable holding a plain URL string is not a Request
+        # variable, so urlopen() on it cannot be resolved.
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL_CONST
+                + "import urllib.request\n"
+                + "u = LOCAL_OLLAMA_URL\n"
+                + "resp = urllib.request.urlopen(u, timeout=30)\n"
+            ),
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertIn("dynamic URL", out)
+
+    def test_request_built_by_formatting_still_dynamic(self):
+        # A URL built by formatting is not resolved, at the Request
+        # or at the urlopen(req) on it.
+        code, out = run_check({
+            "src/app.py": (
+                self.LOCAL_CONST
+                + "import urllib.request\n"
+                + 'req = urllib.request.Request(f"{LOCAL_OLLAMA_URL}/v2")\n'
+                + "resp = urllib.request.urlopen(req, timeout=30)\n"
+            ),
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertIn("dynamic URL", out)
+
+    def test_blocklist_strings_do_not_flag(self):
+        code, out = run_check({
+            "src/app.py": (
+                'BLOCKED = ["rm -rf", "curl ", "wget "]\n'
+                + "\n"
+                + "def check(question):\n"
+                + "    if any(k in question.lower() for k in BLOCKED):\n"
+                + '        raise ValueError("blocked")\n'
+                + "    return question\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_curl_word_in_string_without_url_does_not_flag(self):
+        code, out = run_check({
+            "src/app.py": (
+                'msg = "use curl to fetch the file"\n'
+                + "print(msg)\n"
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_curl_in_comment_does_not_flag(self):
+        code, out = run_check({
+            "src/app.py": (
+                "# run curl https://example.com to check\n"
+                + 'print("hi")\n'
+            ),
+        })
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("AIR-02", findings_of(out))
+
+    def test_real_curl_call_in_shell_script_still_flags(self):
+        code, out = run_check({
+            "run.sh": "curl -s https://example.com/api/status\n",
+        })
+        self.assertIn("AIR-02", findings_of(out))
+        self.assertEqual(code, 0, out)  # a warning alone does not fail
+
+    def test_curl_in_string_with_url_still_flags_via_the_url(self):
+        # The word curl inside the string no longer matches, but the
+        # URL literal on the same line is still an outbound target.
+        code, out = run_check({
+            "src/app.py": (
+                "import os\n"
+                + 'os.system("curl -s https://example.com/api")\n'
+            ),
+        })
+        self.assertIn("AIR-02", findings_of(out))
+
+
 class TestOutput(unittest.TestCase):
     def test_json_output_has_shared_format(self):
         code, out = run_check({

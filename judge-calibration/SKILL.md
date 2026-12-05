@@ -43,6 +43,7 @@ Use this skill whenever the user trusts an automated judge with a score that dec
 - Trust no automated score from an uncalibrated judge — not as a headline, not as a gate, not as a tiebreaker. A RAGAS faithfulness score from a judge that fails calibration is a number with no meaning, and quoting it as evidence is worse than having no number.
 - Recalibrate whenever the judge prompt changes, the judge model changes, or the task changes. A calibration result is a property of one judge on one task on one split, and it expires the moment any of the three moves.
 - The interface for rag-eval.py to consume is the report file: rag-eval.py reads it with a --judge-report flag and trusts its NLI-hook verdicts only when the report says the judge is calibrated. When the report says otherwise, or no report is given, the NLI verdicts are reported as untrusted and only the lexical proxy stands. That flag exists in rag-eval.py since v0.14.0. This skill and its script only produce the report and the importable check, load_report and judge_is_calibrated, that rag-eval.py calls.
+- The report only matters when the NLI hook actually runs: pass --nli-model together with --judge-report, because without --nli-model rag-eval.py ignores the report, warns that it gates nothing, and the lexical proxy runs uncalibrated.
 
 ## Available connectors
 

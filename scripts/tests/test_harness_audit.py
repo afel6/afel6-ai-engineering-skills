@@ -261,6 +261,105 @@ class TestHookEvidence(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
 
+    def test_nested_hook_log_naming_command_script_credited(self):
+        # The standard nested settings format keys hooks by event type
+        # ("PreToolUse") and names the script in the command. A log line
+        # naming the command's script ("pre-tool-guard") is a denial by
+        # that registered hook, even though the event type never appears.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps({
+            "permissions": {"allow": ["Read"]},
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command",
+                 "command": "python3 scripts/pre-tool-guard.py"}]}]},
+        })
+        files[".claude/hooks.log"] = (
+            '2026-12-03T10:00:00Z hook="pre-tool-guard" denied: rm -rf /\n'
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_nested_hook_log_naming_event_type_still_credited(self):
+        # The same nested registration also credits a log line naming
+        # the event type: either identity matches.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps({
+            "permissions": {"allow": ["Read"]},
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command",
+                 "command": "python3 scripts/pre-tool-guard.py"}]}]},
+        })
+        files[".claude/hooks.log"] = (
+            "2026-12-03T10:00:00Z PreToolUse Bash denied: rm -rf /\n"
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_nested_hook_log_naming_other_hook_not_credited(self):
+        # A denial naming a hook that is neither the event type nor the
+        # registered command's script proves nothing about the
+        # registered hook.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps({
+            "permissions": {"allow": ["Read"]},
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command",
+                 "command": "python3 scripts/pre-tool-guard.py"}]}]},
+        })
+        files[".claude/hooks.log"] = (
+            '2026-12-03T10:00:00Z hook="other-guard" denied: rm -rf /\n'
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "MISSING")
+
+    def test_flat_hook_list_with_name_fields_credited(self):
+        # The flat list form with "name" fields resolves by that name.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps({
+            "permissions": {"allow": ["Read"]},
+            "hooks": [{"name": "pre-tool-guard",
+                       "command": "python3 scripts/pre-tool-guard.py"}],
+        })
+        files[".claude/hooks.log"] = (
+            '2026-12-03T10:00:00Z hook="pre-tool-guard" denied: rm -rf /\n'
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_flat_hook_list_of_plain_strings_credited(self):
+        # The flat list form with plain strings resolves by the string.
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps({
+            "permissions": {"allow": ["Read"]},
+            "hooks": ["pre-tool-guard"],
+        })
+        files[".claude/hooks.log"] = (
+            '2026-12-03T10:00:00Z hook="pre-tool-guard" denied: rm -rf /\n'
+        )
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT")
+
+    def test_command_hook_name_derivation(self):
+        # The identity comes from the script, never the interpreter,
+        # and flags are skipped.
+        self.assertEqual(
+            harness._command_hook_name("python3 scripts/pre-tool-guard.py"),
+            "pre-tool-guard")
+        self.assertEqual(
+            harness._command_hook_name(".claude/hooks/deny.sh"), "deny")
+        self.assertEqual(
+            harness._command_hook_name("node scripts/guard.js --strict"),
+            "guard")
+        self.assertEqual(
+            harness._command_hook_name("deny-write-prod"), "deny-write-prod")
+        self.assertIsNone(harness._command_hook_name("python3"))
+        self.assertIsNone(harness._command_hook_name(""))
+
     def test_empty_hooks_key_is_not_registration(self):
         # "hooks": {} registers nothing.
         files = dict(COMPLETE)

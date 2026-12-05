@@ -27,6 +27,7 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Do not cache when every prompt is unique, when the shared prefix is tiny, or when the retrieved context changes on every call.
 - Put the stable content first in the prompt and the changing content last, so the shared prefix is as long as possible.
 - Keep the cached prefix stable across a session, and do not rewrite the system prompt on every call.
+- In a multi-tenant system, never key a shared prefix cache on the query or the chunk hash alone, because a cache hit across tenants hands one tenant's cached prefix to another: scope every cache key to the tenant, for example sha256(tenant_id + "::" + doc_id), or keep a separate cache per tenant.
 - Re-measure the hit rate after every prompt change, because a small edit can break the shared prefix.
 - Compare the cached cost against the uncached cost on the same task, and keep caching only when the saving is real.
 - Price the cache write, not just the cache read: writing a prefix costs more than plain input, and the first call pays it before any saving exists.
@@ -86,6 +87,7 @@ Use this skill whenever the user runs an AI system in production and needs to kn
 - Confirm the token budget per call is written down, with the over-budget behaviour defined and tested.
 - Confirm the routing rule is written down, logged, and tested with the hosted model disabled.
 - Confirm the cache hit rate is measured, and that caching is only kept where the saving is real.
+- Confirm a shared prefix cache in a multi-tenant system keys on the tenant, so no tenant can hit another tenant's cached prefix.
 - Confirm cache-write tokens are logged and priced at the write rate, and that no caching saving is claimed without the write cost beside it.
 - Confirm the worked example in your own docs uses your own measured numbers, not the illustrative numbers in this skill.
 - Confirm both cost logs verify against their token counts and rates before any saving is announced, and that the saving is judged on recomputed costs, not on the costs the logs report.

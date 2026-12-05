@@ -31,6 +31,11 @@ Checks:
                   A call through a module-level string constant is
                   resolved to the constant's URL, so a named constant
                   is checked at its call sites, not at its definition.
+                  A call split over lines is read as one statement,
+                  and a urlopen(req) call resolves through a Request
+                  variable built from such a constant. Call patterns
+                  match code, not words inside a string or a comment,
+                  so a blocklist holding "curl " is not an outbound call.
     AIR-03  PASS  outbound call to a local host (localhost, private IP,
                   or a bare service name) — listed, not a problem
     AIR-04  FAIL  hardcoded key in code that could leave the machine
@@ -40,13 +45,12 @@ Checks:
                   parses the file (ast module) and requires the call
                   to sit inside an if whose condition names an opt-in
                   flag — a flag mentioned anywhere else in the file
-                  does not guard the call. JavaScript and TypeScript
-                  files get the same check on joined statements (see
-                  js_statements.py): the call must sit inside an if
-                  whose condition names the opt-in flag, and a call
-                  split over lines is read as one statement with its
-                  URL, so a multiline fetch is no longer reported as
-                  a call with a dynamic URL. A hosted call inside a
+                  does not guard the call. Python files are read as
+                  logical lines and JavaScript and TypeScript files as
+                  joined statements (see js_statements.py), so a call
+                  split over lines is one statement with its URL in
+                  either language, and a multiline fetch is no longer
+                  reported as a call with a dynamic URL. A hosted call inside a
                   helper function passes only when every call site of
                   that helper sits inside such an if, in the same file
                   or another file in the scanned tree. A named constant
@@ -64,7 +68,15 @@ Checks:
                   across packages are not tracked; only module-level
                   string constants are resolved — a URL built inside a
                   function, by concatenation, or by formatting is
-                  reported as a dynamic URL.
+                  reported as a dynamic URL. A urlopen() call resolves
+                  only through a variable built by a direct
+                  urllib.request.Request(...) call with a literal or
+                  module-level-constant URL; a variable holding a plain
+                  URL string, or a Request built another way, still
+                  reports a dynamic URL. A Python file the scanner
+                  cannot tokenize falls back to line-by-line reading,
+                  where a call split over lines, and a word inside a
+                  string, are read as before.
 
 A finding is a signal to look, not a verdict. A call the script cannot
 classify — a dynamic URL, a host built from variables — is reported as a
@@ -95,11 +107,13 @@ and not in JSON.
 
 import argparse
 import ast
+import io
 import ipaddress
 import json
 import os
 import re
 import sys
+import tokenize
 
 try:
     from js_statements import (
@@ -276,23 +290,103 @@ def guarded_lines_for_python(text):
     return guarded
 
 
+def _python_view(text):
+    """(units, stripped_lines) for a Python file, or (None, None).
+
+    One tokenize pass does two things. First, it joins statements:
+    a NEWLINE token ends a logical line, so a call split over lines
+    is one unit with its URL, and a comment-only or blank line is no
+    unit at all — a URL in a comment is not a call site. Second, it
+    blanks string-literal and comment contents in stripped_lines,
+    which parallels text.splitlines(), so call patterns can match
+    code without matching words inside a string: a blocklist holding
+    "curl " is not an outbound call. Positions are kept — every
+    blanked character becomes one space — so a stripped line still
+    lines up with the source line it came from. Returns (None, None)
+    when the text cannot be tokenized, so the caller falls back to
+    reading it line by line.
+    """
+    raw_lines = text.splitlines(keepends=True)
+    lines = text.splitlines()
+    if not lines:
+        return [], []
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return None, None
+    # Line start offsets, so a token's (row, col) maps to an index.
+    starts = [0]
+    for line in raw_lines:
+        starts.append(starts[-1] + len(line))
+    blanked = list(text)
+    for tok in tokens:
+        if tok.type not in (tokenize.STRING, tokenize.COMMENT):
+            continue
+        (srow, scol), (erow, ecol) = tok.start, tok.end
+        start = starts[srow - 1] + scol
+        end = starts[erow - 1] + ecol
+        for i in range(start, end):
+            if blanked[i] != "\n":
+                blanked[i] = " "
+    stripped = "".join(blanked).splitlines()
+    stripped += [""] * (len(lines) - len(stripped))
+    # Logical lines: a NEWLINE token ends one; NL tokens (blank
+    # lines, lines inside brackets, comment-only lines) do not.
+    units = []
+    cur_start = None
+    cur_end = None
+    for tok in tokens:
+        if tok.type in (tokenize.NL, tokenize.COMMENT, tokenize.ENDMARKER):
+            continue
+        if tok.type == tokenize.NEWLINE:
+            if cur_start is not None:
+                units.append((
+                    cur_start,
+                    "\n".join(lines[cur_start - 1:tok.start[0]]),
+                    cur_start,
+                    tok.start[0],
+                ))
+                cur_start = None
+            continue
+        if cur_start is None:
+            cur_start = tok.start[0]
+        cur_end = tok.end[0]
+    if cur_start is not None:
+        # No trailing newline: the last statement is still a unit.
+        units.append((
+            cur_start,
+            "\n".join(lines[cur_start - 1:cur_end]),
+            cur_start,
+            cur_end,
+        ))
+    return units, stripped
+
+
 def _call_units(path, text):
-    """(line_no, text, first_line, end_line) units the call scan reads.
+    """(units, is_js, stripped_lines) the call scan reads.
 
     JavaScript and TypeScript files are read as joined statements when
     the helper module is available, so a call split over lines is one
-    unit with its URL; other files, and JavaScript and TypeScript
-    without the helper, are read line by line. first_line and end_line
-    are the unit's line range, for ignore comments that sit on a line
-    other than the one the call starts on.
+    unit with its URL; Python files are read as logical lines from
+    _python_view, so a call split over lines is one unit there too,
+    and stripped_lines holds the same lines with string-literal and
+    comment contents blanked, for code-pattern matching. Other files,
+    and Python files that cannot be tokenized, are read line by line,
+    with stripped_lines None — the raw line is matched, as before.
+    first_line and end_line are the unit's line range, for ignore
+    comments that sit on a line other than the one the call starts on.
     """
     if _JS_STATEMENTS and path.endswith(tuple(JS_TS_EXTS)):
         units = []
         for stmt in normalize_js_statements(text):
             units.append((stmt.start_line, stmt.text, stmt.first_line, stmt.end_line))
-        return units, True
+        return units, True, None
+    if path.endswith(".py"):
+        units, stripped = _python_view(text)
+        if units is not None:
+            return units, False, stripped
     lines = text.splitlines()
-    return [(i, line, i, i) for i, line in enumerate(lines, 1)], False
+    return [(i, line, i, i) for i, line in enumerate(lines, 1)], False, None
 
 
 def _site_guarded(rel, line_no, file_guards, files_text):
@@ -795,14 +889,11 @@ def _module_constants_js(statements):
 # A line that only defines a named URL constant is not a call site:
 # HOSTED_FALLBACK_URL = "https://api.openai.com/..." defines the
 # target, it does not call it. Flagging the definition as a hosted
-# call would punish the exact fix AIR-02 advises.
+# call would punish the exact fix AIR-02 advises. The value may be
+# parenthesised over lines, or the name annotated (URL: str = ...).
 _URL_ASSIGN_RE = re.compile(
-    r"""^\s*(?:(?:const|let|var)\s+)?[A-Za-z_$][A-Za-z0-9_$.]*\s*=\s*['"]https?://"""
+    r"""^\s*(?:(?:const|let|var)\s+)?[A-Za-z_$][A-Za-z0-9_$.]*\s*(?::[^=\n]*)?=\s*\(?\s*['"]https?://"""
 )
-
-# Quoted string contents, stripped before identifier lookup so a
-# constant's name inside a string argument does not resolve it.
-_QUOTED_RE = re.compile(r"""(['"])(?:(?!\1).)*\1""")
 
 
 def _resolve_constant_host(code_text, constants):
@@ -819,6 +910,96 @@ def _resolve_constant_host(code_text, constants):
             if m:
                 return host_of(m.group(1))
     return ""
+
+
+def _is_request_call(func):
+    """True when func is urllib.request.Request or a bare Request.
+
+    A bare Request is the from-import form (from urllib.request
+    import Request). Any other dotted name — requests.Request,
+    flask.Request — is a different object, and its first argument
+    is not necessarily the URL, so it is not tracked.
+    """
+    if isinstance(func, ast.Name):
+        return func.id == "Request"
+    if isinstance(func, ast.Attribute) and func.attr == "Request":
+        value = func.value
+        if isinstance(value, ast.Attribute) and value.attr == "request":
+            base = value.value
+            return isinstance(base, ast.Name) and base.id == "urllib"
+    return False
+
+
+def _request_url_arg(node, constants):
+    """The URL string a Request argument holds, or None.
+
+    A plain string literal, or a name holding a module-level string
+    constant. Anything else — a concatenation, a format, a call —
+    is not resolved.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        value = constants.get(node.id)
+        if isinstance(value, str):
+            return value
+    return None
+
+
+def _request_variables_py(text, constants):
+    """{name: host} for VAR = urllib.request.Request(URL, ...) assignments.
+
+    The URL is the first positional argument, or the url= keyword,
+    as a string literal or a module-level string constant. Only the
+    host is kept — the variable is a handle for a request that is
+    already built, so urlopen() on it reaches the same host. A later
+    assignment to the same name wins. What is not tracked: a Request
+    built by concatenation or formatting, a Request that reaches the
+    variable through a helper or an alias, and a variable first given
+    a plain URL string — urlopen() on that still reports a dynamic URL.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return {}
+    variables = {}
+    for node in ast.walk(tree):
+        target, value = None, None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        if not isinstance(target, ast.Name) or not isinstance(value, ast.Call):
+            continue
+        if not _is_request_call(value.func):
+            continue
+        url = None
+        if value.args:
+            url = _request_url_arg(value.args[0], constants)
+        else:
+            for kw in value.keywords:
+                if kw.arg == "url":
+                    url = _request_url_arg(kw.value, constants)
+                    break
+        if isinstance(url, str) and url.startswith(("http://", "https://")):
+            m = URL_RE.search(url)
+            if m:
+                variables[target.id] = host_of(m.group(1))
+    return variables
+
+
+_URLOPEN_ARG_RE = re.compile(
+    r"\burllib\.request\s*\.\s*urlopen\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)"
+    r"|\burlopen\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def _urlopen_request_arg(code_text):
+    """Name passed to urlopen(...), when it is a bare name, or None."""
+    m = _URLOPEN_ARG_RE.search(code_text)
+    if m:
+        return m.group(1) or m.group(2)
+    return None
 
 
 def check_keys(path, text):
@@ -878,21 +1059,32 @@ def scan(root, allow_hosts):
         if "ollama" in low or "ollama_host" in low or "local_model" in low:
             local_runtime = True
 
-        units, is_js = _call_units(path, text)
+        units, is_js, stripped_lines = _call_units(path, text)
         if rel.endswith(".py"):
             file_guards[rel] = guarded_lines_for_python(text)
             constants = _module_constants_py(text)
+            request_vars = _request_variables_py(text, constants)
         elif is_js:
             stmts = normalize_js_statements(text)
             file_guards[rel] = guarded_lines(stmts, OPT_IN_RE)
             constants = _module_constants_js(stmts)
+            request_vars = {}
         else:
             constants = {}
+            request_vars = {}
 
         for line_no, unit_text, first_line, end_line in units:
             # Call patterns match code, not words inside a string:
-            # a string that mentions fetch( is not a call.
-            code_text = strip_js_strings(unit_text) if is_js else unit_text
+            # a string that mentions fetch( is not a call, and a
+            # blocklist holding "curl " is not an outbound call.
+            # Python units come with their lines pre-stripped from
+            # _python_view; other files fall back to the raw unit.
+            if is_js:
+                code_text = strip_js_strings(unit_text)
+            elif stripped_lines is not None:
+                code_text = "\n".join(stripped_lines[first_line - 1:end_line])
+            else:
+                code_text = unit_text
             is_call = any(p.search(code_text) for p in CALL_PATTERNS)
             if not is_call and _URL_ASSIGN_RE.match(unit_text):
                 continue  # a named URL constant definition, not a call site
@@ -904,10 +1096,15 @@ def scan(root, allow_hosts):
                 # A call through a module-level string constant resolves
                 # to the constant's URL: the call is checked at this
                 # site with the real host, and is no longer "dynamic".
-                lookup = code_text if is_js else _QUOTED_RE.sub("", unit_text)
-                resolved = _resolve_constant_host(lookup, constants)
+                # A urlopen(req) call resolves through a Request
+                # variable built from such a constant.
+                resolved = _resolve_constant_host(code_text, constants)
                 if resolved:
                     host, kind = resolved, "literal"
+                else:
+                    req_name = _urlopen_request_arg(code_text)
+                    if req_name is not None and req_name in request_vars:
+                        host, kind = request_vars[req_name], "literal"
             evidence = redact_evidence(lines[line_no - 1].strip())[:160]
             if kind == "relative":
                 continue  # same-origin path, not an outbound call

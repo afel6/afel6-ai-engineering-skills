@@ -227,12 +227,116 @@ class TestPip06(unittest.TestCase):
         self.assertIn("PIP-06", out)
 
 
+class TestPip08(unittest.TestCase):
+    def supersession(self, **overrides):
+        entry = {
+            "cik": "0000191348",
+            "form_type_base": "10-K",
+            "fiscal_period_end": "2024-12-31",
+            "superseded_filing_id": "JPM-FY2024-10K",
+            "superseding_filing_id": "JPM-FY2024-10KA-RESTATED",
+        }
+        entry.update(overrides)
+        return entry
+
+    def test_recorded_supersession_passes(self):
+        # 1200 read, 5 deduped, 1 quarantined, 1194 written: exact.
+        code, out, _ = run_check_file(good_manifest(
+            rows_quarantined=1, rows_written=1194,
+            supersessions=[self.supersession()]))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("PIP-08", out)
+        self.assertNotIn("PIP-09", out)
+
+    def test_no_supersessions_field_passes(self):
+        # The field is optional: a manifest without it is not claiming
+        # there were no supersessions, only that none were recorded.
+        code, out, _ = run_check_file(good_manifest())
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("PIP-08", out)
+        self.assertNotIn("PIP-09", out)
+
+    def test_supersessions_not_a_list_fails(self):
+        code, out, _ = run_check_file(good_manifest(
+            supersessions={"cik": "0000191348"}))
+        self.assertEqual(code, 1)
+        self.assertIn("PIP-01", out)
+
+    def test_supersession_missing_field_fails(self):
+        entry = self.supersession()
+        del entry["superseding_filing_id"]
+        code, out, _ = run_check_file(good_manifest(
+            rows_quarantined=1, rows_written=1194,
+            supersessions=[entry]))
+        self.assertEqual(code, 1)
+        self.assertIn("PIP-01", out)
+        self.assertIn("superseding_filing_id", out)
+
+    def test_same_filing_both_sides_fails(self):
+        code, out, _ = run_check_file(good_manifest(
+            rows_quarantined=1, rows_written=1194,
+            supersessions=[self.supersession(
+                superseding_filing_id="JPM-FY2024-10K")]))
+        self.assertEqual(code, 1)
+        self.assertIn("PIP-08", out)
+
+    def test_same_filing_superseded_twice_fails(self):
+        other = self.supersession(
+            superseding_filing_id="JPM-FY2024-10KA-RESTATED-2")
+        code, out, _ = run_check_file(good_manifest(
+            rows_quarantined=2, rows_written=1193,
+            supersessions=[self.supersession(), other]))
+        self.assertEqual(code, 1)
+        self.assertIn("PIP-08", out)
+
+    def test_two_restatements_for_same_period_fails(self):
+        first = self.supersession()
+        second = self.supersession(
+            superseded_filing_id="JPM-FY2024-10KA-RESTATED",
+            superseding_filing_id="JPM-FY2024-10KA-RESTATED-2")
+        code, out, _ = run_check_file(good_manifest(
+            rows_quarantined=2, rows_written=1193,
+            supersessions=[first, second]))
+        self.assertEqual(code, 1)
+        self.assertIn("PIP-08", out)
+
+
+class TestPip09(unittest.TestCase):
+    def test_supersession_without_quarantined_rows_warns_but_passes(self):
+        entry = {
+            "cik": "0000191348",
+            "form_type_base": "10-K",
+            "fiscal_period_end": "2024-12-31",
+            "superseded_filing_id": "JPM-FY2024-10K",
+            "superseding_filing_id": "JPM-FY2024-10KA-RESTATED",
+        }
+        code, out, _ = run_check_file(good_manifest(supersessions=[entry]))
+        self.assertEqual(code, 0, out)
+        self.assertIn("PIP-09", out)
+
+    def test_supersession_without_quarantined_rows_fails_with_strict(self):
+        entry = {
+            "cik": "0000191348",
+            "form_type_base": "10-K",
+            "fiscal_period_end": "2024-12-31",
+            "superseded_filing_id": "JPM-FY2024-10K",
+            "superseding_filing_id": "JPM-FY2024-10KA-RESTATED",
+        }
+        code, out, _ = run_check_file(good_manifest(supersessions=[entry]),
+                                      args=["--strict"])
+        self.assertEqual(code, 1)
+        self.assertIn("PIP-09", out)
+
+
 class TestSelfTest(unittest.TestCase):
     def test_self_test_passes(self):
         code, out, _ = run_self_test()
         self.assertEqual(code, 0, out)
         self.assertIn("PIP-S1", out)
         self.assertIn("PIP-S2", out)
+        self.assertIn("PIP-S3", out)
+        self.assertIn("PIP-S4", out)
+        self.assertIn("PIP-S5", out)
 
 
 if __name__ == "__main__":

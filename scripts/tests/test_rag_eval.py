@@ -427,9 +427,10 @@ class TestJudgeReport(unittest.TestCase):
             self.assertFalse(module.load_judge_calibration(
                 os.path.join(root, "missing.json")))
 
-    def test_judge_report_without_nli_model_is_skip(self):
+    def test_judge_report_without_nli_model_is_warn(self):
         # A report with no NLI hook is ignored and reported as a
-        # skip, not silently accepted.
+        # loud warning, not a quiet skip: the report gates nothing
+        # and the lexical proxy runs uncalibrated.
         row = claim_row(
             "Revenue was 5.2 billion.",
             "Revenue in 2024 was 5.2 billion dollars.",
@@ -438,6 +439,21 @@ class TestJudgeReport(unittest.TestCase):
             row, args=["--judge-report", "no-such-report.json"]
         )
         self.assertEqual(code, 0, out)
+        self.assertIn("judge report ignored", out)
+        self.assertIn("gates nothing", out)
+        self.assertIn("uncalibrated", out)
+
+    def test_judge_report_without_nli_model_fails_under_strict(self):
+        # The warning above is a warning, so --strict fails the run:
+        # warnings fail under --strict elsewhere in this script.
+        row = claim_row(
+            "Revenue was 5.2 billion.",
+            "Revenue in 2024 was 5.2 billion dollars.",
+        )
+        code, out, _ = run_rag_file(
+            row, args=["--judge-report", "no-such-report.json", "--strict"]
+        )
+        self.assertEqual(code, 1, out)
         self.assertIn("judge report ignored", out)
 
     def test_judge_report_with_unloadable_model_is_not_untrusted(self):

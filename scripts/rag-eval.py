@@ -899,12 +899,12 @@ def main(argv=None):
     elif args.judge_report:
         findings.append({
             "id": "RAG-08",
-            "severity": "SKIP",
+            "severity": "WARN",
             "file": os.path.basename(eval_path),
             "line": 0,
-            "message": "judge report ignored: no NLI hook runs without --nli-model, so there is no judge verdict to trust",
+            "message": "judge report ignored: no NLI hook runs without --nli-model, so the report gates nothing and the lexical proxy runs uncalibrated",
             "evidence": "",
-            "remediation": "Pass --nli-model together with --judge-report to check claim support semantically.",
+            "remediation": "Pass --nli-model together with --judge-report to check claim support semantically; until then the lexical proxy is the only verdict and it is uncalibrated. Under --strict this warning fails the run.",
         })
 
     more, summary, worst_rows = evaluate(

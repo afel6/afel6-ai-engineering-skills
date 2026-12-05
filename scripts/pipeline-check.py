@@ -32,7 +32,20 @@ Manifest format (one JSON object):
      "checks": [
        {"name": "unique_filing_id", "status": "pass",
         "rows_checked": 1200, "failures": 0, "threshold": 0},
-       ...]}
+       ...],
+     "supersessions": [
+       {"cik": "0000191348",
+        "form_type_base": "10-K",
+        "fiscal_period_end": "2024-12-31",
+        "superseded_filing_id": "JPM-FY2024-10K",
+        "superseding_filing_id": "JPM-FY2024-10KA-RESTATED"}]}
+
+The "supersessions" field is optional: one entry per filing this run
+superseded, naming the company, the base form type, the fiscal
+period end, and both filing ids. The skill defines it in
+data-pipelines/SKILL.md; a manifest that lists no supersessions is
+not claiming there were none, only that none were recorded, and the
+checker cannot see a supersession the pipeline never recorded.
 
 Rules, in the skill's words:
 - rows_written must equal rows_read minus rows_deduped minus
@@ -47,6 +60,13 @@ Rules, in the skill's words:
   the verdict rests on.
 - A quality check that failed cannot sit inside a run marked
   success: a run cannot be both failed and successful.
+- A recorded supersession must name the company, the base form
+  type, the fiscal period end and both filing ids, the two filing
+  ids must differ, and no two supersessions may name a different
+  restatement for the same company and period. When supersessions
+  are recorded but the quarantine count does not cover them, the
+  run warns, because the superseded rows may have been quarantined
+  on an earlier run instead of this one.
 
 Exit code 0 means no failing check; 1 means at least one check
 failed. With --strict, warnings also fail. Standard library only.
@@ -54,8 +74,12 @@ failed. With --strict, warnings also fail. Standard library only.
 What this script does NOT do: it does not read the source or the
 loaded data, so it cannot tell whether the rows are the right rows,
 whether a transform was correct, or whether a check's threshold was
-pre-registered or picked after the fact. A passing run means only
-that the implemented checks passed.
+pre-registered or picked after the fact. It also cannot see a
+supersession the pipeline never recorded: two filings for the same
+company and period with no supersessions entry pass this checker,
+so the detection itself still needs the identity key in
+data-pipelines/SKILL.md and a human reading the manifest. A passing
+run means only that the implemented checks passed.
 """
 
 import argparse
@@ -71,6 +95,8 @@ CHECKS = {
     "PIP-05": ("WARN", "quality check warned"),
     "PIP-06": ("FAIL", "schema version not recorded"),
     "PIP-07": ("PASS", "headline summary"),
+    "PIP-08": ("FAIL", "supersession record contradictory or incomplete"),
+    "PIP-09": ("WARN", "superseded filings not covered by the quarantine count"),
 }
 
 REQUIRED_FIELDS = (
@@ -81,6 +107,14 @@ REQUIRED_FIELDS = (
 )
 
 INT_FIELDS = ("rows_read", "rows_written", "rows_deduped", "rows_quarantined")
+
+# One entry per superseded filing, as data-pipelines/SKILL.md defines
+# it: every field is a non-empty string, and the two filing ids name
+# two different filings.
+SUPERSESSION_FIELDS = (
+    "cik", "form_type_base", "fiscal_period_end",
+    "superseded_filing_id", "superseding_filing_id",
+)
 
 
 def load_manifest(path):
@@ -134,6 +168,20 @@ def validate_manifest(manifest):
             for field in ("rows_checked", "failures"):
                 if field in check and not isinstance(check[field], int):
                     problems.append(f"check {i} '{field}' is not an integer")
+    if "supersessions" in manifest:
+        entries = manifest["supersessions"]
+        if not isinstance(entries, list):
+            problems.append("'supersessions' is not a list")
+        else:
+            for i, entry in enumerate(entries):
+                if not isinstance(entry, dict):
+                    problems.append(f"supersession {i} is not an object")
+                    continue
+                for field in SUPERSESSION_FIELDS:
+                    if field not in entry:
+                        problems.append(f"supersession {i} has no '{field}' field")
+                    elif not isinstance(entry[field], str) or not entry[field]:
+                        problems.append(f"supersession {i} '{field}' is not a non-empty string")
     return problems
 
 
@@ -258,6 +306,77 @@ def evaluate(manifest):
             "remediation": "Record the schema version as an integer in the manifest.",
         })
 
+    # PIP-08: a recorded supersession must be internally consistent.
+    # The shape (all five fields present as non-empty strings) is
+    # PIP-01's job, so here only entries that passed that shape are
+    # judged: the two filing ids must differ, one filing cannot be
+    # superseded twice, and one company and period cannot name two
+    # different restatements.
+    entries = manifest.get("supersessions")
+    if isinstance(entries, list):
+        well_formed = [
+            e for e in entries
+            if isinstance(e, dict)
+            and all(isinstance(e.get(f), str) and e[f] for f in SUPERSESSION_FIELDS)
+        ]
+        for e in well_formed:
+            if e["superseded_filing_id"] == e["superseding_filing_id"]:
+                findings.append({
+                    "id": "PIP-08",
+                    "severity": "FAIL",
+                    "file": "manifest.json",
+                    "line": 0,
+                    "message": f"supersession names the same filing as superseded and superseding: {e['superseded_filing_id']!r}",
+                    "evidence": f"cik {e['cik']}, period {e['fiscal_period_end']}",
+                    "remediation": "Record the original filing as superseded and the amendment as superseding: the two ids must differ.",
+                })
+        seen_superseded = {}
+        for e in well_formed:
+            key = e["superseded_filing_id"]
+            if key in seen_superseded:
+                findings.append({
+                    "id": "PIP-08",
+                    "severity": "FAIL",
+                    "file": "manifest.json",
+                    "line": 0,
+                    "message": f"filing {key!r} is listed as superseded twice",
+                    "evidence": f"cik {e['cik']}, period {e['fiscal_period_end']}",
+                    "remediation": "Record each superseded filing once: a filing has exactly one restatement per run.",
+                })
+            seen_superseded[key] = e
+        seen_period = {}
+        for e in well_formed:
+            key = (e["cik"], e["form_type_base"], e["fiscal_period_end"])
+            if key in seen_period and seen_period[key] != e["superseding_filing_id"]:
+                findings.append({
+                    "id": "PIP-08",
+                    "severity": "FAIL",
+                    "file": "manifest.json",
+                    "line": 0,
+                    "message": f"two supersessions name different restatements for the same company and period: {seen_period[key]!r} and {e['superseding_filing_id']!r}",
+                    "evidence": f"cik {e['cik']}, form {e['form_type_base']}, period {e['fiscal_period_end']}",
+                    "remediation": "One company and period has one latest amendment: decide which filing supersedes and record only that one.",
+                })
+            seen_period.setdefault(key, e["superseding_filing_id"])
+
+        # PIP-09: the skill counts every superseded filing's rows in
+        # rows_quarantined, so the quarantine count must cover the
+        # recorded supersessions. This warns instead of failing,
+        # because the superseded rows may have been quarantined on
+        # an earlier run rather than this one.
+        n_superseded = len(well_formed)
+        quarantined = manifest.get("rows_quarantined")
+        if n_superseded and isinstance(quarantined, int) and quarantined < n_superseded:
+            findings.append({
+                "id": "PIP-09",
+                "severity": "WARN",
+                "file": "manifest.json",
+                "line": 0,
+                "message": f"{n_superseded} supersession(s) recorded but only {quarantined} rows quarantined",
+                "evidence": f"supersessions {n_superseded}, rows_quarantined {quarantined}",
+                "remediation": "Confirm the superseded rows were quarantined: either count them in rows_quarantined on this run, or point at the earlier run whose manifest quarantined them.",
+            })
+
     # PIP-07: the headline summary, so the JSON output carries the counts.
     if n_rows or n_checks:
         findings.append({
@@ -360,6 +479,95 @@ def self_test():
             "message": "a manifest with 1000 rows written against 1200 read did not fail PIP-03",
             "evidence": "",
             "remediation": "Fix the row-count comparison in this script.",
+        })
+
+    # PIP-S3: the same manifest with one recorded supersession and
+    # its row quarantined passes: 1200 read, 5 deduped, 1
+    # quarantined, 1194 written.
+    supersession = {
+        "cik": "0000191348",
+        "form_type_base": "10-K",
+        "fiscal_period_end": "2024-12-31",
+        "superseded_filing_id": "JPM-FY2024-10K",
+        "superseding_filing_id": "JPM-FY2024-10KA-RESTATED",
+    }
+    manifest = base_manifest(rows_quarantined=1, rows_written=1194,
+                             supersessions=[supersession])
+    problems = validate_manifest(manifest)
+    more, _, = evaluate(manifest)
+    failed = sum(1 for f in more if f["severity"] == "FAIL")
+    if not problems and failed == 0:
+        findings.append({
+            "id": "PIP-S3",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "a manifest with one recorded supersession and its row quarantined passes",
+            "evidence": "1200 - 5 - 1 = 1194, superseded JPM-FY2024-10K by JPM-FY2024-10KA-RESTATED",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "PIP-S3",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": f"a manifest with one recorded supersession does not pass: problems {problems}, failed {failed}",
+            "evidence": "",
+            "remediation": "Fix the supersession check in this script.",
+        })
+
+    # PIP-S4: a supersession that names the same filing as superseded
+    # and superseding fails PIP-08.
+    bad = dict(supersession, superseding_filing_id="JPM-FY2024-10K")
+    manifest = base_manifest(rows_quarantined=1, rows_written=1194,
+                             supersessions=[bad])
+    more, _, = evaluate(manifest)
+    if any(f["id"] == "PIP-08" and f["severity"] == "FAIL" for f in more):
+        findings.append({
+            "id": "PIP-S4",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "a supersession naming the same filing as superseded and superseding fails PIP-08, as the skill requires",
+            "evidence": "superseded JPM-FY2024-10K, superseding JPM-FY2024-10K",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "PIP-S4",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "a supersession naming the same filing as superseded and superseding did not fail PIP-08",
+            "evidence": "",
+            "remediation": "Fix the supersession check in this script.",
+        })
+
+    # PIP-S5: a supersession recorded with no rows quarantined warns
+    # PIP-09, because the superseded rows may have been quarantined
+    # on an earlier run.
+    manifest = base_manifest(supersessions=[supersession])
+    more, _, = evaluate(manifest)
+    if any(f["id"] == "PIP-09" and f["severity"] == "WARN" for f in more):
+        findings.append({
+            "id": "PIP-S5",
+            "severity": "PASS",
+            "file": "self-test",
+            "line": 0,
+            "message": "a supersession recorded with 0 rows quarantined warns PIP-09, as the skill requires",
+            "evidence": "1 supersession, rows_quarantined 0",
+            "remediation": "No action.",
+        })
+    else:
+        findings.append({
+            "id": "PIP-S5",
+            "severity": "FAIL",
+            "file": "self-test",
+            "line": 0,
+            "message": "a supersession recorded with 0 rows quarantined did not warn PIP-09",
+            "evidence": "",
+            "remediation": "Fix the supersession check in this script.",
         })
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
