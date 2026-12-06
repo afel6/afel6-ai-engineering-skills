@@ -121,10 +121,12 @@ import io
 import ipaddress
 import json
 import os
+import pathlib
 import re
 import sys
 import tokenize
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from js_statements import (
         function_frames,
@@ -132,26 +134,19 @@ try:
         normalize_js_statements,
         strip_js_strings,
     )
+except ModuleNotFoundError as exc:
+    if exc.name != "js_statements":
+        raise
+    sys.stderr.write(
+        "airgap-check: js_statements.py is missing; it must sit beside this script.\n"
+    )
+    sys.exit(2)
 
-    _JS_STATEMENTS = True
-except ImportError:
-    # The script is also run on its own, copied into a project, and
-    # loaded by path in the tests: in both cases the helper module
-    # may not sit on sys.path yet. Without it the JavaScript and
-    # TypeScript checks fall back to the old line matching instead of
-    # failing the run.
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    try:
-        from js_statements import (
-            function_frames,
-            guarded_lines,
-            normalize_js_statements,
-            strip_js_strings,
-        )
 
-        _JS_STATEMENTS = True
-    except ImportError:
-        _JS_STATEMENTS = False
+def _report_path(path, root):
+    """Path relative to the scanned folder, with / on every OS."""
+    return pathlib.PurePath(os.path.relpath(path, root)).as_posix()
+
 
 CODE_EXTS = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".sh", ".bash"}
 JS_TS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
@@ -375,8 +370,7 @@ def _python_view(text):
 def _call_units(path, text):
     """(units, is_js, stripped_lines) the call scan reads.
 
-    JavaScript and TypeScript files are read as joined statements when
-    the helper module is available, so a call split over lines is one
+    JavaScript and TypeScript files are read as joined statements, so a call split over lines is one
     unit with its URL; Python files are read as logical lines from
     _python_view, so a call split over lines is one unit there too,
     and stripped_lines holds the same lines with string-literal and
@@ -386,7 +380,7 @@ def _call_units(path, text):
     first_line and end_line are the unit's line range, for ignore
     comments that sit on a line other than the one the call starts on.
     """
-    if _JS_STATEMENTS and path.endswith(tuple(JS_TS_EXTS)):
+    if path.endswith(tuple(JS_TS_EXTS)):
         units = []
         for stmt in normalize_js_statements(text):
             units.append((stmt.start_line, stmt.text, stmt.first_line, stmt.end_line))
@@ -405,9 +399,8 @@ def _site_guarded(rel, line_no, file_guards, files_text):
     file_guards holds, per file, the set of guarded lines from the
     structural check (Python AST, or joined statements for
     JavaScript and TypeScript), or None when the file has no
-    structural check — an unparseable Python file, a JavaScript or
-    TypeScript file without the helper module, or any other language
-    — in which case an opt-in word anywhere in the file still guards,
+    structural check — an unparseable Python file or any other
+    language — in which case an opt-in word anywhere in the file still guards,
     as before.
     """
     guarded = file_guards.get(rel)
@@ -443,8 +436,7 @@ def _index_helpers(files_text, hosted_sites):
     bare call. What is not tracked: dynamic dispatch (a function held
     in a variable, getattr), decorators that wrap the call, and
     re-exports across packages. A file that cannot be parsed (Python)
-    or has no helper module (JavaScript and TypeScript) contributes
-    no definitions and no call sites, so a helper called only from
+    contributes no definitions and no call sites, so a helper called only from
     such a file is reported as never called.
     """
     defs_by_name = {}
@@ -459,7 +451,7 @@ def _index_helpers(files_text, hosted_sites):
                     defs_by_name.setdefault(node.name, []).append(
                         (rel, node.lineno, node.end_lineno or node.lineno)
                     )
-        elif _JS_STATEMENTS and rel.endswith(tuple(JS_TS_EXTS)):
+        elif rel.endswith(tuple(JS_TS_EXTS)):
             for frame in function_frames(normalize_js_statements(text)):
                 defs_by_name.setdefault(frame.name, []).append(
                     (rel, frame.start_line, frame.end_line)
@@ -513,7 +505,7 @@ def _index_helpers(files_text, hosted_sites):
                     _innermost(file_ranges, node.lineno),
                     node.lineno, node.end_lineno or node.lineno,
                 ))
-        elif _JS_STATEMENTS and rel.endswith(tuple(JS_TS_EXTS)):
+        elif rel.endswith(tuple(JS_TS_EXTS)):
             stmts = normalize_js_statements(text)
             frames = function_frames(stmts)
             for stmt in stmts:
@@ -711,7 +703,7 @@ def _walk(root, traversal_errors):
 
     def on_error(exc):
         traversal_errors.setdefault(
-            os.path.relpath(getattr(exc, "filename", root), root), str(exc)
+            _report_path(getattr(exc, "filename", root), root), str(exc)
         )
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
@@ -729,7 +721,7 @@ def _walk(root, traversal_errors):
                     reason = "symlinked path excluded from the scan (target outside the scanned tree)"
                 else:
                     continue
-                traversal_errors.setdefault(os.path.relpath(full, root), reason)
+                traversal_errors.setdefault(_report_path(full, root), reason)
                 if entry in dirnames:
                     flagged_dirs.add(entry)
                 else:
@@ -783,7 +775,7 @@ def count_unreadable_build_artifacts(root, traversal_errors):
                 path = os.path.join(dirpath, name)
                 if not _readable(path):
                     count += 1
-                    paths.append(os.path.relpath(path, root))
+                    paths.append(_report_path(path, root))
     return count, paths
 
 
@@ -1058,10 +1050,10 @@ def scan(root, allow_hosts):
     for path in walk_files(root, traversal_errors):
         text = read_text(path)
         if text is None:
-            unreadable_paths.add(os.path.relpath(path, root))
+            unreadable_paths.add(_report_path(path, root))
             continue
         scanned += 1
-        rel = os.path.relpath(path, root)
+        rel = _report_path(path, root)
         files_text[rel] = text
         lines = text.splitlines()
 

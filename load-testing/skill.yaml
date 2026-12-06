@@ -1,5 +1,5 @@
 name: "load-testing"
 title: "Load Testing"
-description: "Generate realistic load, read percentiles instead of means, find the actual breaking point, and say what a passing test does not prove: pre-registered thresholds, open versus closed workload models, test types from smoke to breakpoint, the four golden signals, and production-like data and environments."
+description: "Use when planning, running or reading a load, stress, spike, soak or breakpoint test with k6, Locust or JMeter: SLO thresholds set before the run, open vs closed models, percentiles not means, finding the knee. Not for quick before/after timings (ecc:benchmark) or capacity design (system-design-fundamentals)."
 category: "Work and knowledge"
 include_in_prompt: true

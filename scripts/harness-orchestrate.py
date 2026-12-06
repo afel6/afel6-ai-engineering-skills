@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Validate a three-agent handoff record and enforce the run rules from
-the harness-design skill.
+the harness-prompt skill (its whole-app variant).
 
 The skill puts three agents around one prompt — a planner that writes
 the spec, a generator that builds one sprint at a time, and an

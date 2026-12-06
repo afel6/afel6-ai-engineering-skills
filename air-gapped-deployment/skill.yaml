@@ -1,5 +1,5 @@
 name: "air-gapped-deployment"
 title: "Air-Gapped Deployment"
-description: "Run an AI system fully offline: trust boundary, hardware sizing by measurement, quantized models, local stack, verified transfers, privacy hygiene and maintenance."
+description: "Use when an AI system must run offline or local-first: STRICT vs LOCAL-FIRST profile, VRAM sizing, choosing a quantization by eval, offline model and package transfer with checksums, egress blocking and telemetry opt-outs, a network-off proof. Not for cloud model hosting or GPU serving tuning, and not for hosted-fallback cost routing (token-economics-and-caching)."
 category: "Work and knowledge"
 include_in_prompt: true

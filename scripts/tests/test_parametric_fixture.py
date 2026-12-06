@@ -1,11 +1,11 @@
-"""Tests for parametric-knowledge/trial-fixture.json.
+"""Tests for memory-vs-rag-research/trial-fixture.json.
 
 Run from the repo root:
 
     python3 -m unittest discover -s scripts/tests -v
 
 The fixture is the reproducible form of the trial in
-parametric-knowledge/SKILL.md: eight triples from a small clinic graph
+memory-vs-rag-research/references/atlaskv.md: eight triples from a small clinic graph
 and one update that replaces a single triple. The tests prove the
 fixture's own arithmetic: replacing one of eight triples leaves seven
 unchanged, one replaced, and the new triple present — and the total
@@ -18,7 +18,7 @@ import unittest
 
 FIXTURE = os.path.join(
     os.path.dirname(__file__), "..", "..",
-    "parametric-knowledge", "trial-fixture.json",
+    "memory-vs-rag-research", "trial-fixture.json",
 )
 FIXTURE = os.path.normpath(FIXTURE)
 

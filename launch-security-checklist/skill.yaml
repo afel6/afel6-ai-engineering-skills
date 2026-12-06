@@ -1,5 +1,5 @@
 name: "launch-security-checklist"
 title: "Launch Security Checklist"
-description: "Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing."
+description: "Use when making the go/no-go call for a public launch: tick or waive (with approver and expiry) each account, team-access, storage, API-key, header, rate-limit, backup, payment, domain and legal item, and run the two-tenant storage test. Not for code-level review (ecc:security-review) or auditing AI-written code (vibecode-security)."
 category: "Work and knowledge"
 include_in_prompt: true

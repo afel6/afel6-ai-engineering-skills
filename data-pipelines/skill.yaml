@@ -1,5 +1,5 @@
 name: "data-pipelines"
 title: "Data Pipelines"
-description: "Move data from a source into a store other people can trust: ingestion, cleaning, idempotent loads, schema evolution, backfills, data-quality checks, dataset versioning, pipeline failure modes and run observability, with the trade-off, the failure mode and a worked check for each."
+description: "Use when building or debugging a batch or webhook ingest that loads data others read: source contract, idempotent merge loads, dedupe keys, schema evolution, safe backfills, dbt-style quality checks, a run manifest. Not for streaming or CDC engines, warehouse modelling, or RAG chunking (rag-quality)."
 category: "Work and knowledge"
 include_in_prompt: true

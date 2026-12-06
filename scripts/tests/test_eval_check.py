@@ -13,6 +13,7 @@ be trusted as a CI gate.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -283,7 +284,7 @@ class TestSelfTest(unittest.TestCase):
             os.path.dirname(os.path.abspath(SCRIPT)),
             "..", "evals-and-testing", "SKILL.md",
         )
-        ok, detail = mod.skill_states_paired_counts(skill)
+        ok, detail = mod.skill_states_paired_counts([skill])
         self.assertTrue(ok, detail)
 
     def test_skill_states_paired_counts_rejects_missing_counts(self):
@@ -294,7 +295,7 @@ class TestSelfTest(unittest.TestCase):
             f.write("numeric match 0.925 against 0.875, p value 0.289.\n")
             path = f.name
         try:
-            ok, detail = mod.skill_states_paired_counts(path)
+            ok, detail = mod.skill_states_paired_counts([path])
             self.assertFalse(ok)
             self.assertIn("b of 6", detail)
         finally:
@@ -303,7 +304,7 @@ class TestSelfTest(unittest.TestCase):
     def test_skill_states_paired_counts_missing_file(self):
         # A missing skill file counts as not stated, not as a crash.
         mod = load_script_module()
-        ok, _ = mod.skill_states_paired_counts("/no/such/skill.md")
+        ok, _ = mod.skill_states_paired_counts(["/no/such/skill.md"])
         self.assertFalse(ok)
 
     def test_self_test_bounds_come_from_exact_inversion(self):
@@ -339,6 +340,28 @@ class TestSelfTest(unittest.TestCase):
         self.assertAlmostEqual(mod.chi2_to_p(0.5), 0.4795, places=3)
         _, p, _ = mod.mcnemar(1, 1)
         self.assertEqual(p, 1.0)
+
+
+class TestInstalledLayout(unittest.TestCase):
+    def test_self_test_finds_skill_text_beside_installed_scripts_folder(self):
+        # Installed, the script sits in <skills>/evals-and-testing/scripts
+        # and the skill text one folder up in the same skill folder.
+        with tempfile.TemporaryDirectory() as skills, \
+                tempfile.TemporaryDirectory() as elsewhere:
+            skill_dir = os.path.join(skills, "evals-and-testing")
+            scripts_dir = os.path.join(skill_dir, "scripts")
+            os.makedirs(scripts_dir)
+            shutil.copy(SCRIPT, scripts_dir)
+            with open(os.path.join(skill_dir, "SKILL.md"), "w") as f:
+                f.write("Numeric match: b of 6 and c of 2 on 80 questions.\n"
+                        "Citation: b of 14 and c of 5 on 120 questions.\n")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(scripts_dir, "eval-check.py"),
+                 "--self-test"],
+                capture_output=True, text=True, cwd=elsewhere, timeout=120)
+        s6 = [ln for ln in proc.stdout.splitlines() if "EVAL-S6" in ln]
+        self.assertEqual(len(s6), 1, proc.stdout)
+        self.assertTrue(s6[0].startswith("PASS"), s6[0])
 
 
 class TestStrictlyWorse(unittest.TestCase):

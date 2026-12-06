@@ -20,13 +20,19 @@ when the expected text appears, and a fact carried by two documents
 keeps both associations instead of silently dropping one.
 """
 
+import functools
 import importlib.util
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "memory-eval.py")
 SCRIPT = os.path.normpath(SCRIPT)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script_runs  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("memory_eval", SCRIPT)
 memory_eval = importlib.util.module_from_spec(spec)
@@ -1119,6 +1125,216 @@ class TestArabicAnswers(unittest.TestCase):
         )
         self.assertTrue(report["results"][0]["answer_correct"])
 
+
+class TestUnscorableAnswers(unittest.TestCase):
+    """The tokeniser keeps only ASCII a-z, 0-9 and Arabic: an expected
+    answer it drops characters from must fail closed, never match."""
+
+    # Kept Arabic punctuation (؟) must not hide the dropped é: letters
+    # and digits are counted, not every kept character.
+    DROPPED = ("北京", "café", "café ؟")
+    REASON = ("uses characters the scorer drops (only ASCII a-z, 0-9 and "
+              "Arabic U+0600-U+06FF are kept); rewrite it or widen "
+              "scripts/unicode_tokens.py")
+
+    def test_dropped_characters_never_score_true(self):
+        for answer in self.DROPPED:
+            for output in ("The answer is Paris", f"The answer is {answer}"):
+                with self.subTest(answer=answer, output=output):
+                    with self.assertRaises(ValueError) as ctx:
+                        memory_eval.answer_matches(output, answer)
+                    self.assertEqual(str(ctx.exception),
+                                     f"expected answer '{answer}' {self.REASON}")
+
+    def test_generated_answer_scorer_refuses_dropped_characters(self):
+        item = {"question": "Capital?", "answer": "北京", "facts": ["北京"]}
+        with self.assertRaises(ValueError):
+            memory_eval.score_generated_answer("The answer is Paris", item, [])
+
+    def test_load_factset_names_line_and_answer(self):
+        for answer in self.DROPPED:
+            path = write_factset([
+                {"question": "Q1?", "answer": "Paris", "facts": ["Paris."]},
+                {"question": "Q2?", "answer": answer, "facts": [answer]},
+            ])
+            try:
+                with self.subTest(answer=answer):
+                    with self.assertRaises(SystemExit) as ctx:
+                        memory_eval.load_factset(path)
+                    self.assertEqual(str(ctx.exception),
+                                     f"{path}:2: answer '{answer}' {self.REASON}")
+            finally:
+                os.unlink(path)
+
+    def test_fullwidth_digits_stay_scorable_as_a_number(self):
+        # The tokeniser drops fullwidth digits, but the answer parses
+        # as the number 10%, so it is matched as a number, not refused.
+        self.assertTrue(memory_eval.answer_matches("The rate is 10%.", "１０%"))
+
+    def test_numeric_and_arabic_answers_stay_scorable(self):
+        self.assertTrue(memory_eval.answer_matches("The rate is 10%.", "10%"))
+        self.assertFalse(memory_eval.answer_matches("The rate is 12%.", "10%"))
+        self.assertTrue(memory_eval.answer_matches("الكاتب نجيب محفوظ", "نجيب محفوظ"))
+        self.assertFalse(memory_eval.answer_matches("الكاتب طه حسين", "نجيب محفوظ"))
+        path = write_factset([
+            {"question": "Rate?", "answer": "10%", "facts": ["The rate is 10%."]},
+            {"question": "من؟", "answer": "نجيب محفوظ", "facts": ["نجيب محفوظ"]},
+        ])
+        try:
+            self.assertEqual(len(memory_eval.load_factset(path)), 2)
+        finally:
+            os.unlink(path)
+
+
+class TestUnreadableFactSet(unittest.TestCase):
+    def assert_one_friendly_line(self, proc):
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(stderr_lines(proc)), 1, proc.stderr)
+
+    def run_cli(self, path):
+        """Run the CLI on the fact set at path."""
+        return subprocess.run([sys.executable, SCRIPT, path], capture_output=True,
+                              text=True, timeout=script_runs.RUN_TIMEOUT_SECONDS)
+
+    def test_missing_file_is_one_line(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = self.run_cli(os.path.join(root, "missing.jsonl"))
+        self.assert_one_friendly_line(proc)
+        self.assertIn("missing.jsonl: file not found", proc.stderr)
+
+    def test_directory_is_one_line(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = self.run_cli(root)
+        self.assert_one_friendly_line(proc)
+        self.assertIn("cannot read", proc.stderr)
+
+    def run_on(self, data):
+        """Run the CLI on a fact set holding the bytes data."""
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "facts.jsonl")
+            with open(path, "wb") as f:
+                f.write(data)
+            return self.run_cli(path)
+
+    def test_non_utf8_file_is_one_line(self):
+        proc = self.run_on(b'{"question": "Q?", "answer": "caf\xe9", "facts": ["F."]}\n')
+        self.assert_one_friendly_line(proc)
+        self.assertIn("not valid UTF-8", proc.stderr)
+
+    GOOD_LINE = b'{"question": "Q?", "answer": "A", "facts": ["A."]}\n'
+
+    def test_line_that_is_not_an_object_is_one_line(self):
+        for line in (b"5", b"null"):
+            with self.subTest(line=line):
+                proc = self.run_on(self.GOOD_LINE + line + b"\n")
+                self.assert_one_friendly_line(proc)
+                self.assertIn("facts.jsonl:2: each line must be a JSON object",
+                              proc.stderr)
+
+    def test_answer_that_is_not_a_string_is_one_line(self):
+        for answer in (b"10", b"null"):
+            with self.subTest(answer=answer):
+                proc = self.run_on(self.GOOD_LINE + b'{"question": "Q?", "answer": '
+                                   + answer + b', "facts": ["It is 10."]}\n')
+                self.assert_one_friendly_line(proc)
+                self.assertIn("facts.jsonl:2: 'answer' must be a string",
+                              proc.stderr)
+
+    def assert_line_refused(self, line, message):
+        """A second line holding line ends the run with one message."""
+        proc = self.run_on(self.GOOD_LINE + line + b"\n")
+        self.assert_one_friendly_line(proc)
+        self.assertIn(f"facts.jsonl:2: {message}", proc.stderr)
+
+    def test_question_that_is_not_a_string_is_one_line(self):
+        for question in (b"5", b"null", b'["Q?"]'):
+            with self.subTest(question=question):
+                self.assert_line_refused(
+                    b'{"question": ' + question + b', "answer": "A", "facts": ["A."],'
+                    b' "split": "held_out"}', "'question' must be a string")
+
+    def test_fact_that_is_not_a_string_is_one_line(self):
+        for facts in (b"[5]", b"[[1]]", b'["A.", 5]'):
+            with self.subTest(facts=facts):
+                self.assert_line_refused(
+                    b'{"question": "Q?", "answer": "A", "facts": ' + facts + b"}",
+                    "each fact must be a string")
+
+    def test_document_fact_that_is_not_a_string_is_one_line(self):
+        for facts in (b"[5]", b"[[1]]", b'["A.", 5]'):
+            with self.subTest(facts=facts):
+                self.assert_line_refused(
+                    b'{"question": "Q?", "answer": "A", "documents": [{"doc": "d1",'
+                    b' "facts": ["A."]}, {"doc": "d2", "facts": ' + facts + b"}]}",
+                    "each fact must be a string")
+
+    def test_doc_name_that_is_not_a_string_is_one_line(self):
+        for doc in (b"[1]", b"5", b"null"):
+            with self.subTest(doc=doc):
+                self.assert_line_refused(
+                    b'{"question": "Q?", "answer": "A", "documents": [{"doc": "d1",'
+                    b' "facts": ["A."]}, {"doc": ' + doc + b', "facts": ["B."]}]}',
+                    "'doc' must be a string")
+
+
+class TestHeldOutEveryOption(unittest.TestCase):
+    def run_with(self, value):
+        """Run the CLI on a one-line fact set with --held-out-every value."""
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "facts.jsonl")
+            with open(path, "wb") as f:
+                f.write(TestUnreadableFactSet.GOOD_LINE)
+            return subprocess.run(
+                [sys.executable, SCRIPT, path, "--held-out-every", value],
+                capture_output=True, text=True,
+                timeout=script_runs.RUN_TIMEOUT_SECONDS)
+
+    def test_value_below_one_is_refused_in_one_line(self):
+        for value in ("0", "-1", "-5"):
+            with self.subTest(value=value):
+                proc = self.run_with(value)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(
+                    stderr_lines(proc)[-1],
+                    "memory-eval.py: error: argument --held-out-every: "
+                    "must be 1 or more, got " + value)
+
+    def test_value_that_is_not_a_whole_number_is_refused_in_one_line(self):
+        proc = self.run_with("2.5")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(stderr_lines(proc)[-1],
+                         "memory-eval.py: error: argument --held-out-every: "
+                         "must be a whole number, got '2.5'")
+
+    def test_one_holds_out_every_item(self):
+        proc = self.run_with("1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("held-out questions: 1", proc.stdout)
+
+    def test_split_items_refuses_a_value_below_one(self):
+        # The Python entry point eval-protocol.md's score.py calls.
+        items = [{"question": "Q?", "answer": "A", "facts": ["A."]}]
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as caught:
+                    memory_eval.split_items(items, held_out_every=value)
+                self.assertEqual(str(caught.exception),
+                                 f"held_out_every must be 1 or more, got {value}")
+
+
+run_alone = functools.partial(script_runs.run_alone, SCRIPT)
+stderr_lines = script_runs.stderr_lines
+
+
+class TestMissingHelper(unittest.TestCase):
+    def test_missing_unicode_tokens_is_fatal_with_clear_message(self):
+        proc = run_alone(["--help"])
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("unicode_tokens.py", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(stderr_lines(proc)), 1)
 
 if __name__ == "__main__":
     unittest.main()

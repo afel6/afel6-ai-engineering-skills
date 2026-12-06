@@ -1,5 +1,5 @@
 name: "document-ingestion-and-ocr"
 title: "Document Ingestion and OCR"
-description: "Ingest PDFs and scanned documents honestly: layout parsing failures, multi-column OCR corruption, bounding-box table extraction, figure-to-caption linking, and time to first token and barge-in metrics for voice and streaming agents."
+description: "Use when ingesting PDFs or scanned pages into a search or RAG index and the text must be trusted: layout-parse failures, multi-column OCR reading order, table extraction by cell boxes, figure-caption linking, OCR confidence floors. Not for creating or editing PDFs (pdf), or for voice-agent latency."
 category: "Work and knowledge"
 include_in_prompt: true

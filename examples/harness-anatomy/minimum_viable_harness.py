@@ -17,7 +17,7 @@
 # that implements complete(messages, tools), and the tool functions
 # run shell commands and write files with no sandbox, no permission
 # check and no approval step. Do not run it against a real codebase
-# until you have added those. See the harness-anatomy skill for the
+# until you have added those. See the agent-harness-audit skill for the
 # audit that decides what to add first.
 #
 # Transcription note: the PDF text layer splits some identifiers

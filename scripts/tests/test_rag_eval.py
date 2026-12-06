@@ -10,20 +10,27 @@ not judge — an evaluator that cannot tell a grounded citation from an
 ungrounded one cannot be trusted as a CI gate.
 """
 
+import functools
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "rag-eval.py")
 SCRIPT = os.path.normpath(SCRIPT)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script_runs  # noqa: E402
 
-def run_rag(files, args=None):
-    """Create an eval dir from {relative path: content}, run the script,
-    return (returncode, stdout, stderr)."""
+
+def run_rag(files, args=None, env=None):
+    """Create an eval dir from {relative path: content}, run the script
+    (with env as its environment when given), return
+    (returncode, stdout, stderr)."""
     with tempfile.TemporaryDirectory() as root:
         for rel, content in files.items():
             path = os.path.join(root, rel)
@@ -31,12 +38,13 @@ def run_rag(files, args=None):
             with open(path, "w") as f:
                 f.write(content)
         cmd = [sys.executable, SCRIPT, root] + (args or [])
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                              timeout=script_runs.RUN_TIMEOUT_SECONDS)
         return proc.returncode, proc.stdout, proc.stderr
 
 
-def run_rag_file(content, args=None):
-    return run_rag({"eval.jsonl": content}, args=args)
+def run_rag_file(content, args=None, env=None):
+    return run_rag({"eval.jsonl": content}, args=args, env=env)
 
 
 def run_self_test(args=None):
@@ -212,6 +220,30 @@ class TestSelfTest(unittest.TestCase):
         self.assertIn("0.911", out)
         self.assertIn("0.868", out)
 
+    def test_self_test_pins_recall_as_share_of_relevant_docs(self):
+        code, out, _ = run_self_test(["--json"])
+        self.assertEqual(code, 0, out)
+        s4 = [f for f in json.loads(out)["findings"] if f["id"] == "RAG-S4"]
+        self.assertEqual(len(s4), 1, out)
+        self.assertEqual(s4[0]["severity"], "PASS", s4[0])
+        self.assertIn("0.5", s4[0]["message"])
+
+    def test_self_test_fails_a_hit_rate_recall(self):
+        # One of two relevant docs retrieved is a hit (1.0) but Recall@5 0.5.
+        module = load_rag_eval_module()
+        module.recall_at_k = lambda retrieved, relevant, k: (
+            None if not relevant else float(bool(set(relevant) & set(retrieved[:k]))))
+        findings, failed, _ = module.self_test()
+        s4 = [f for f in findings if f["id"] == "RAG-S4"]
+        self.assertEqual(len(s4), 1, findings)
+        self.assertEqual(s4[0]["severity"], "FAIL", s4[0])
+        self.assertGreater(failed, 0)
+
+    def test_usage_text_runs_python_not_python3(self):
+        doc = load_rag_eval_module().__doc__
+        self.assertIn("python rag-eval.py --self-test", doc)
+        self.assertNotIn("python3 ", doc)
+
 
 def load_rag_eval_module():
     """Load rag-eval.py as a module, for the stub-NLI unit tests."""
@@ -316,18 +348,13 @@ class TestClaimSupport(unittest.TestCase):
         self.assertIn("RAG-08", out)
 
     def test_unavailable_nli_model_skips_cleanly(self):
-        # No model is downloaded in the test: a name that cannot
-        # be loaded must skip the hook, not crash and not fail.
-        row = claim_row(
-            "Revenue was 5.2 billion.",
-            "Revenue in 2024 was 5.2 billion dollars.",
-        )
-        code, out, _ = run_rag_file(
-            row, args=["--nli-model", "no-such-model-xyz"]
-        )
+        # A stand-in transformers whose pipeline cannot load the model:
+        # the hook must skip, not crash and not fail.
+        code, out, _ = run_rag_with_transformers(UNLOADABLE_TRANSFORMERS)
         self.assertEqual(code, 0, out)
         self.assertIn("RAG-08", out)
         self.assertIn("skipped", out.lower())
+        self.assertIn(UNLOADABLE_REASON, out)
 
     def test_stub_nli_entailment_decides(self):
         module = load_rag_eval_module()
@@ -489,11 +516,15 @@ class TestJudgeReport(unittest.TestCase):
             rows, nli=lambda premise, hypo: (False, 0.1),
             judge_calibrated=False,
         )
-        self.assertTrue(any(
-            f["id"] == "RAG-08" and f["severity"] == "WARN"
-            and "untrusted" in f["message"]
-            for f in findings
-        ))
+        untrusted = [f for f in findings if "untrusted" in f["message"]]
+        self.assertEqual(len(untrusted), 1, findings)
+        self.assertEqual(
+            (untrusted[0]["id"], untrusted[0]["severity"]), ("RAG-08", "WARN"))
+        # The remediation names judge-eval.py where it ships: beside
+        # this script.
+        self.assertIn("judge-eval.py (bundled beside this script)",
+                      untrusted[0]["remediation"])
+        self.assertNotIn("scripts/judge-eval.py", untrusted[0]["remediation"])
         self.assertFalse(any(
             f["id"] == "RAG-08" and f["severity"] == "FAIL"
             for f in findings
@@ -573,18 +604,134 @@ class TestJudgeReport(unittest.TestCase):
     def test_judge_report_with_unloadable_model_is_not_untrusted(self):
         # The hook skipped cleanly, so there is no verdict to
         # distrust: no untrusted warning must appear.
-        row = claim_row(
-            "Revenue was 5.2 billion.",
-            "Revenue in 2024 was 5.2 billion dollars.",
-        )
-        code, out, _ = run_rag_file(
-            row, args=["--nli-model", "no-such-model-xyz",
-                       "--judge-report", "no-such-report.json"]
-        )
+        code, out, _ = run_rag_with_transformers(
+            UNLOADABLE_TRANSFORMERS, args=("--judge-report", "no-such-report.json"))
         self.assertEqual(code, 0, out)
         self.assertIn("skipped", out.lower())
+        self.assertIn(UNLOADABLE_REASON, out)
         self.assertNotIn("untrusted", out.lower())
 
+
+FAKE_TRANSFORMERS = """import types
+
+def pipeline(task, model=None):
+    def classifier(inputs):
+        return [{{"label": {label!r}, "score": 0.9}}]
+    classifier.model = types.SimpleNamespace(
+        config=types.SimpleNamespace(id2label={id2label!r}))
+    return classifier
+"""
+
+UNNAMED_LABELS = {0: "LABEL_0", 1: "LABEL_1", 2: "LABEL_2"}
+MNLI_LABELS = {0: "ENTAILMENT", 1: "NEUTRAL", 2: "CONTRADICTION"}
+
+UNLOADABLE_REASON = "stand-in model cannot be loaded"
+UNLOADABLE_TRANSFORMERS = f"""def pipeline(task, model=None):
+    raise OSError({UNLOADABLE_REASON!r})
+"""
+
+
+def run_rag_with_transformers(source, args=()):
+    """Run the CLI on one claim row with --nli-model stub and a
+    stand-in transformers package (module text source) on PYTHONPATH,
+    so no model is downloaded. Returns (returncode, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as fake_dir:
+        with open(os.path.join(fake_dir, "transformers.py"), "w") as f:
+            f.write(source)
+        return run_rag_file(
+            claim_row("Revenue was 5.2 billion.",
+                      "Revenue in 2024 was 5.2 billion dollars."),
+            args=["--nli-model", "stub", *args],
+            env={**os.environ, "PYTHONPATH": fake_dir})
+
+
+def run_rag_with_fake_nli(id2label, label, args=()):
+    """Run the CLI with a stand-in transformers whose classifier
+    carries id2label and always answers label."""
+    return run_rag_with_transformers(
+        FAKE_TRANSFORMERS.format(id2label=id2label, label=label), args)
+
+
+def load_stub_nli(module, id2label, label):
+    """load_nli against an in-process stand-in transformers module."""
+    namespace = {}
+    exec(FAKE_TRANSFORMERS.format(id2label=id2label, label=label), namespace)
+    fake = types.ModuleType("transformers")
+    fake.pipeline = namespace["pipeline"]
+    with mock.patch.dict(sys.modules, {"transformers": fake}):
+        return module.load_nli("stub")
+
+
+class TestNliLabels(unittest.TestCase):
+    def test_unnamed_labels_are_refused_with_one_line(self):
+        # GLUE MNLI order is 0=entailment, 2=contradiction: guessing
+        # LABEL_2 as entailment would score contradictions as support.
+        code, out, err = run_rag_with_fake_nli(UNNAMED_LABELS, "LABEL_2")
+        self.assertEqual(code, 2, out + err)
+        self.assertNotIn("Traceback", err)
+        lines = stderr_lines(types.SimpleNamespace(stderr=err))
+        self.assertEqual(len(lines), 1, err)
+        self.assertIn("ENTAILMENT", lines[0])
+        self.assertNotIn("PASS", out)
+
+    def test_refused_without_a_label_map(self):
+        module = load_rag_eval_module()
+        for id2label in (UNNAMED_LABELS, None, {0: "ENTAILMENT", 1: "entailment"}):
+            with self.subTest(id2label=id2label):
+                with self.assertRaises(module.NliLabelError):
+                    load_stub_nli(module, id2label, "LABEL_0")
+
+    def test_entailment_is_taken_only_from_the_named_label(self):
+        module = load_rag_eval_module()
+        cases = (
+            (MNLI_LABELS, "ENTAILMENT", True),
+            (MNLI_LABELS, "CONTRADICTION", False),
+            ({0: "contradiction", 1: "neutral", 2: "entailment"}, "entailment", True),
+            ({0: "entailment", 1: "not_entailment"}, "not_entailment", False),
+            ({0: "entailment", 1: "not_entailment"}, "entailment", True),
+        )
+        for id2label, label, entailed in cases:
+            with self.subTest(label=label, id2label=id2label):
+                nli = load_stub_nli(module, id2label, label)
+                self.assertEqual(nli("premise", "hypothesis"), (entailed, 0.9))
+
+    def test_named_labels_run_and_remediation_points_beside_the_script(self):
+        code, out, err = run_rag_with_fake_nli(MNLI_LABELS, "ENTAILMENT", args=("--json",))
+        self.assertEqual(code, 0, out + err)
+        warns = [f for f in json.loads(out)["findings"]
+                 if f["id"] == "RAG-08" and f["severity"] == "WARN"]
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("judge-eval.py (bundled beside this script)", warns[0]["remediation"])
+        self.assertNotIn("scripts/judge-eval.py", warns[0]["remediation"])
+
+
+run_alone = functools.partial(script_runs.run_alone, SCRIPT)
+stderr_lines = script_runs.stderr_lines
+
+
+class TestMissingHelper(unittest.TestCase):
+    def test_missing_unicode_tokens_is_fatal_with_clear_message(self):
+        proc = run_alone(["--help"])
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("unicode_tokens.py", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(stderr_lines(proc)), 1)
+
+    def test_judge_report_without_judge_eval_is_fatal(self):
+        with tempfile.TemporaryDirectory() as reports:
+            report = os.path.join(reports, "judge-report.json")
+            with open(report, "w") as f:
+                json.dump({"calibrated": True, "n": 50}, f)
+            proc = run_alone(
+                ["{project}", "--judge-report", report],
+                siblings=("unicode_tokens.py",),
+                project_files={"eval.jsonl": claim_row(
+                    "Revenue was 5.2 billion.",
+                    "Revenue in 2024 was 5.2 billion dollars.")},
+            )
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("judge-eval.py", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,11 @@
+# db-check.py rules
+
+Findings are prefixed DB-01 through DB-08.
+- DB-01 FAIL: a DROP COLUMN or DROP TABLE statement. A destructive drop must be a deliberate, separate deploy after the column or table was deprecated and confirmed unused, never a line inside a feature migration.
+- DB-02 WARN: a CREATE INDEX or CREATE UNIQUE INDEX without CONCURRENTLY. A plain build locks out writes for the whole build; use CREATE INDEX CONCURRENTLY, and remember it cannot run inside a transaction block.
+- DB-03 FAIL: an ALTER COLUMN ... TYPE change. It takes an ACCESS EXCLUSIVE lock and normally rewrites the table and its indexes, per the PostgreSQL docs. The exception is a binary-coercible change with no content-changing USING clause, such as varchar to text: that skips the table rewrite, though indexes may still be rebuilt. Confirm the change is binary coercible on a copy of the table (relfilenode unchanged after the ALTER), or use expand and contract.
+- DB-04 FAIL: an ADD COLUMN ... NOT NULL without a DEFAULT. Existing rows cannot satisfy it, so the migration fails or blocks; add the column nullable with a default, backfill, then add the constraint.
+- DB-05 WARN: a CREATE INDEX CONCURRENTLY inside a file that also opens an explicit transaction block. The statement cannot run inside a transaction, per the PostgreSQL docs, so the migration fails.
+- DB-06 (WARN): a value added with ALTER TYPE ... ADD VALUE [IF NOT EXISTS] is used (same quoted literal) later in the same explicit transaction; a new enum value cannot be used until the transaction commits. Move the use into a later migration, or commit first.
+- DB-07 WARN: a migration file containing DDL and no transaction wrapper. Confirm the migration runner wraps migrations in a transaction, or add BEGIN and COMMIT; a migration that fails halfway without a wrapper leaves half a schema. A file that must run outside a transaction by design, such as one holding only a CREATE INDEX CONCURRENTLY, is exempt from this check. A file with ALTER TYPE ... ADD VALUE is not exempt: that statement can run inside a transaction.
+- DB-08 WARN: an ADD FOREIGN KEY without NOT VALID. Validating the constraint scans the whole table under a lock; add it as NOT VALID, then run VALIDATE CONSTRAINT separately.

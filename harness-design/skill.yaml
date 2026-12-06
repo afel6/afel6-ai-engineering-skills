@@ -1,5 +1,0 @@
-name: "harness-design"
-title: "Harness Design"
-description: "Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar."
-category: "Work and knowledge"
-include_in_prompt: true

@@ -1,8 +1,11 @@
+---
+name: air-gapped-deployment
+description: "Use when an AI system must run offline or local-first: STRICT vs LOCAL-FIRST profile, VRAM sizing, choosing a quantization by eval, offline model and package transfer with checksums, egress blocking and telemetry opt-outs, a network-off proof. Not for cloud model hosting or GPU serving tuning, and not for hosted-fallback cost routing (token-economics-and-caching)."
+---
+
 # Air-Gapped Deployment
 
-Use this skill whenever the user runs an AI system fully offline, in any project and any domain. It covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers.
-
-The worked example running through this skill is a local-first financial AI engine. It runs a LangGraph supervisor that routes questions to retrieval over SEC 10-K filings in a local Qdrant vector store, a PostgreSQL anomaly engine, and a knowledge graph. Only the question plus the retrieved snippets leave the machine, and they go to a free hosted model API by default. Its local Ollama mode exists but returned a 503 until it was configured, so local mode is a real design goal that was not yet working. Treat that as a warning: a local mode you have not run is a claim, not a feature. Label this example honestly: it is a local-first system with a hosted fallback, not an air-gapped deployment. Do not cite it as proof of an air-gapped setup. It uses the LOCAL-FIRST profile defined below, and its fallback being on by default is a defect in the example, not the rule — the LOCAL-FIRST profile requires the fallback off by default and switched on only by an explicit opt-in.
+This skill covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers. Read references/worked-example.md when you want a concrete case of a local-first system with a hosted fallback.
 
 ## Pick a profile before you build
 
@@ -10,8 +13,8 @@ The worked example running through this skill is a local-first financial AI engi
 - STRICT means fully offline: no hosted model path exists in the code or the config, no hosted credentials exist anywhere in the config, and the network-off test must pass for every request. A STRICT system that calls a hosted API has failed, even if the call was convenient.
 - LOCAL-FIRST means local by default with a hosted fallback: the fallback is off by default, turning it on needs an explicit opt-in flag or environment variable per deployment, and every fallback request is logged with the time, the user and the reason. A LOCAL-FIRST system whose fallback is on by default is misconfigured, not local-first.
 - In the LOCAL-FIRST profile the two controls work together, not as alternatives: the deployment flag enables the possibility of a fallback, and each individual request still needs its own authorization — an explicit opt-in for that request. A request without its own opt-in never falls back, even when the deployment flag is on. When the two disagree, the request loses: the flag being on never overrides a missing per-request authorization, and a per-request opt-in never overrides a flag that is off.
-- The worked example in this skill uses the LOCAL-FIRST profile. Its fallback was on by default, which breaks the profile — fix the default before copying the example.
 - State the profile in the release notes, because a buyer who needs STRICT cannot accept a LOCAL-FIRST system, however good its latency looks.
+- Fallback routing and cost rules belong to the token-economics-and-caching skill; this skill only decides whether a fallback may exist and how it is gated.
 
 ## Decide what must stay offline
 
@@ -55,8 +58,8 @@ The worked example running through this skill is a local-first financial AI engi
 - Keep every service on the isolated network, and list every service in one place with its port and its purpose.
 - Block outbound network access at the firewall for the machine that holds the data, and do not rely on the application to police itself.
 - Confirm the hosted fallback is off by default, and that turning it on needs an explicit action, not a missing setting. In the STRICT profile there is no fallback to turn on at all: confirm no hosted endpoint and no hosted credential exists anywhere in the config.
-- Check the opt-in wrap with the egress script: run `python3 scripts/airgap-check.py` on the repo and read the AIR-05 finding. The script parses each Python file and confirms every hosted call sits inside an if whose condition names the opt-in flag — a flag mentioned anywhere else in the file does not guard the call. TypeScript and JavaScript files get the same check on joined statements, so a fetch split over lines is read as one call with its URL, and a hosted call inside a helper function passes only when every call site of that helper sits inside such an if, in the same file or another file in the scanned tree. Python files get the same treatment on logical lines: a call split over lines is read as one statement, string literals and comments are blanked before matching so a word like curl inside a blocklist string is not an outbound call, and a urllib.request.Request stored in a variable is tracked so urlopen(req) resolves to that request's URL. A helper the scanned tree never calls is reported at the hosted call inside it, because nothing in the tree shows it guarded. Its limit is lexical: a guard by early return, such as exiting when the flag is off and calling the host below it, is not recognised, so the call is flagged — restructure it as a wrapping if, or waive it in writing. The helper tracking is name-based, not import-based, so two helpers sharing a name count as one, and dynamic dispatch, decorators, and re-exports across packages are not tracked. The statement joiner is not a real parser, so an aliased or dynamically built call can still evade it. The check runs whether or not a local runtime is configured: a hosted call with no local runtime behind it is still on the default path unless an explicit opt-in wraps it, so the script fails it instead of warning only, and passing --allow-host for the host does not change that, because the allowlist only says the host is permitted, not that the call is opted in.
-- Keep the local mode working in CI, because a local mode that is only tested by hand will break silently, as the 503 in the worked example shows.
+- Check the opt-in wrap with the egress scanner: it parses the repo and confirms every hosted call sits inside an if whose condition names the opt-in flag (finding AIR-05). The scanner recognises only these opt-in words, matched case-insensitively and also inside a longer name: USE_HOSTED, HOSTED_FALLBACK, ENABLE_HOSTED, ALLOW_HOSTED, FALLBACK_ENABLED, USE_REMOTE, ALLOW_REMOTE, ENABLE_CLOUD, USE_CLOUD, HOSTED_MODEL, ALLOW_HOSTED_FALLBACK. Name your flag with one of them, because a call guarded by any other name, such as LLM_FALLBACK_OPT_IN, still fails AIR-05. Run `python "${CLAUDE_SKILL_DIR}/scripts/airgap-check.py" <app dir> [--allow-host HOST] [--strict] [--json] [--no-evidence]`. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). Read references/airgap-check.md when a finding surprises you or you need to know what the scanner cannot see.
+- Keep the local mode working in CI, because a local mode that is only tested by hand will break silently.
 
 ## Prove nothing leaves the machine
 
@@ -68,6 +71,13 @@ The worked example running through this skill is a local-first financial AI engi
 - Run the same test after every dependency update, because a new library can add a call home.
 - Write the test down as a repeatable script, and run it before every release.
 
+## Call-home paths to close
+
+- Hugging Face libraries: set `HF_HUB_OFFLINE=1`. It makes no HTTP calls to the Hub and uses only cached files, and a file missing from the cache raises an error, so a model loaded by hub name fails loudly instead of downloading. Offline mode also disables Hugging Face telemetry. `HF_HUB_DISABLE_TELEMETRY=1` disables telemetry of the Hugging Face libraries (transformers, datasets, gradio and others) on its own.
+- vLLM collects usage stats by default. Disable them with `VLLM_NO_USAGE_STATS=1` or `DO_NOT_TRACK=1`, or by creating the file `~/.config/vllm/do_not_track`.
+- Qdrant: the self-hosted open-source image collects anonymized usage statistics by default. Turn them off by setting the `QDRANT__TELEMETRY_DISABLED` environment variable to true, setting the config option `telemetry_disabled` to true, or passing the CLI option `--disable-telemetry`.
+- Any other dependency: check its own docs for a telemetry switch. The network-off proof catches what you missed.
+
 ## Get models and updates in without a network
 
 - Download models and packages on a connected machine that holds no private data.
@@ -77,6 +87,8 @@ The worked example running through this skill is a local-first financial AI engi
 - Keep a manifest of what is installed on the offline machine, with a version and a checksum for each item.
 - Update one thing at a time, and re-run the eval set after each update, so a regression has one suspect.
 - Never fetch a model from an unverified link, and never skip the checksum because the download looked fine.
+- Load a transferred model into Ollama offline: verify the GGUF file's checksum after transfer, write a Modelfile containing `FROM /path/to/file.gguf` (for a split GGUF keep the shard names and use `FROM /path/to/model-*.gguf`), then run `ollama create <name>` in the folder that holds the Modelfile.
+- Ollama does not quantize GGUF models during import, so quantize before transfer, for example with llama.cpp's `llama-quantize`.
 
 ## Keep private data private
 
@@ -87,13 +99,13 @@ The worked example running through this skill is a local-first financial AI engi
 - Allow a hosted fallback only as an explicit opt-in per request, never as a silent default — and only in the LOCAL-FIRST profile. The STRICT profile has no fallback. A fallback request carries one tenant's data only: a fallback for Tenant A sends Tenant A's snippets and Tenant A's tenant id, never Tenant B's invoice INV-2077 alongside Tenant A's INV-1042, and the fallback log records the tenant and the document ids, never the document text.
 - Send only the question and the retrieved snippets to the fallback, never a raw document and never a database row.
 - Log every fallback request with the time, the user and the reason, and review that log weekly.
-- Follow the vibe-code-safety skill for secrets and the agent-harness-safety skill for approval gates.
+- Follow the vibecode-security skill (its "Before you build" section) for secrets, network and dependency rules, and the agent-harness-safety skill for approval gates.
 
 ## Maintain the system after it ships
 
 - Re-run the eval set after every model swap, every runtime update and every data refresh.
 - Track latency p50 and p95 on the deployment machine, not on a developer machine.
-- In the worked example the measured latency is p50 4172 ms and p95 7388 ms, which is a reporting example, not a target your system must hit.
+- Report latency as measured numbers from your own deployment machine, not as targets copied from another system.
 - Keep a short list of the worst recent failures with their questions, so the next review starts from real evidence.
 - Review the fallback log weekly, and ask whether each fallback was really needed.
 - Rotate credentials and review access every month, and remove access the day someone leaves.

@@ -1,51 +1,59 @@
+---
+name: judge-calibration
+description: "Use before trusting any LLM-as-judge score (RAGAS faithfulness, rubric grade, pairwise win rate): calibrate on 50+ human-labelled items with Cohen's kappa, test position, length and self-preference bias, recalibrate when the judge model or prompt changes. Not for building the eval set itself (evals-and-testing)."
+---
+
 # Judge Calibration
 
-Use this skill whenever the user trusts an automated judge with a score that decides something — a RAGAS faithfulness score, a relevance grade, a pairwise win rate — in any project and any domain. A judge is a model with opinions, and its opinions carry the same biases any rater carries: it favours the answer shown first, the longer answer, and its own model's answers. Calibrate the judge against human labels before you trust it, and recalibrate whenever the judge prompt or the judge model changes. An uncalibrated judge does not give you a noisy score, it gives you a confidently wrong one.
+Check an automated judge against human labels, and for three known biases, before any of its scores is trusted.
+
+A judge is a model with opinions. It favours the answer shown first, the longer answer and its own model's answers. An uncalibrated judge gives a confidently wrong score, not a noisy one.
 
 ## Build the calibration split first
 
-- Label 50 items by hand before the judge sees them, and keep the split fixed for the whole calibration. Fifty is the pre-registered minimum in scripts/judge-eval.py: fewer items cannot support a calibration verdict, and the script fails the run instead of passing it.
-- Make every item a judgment the judge will actually have to make in production: the same kind of answer, the same kind of claim, the same rubric. A judge calibrated on easy items is not calibrated on hard ones.
-- Give every item a human verdict from someone who did not write the judge prompt, and record the verdict before the judge runs, so the human label cannot drift toward the judge's answer.
-- Cover both outcomes in the split. A split where the human says the same thing every time cannot calibrate anything: kappa is undefined when chance agreement is 1.0, and the script fails instead of pretending the judge is perfect.
-- Freeze the split once the judge runs on it. Tuning the judge prompt against the same split you calibrated it on turns the split into training data, and the next calibration number will be a lie. When the prompt changes, label a fresh split.
-- Record the judge model name, the judge prompt version and the date beside the split, because a calibration result belongs to that exact judge, not to judging in general.
+- Label at least 50 items by hand before the judge sees them. The script fails a smaller split (`--min-items`). Fifty items catch only a gross miscalibration. At kappa 0.6 with the labels split evenly (po 0.8, pe 0.5), the approximate standard error is 0.11 and the 95% interval runs from about 0.38 to 0.82. Size the split for the precision you need, and keep it fixed for the whole calibration.
+- Use items the judge will face in production: same kind of answer, claim and rubric.
+- Take human verdicts from someone who did not write the judge prompt, and record them before the judge runs.
+- Cover both outcomes. If the humans give the same label every time, kappa is 0 whatever the judge does, or undefined if the judge gives that same label every time too (see below), so the split cannot calibrate anything.
+- Freeze the split once the judge runs on it. Tuning the judge prompt on the same split turns it into training data; label a fresh split after a prompt change.
+- Record the judge model, the judge prompt version and the date beside the split. A result belongs to that exact judge.
+- Check that two humans agree with each other before you blame the judge. If humans disagree as often as the judge does, the task is ambiguous.
 
-## Measure agreement with kappa, not raw agreement
+## The four measures
 
-- Report Cohen's kappa between the judge and the human labels, not the raw share of agreements. Raw agreement overstates reliability, because two raters who both say the common label most of the time agree by chance alone. Kappa subtracts the chance-expected agreement, so it says how much the judge agrees beyond chance.
-- Pre-register the kappa floor before the run. The default in scripts/judge-eval.py is 0.6. Landis and Koch, in "The Measurement of Observer Agreement for Categorical Data", Biometrics 1977, call 0.61 to 0.80 substantial and 0.81 to 1.00 almost perfect — and they described those bands as arbitrary, so they are a vocabulary for the number, not a pass mark. Your pre-registered floor is the bar.
-- Read the disagreements, not just the number. Open the items where the judge and the human parted ways and ask whether the judge was wrong, the human was sloppy, or the rubric is ambiguous. A kappa that hides a systematic misunderstanding is worse than a low kappa that names it.
-- Check that two humans agree with each other on the same split before you blame the judge. If humans disagree at the same rate the judge disagrees with them, the task is ambiguous, not the judge.
+Each row has the human verdict, the judge verdict, and the judge verdict with the two answers swapped. Verdicts are `a`, `b` or `tie`; for claim checks use labels like `supported` and `not-supported`. The swap test is for pairwise judges. For a single-answer judge (faithfulness, claim check), re-run it with the retrieved passages in another order, or with claim and context swapped, and record that verdict as the swapped one; it should not change. Or leave `judge_swapped` out and accept that the position check is skipped.
 
-## Check position bias: swap the order
+| Measure | Formula | Starting point |
+|---|---|---|
+| Cohen's kappa | (po - pe) / (1 - pe). po = share of rows where judge equals human. pe = sum over labels of (share of human labels) x (share of judge labels). Undefined when pe = 1.0 (every label identical): stop, the split cannot calibrate anything. | at least 0.6 |
+| Position flip rate | Share of rows where the swapped verdict is not the mirror of the first (`a` becomes `b`, `tie` stays `tie`). Other labels must simply stay unchanged. | at most 0.10 |
+| Length win rate | Among rows with a decisive verdict (`a` or `b`) and unequal word counts, the share where the judge picks the longer answer. | at most 0.65 |
+| Self-preference gap | Judge-human agreement on rows where the judge picked its own model's answer, minus agreement on rows where it picked another model's. | at most 0.15 |
 
-- Run every pairwise item twice, once in each order, and record both verdicts. A judge that picks the first answer both times is grading position, not content.
-- Pre-register the flip-rate ceiling before the run. The default in scripts/judge-eval.py is 0.10: at most one verdict in ten may change when the order swaps.
-- When the flip rate is over the ceiling, score every pair in both orders and average the two verdicts, or rewrite the judge prompt so the verdict cannot depend on which answer came first, and recalibrate on a fresh split. Do not ship the one-order scores and hope the bias cancels out: it does not, it follows the order you happened to use.
+- These thresholds are pre-registered starting points, not established standards. Write your own down before running, for your task, and keep them beside the result.
+- Landis and Koch (Biometrics, 1977) label kappa 0.21-0.40 fair, 0.41-0.60 moderate, 0.61-0.80 substantial, 0.81-1.00 almost perfect. They called the bands arbitrary: use them as vocabulary, not as a pass mark.
+- Report kappa, not raw agreement. Raters who both say the common label agree by chance alone.
+- Report a 95% interval for kappa beside the point estimate, with n. Use the asymptotic standard error sqrt(po(1-po) / (n(1-pe)^2)) or a bootstrap over the rows. Call the judge calibrated only when the lower bound clears your floor. If the point estimate clears the floor but the lower bound does not, there is not enough evidence: label more items before you trust the judge. The script reports the interval as `kappa_low` and `kappa_high` and warns in that case; the warning fails the run only under `--strict`.
+- Read the disagreements. Decide whether the judge was wrong, the human was sloppy or the rubric is ambiguous.
 
-## Check verbosity bias: the longer answer must not win by length
+## Fix what fails
 
-- Record the word count of each answer in the split, and measure how often the judge picks the longer one. The default ceiling in scripts/judge-eval.py is 0.65: a judge that picks the longer answer two times in three is grading length, not quality.
-- When the judge is verbose-biased, add a length instruction to the rubric, or truncate answers to equal length before judging, and recalibrate. A rubric that says "prefer the concise answer when both are correct" is a change to the judge, so it needs a fresh split, not a re-run on the old one.
-- Watch for the bias hiding inside ties: a judge that calls the longer answer better on close calls and ties the rest is still biased, and the win rate on decisive rows is where it shows.
+- Position bias: score each pair in both orders and average, or rewrite the prompt so order cannot matter. Do not ship one-order scores and hope the bias cancels.
+- Length bias: add a length instruction to the rubric. That changes the judge, so calibrate on a fresh split. To check whether length still drives verdicts, compare pairs of similar length. On a larger split you can instead regress the verdict on the length difference, which is how AlpacaEval's length-controlled win rate works. The script computes neither. Do not truncate answers before scoring that gets gated: it changes the answer being judged and can cut the part that makes it correct or complete, so the score no longer measures the production output. Truncation is fine only as a one-off probe of whether length sways the judge.
+- Self-preference: judge with a model that wrote none of the answers, or hide which model wrote which answer. Also watch for length bias hiding in ties: judge the decisive rows.
+- Never let the model under test write the human labels.
 
-## Check self-enhancement bias: the judge must not favour its own model
+## Run it and gate the scores
 
-- Record which model judged and which model wrote each answer, and measure the judge's agreement with humans on its own model's answers against its agreement on other models' answers. The default ceiling in scripts/judge-eval.py is a gap of 0.15.
-- When the gap is over the ceiling, judge with a model that wrote none of the answers, or blind the judge to which model wrote each answer, and recalibrate. A judge grading its own work is a conflict of interest, and the scores it returns are the ones that flatter it.
-- Never let the model that wrote the answers also write the human labels. The human split is the ground the judge is measured against, and it must come from people, not from the model under test.
+```
+python "${CLAUDE_SKILL_DIR}/scripts/judge-eval.py" calibration.jsonl --out judge-report.json
+```
 
-## Run the calibration and gate the scores on it
+Options: `--min-kappa`, `--max-flip-rate`, `--max-verbosity-win-rate`, `--max-self-enhancement-gap`, `--min-items`, `--strict`, `--json`, `--self-test`; run `--help` for details. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
-- Run scripts/judge-eval.py on the calibration split before any automated score is reported or acted on. It prints pass, fail or warning per check and exits non-zero when the judge is not calibrated. The proof is the script output and the report file saved beside the run record, not a claim that the judge was checked.
-- Write the report with the --out flag and keep it with the scores it gates. The report carries the item count, the kappa, the flip rate, the verbosity win rate, the self-enhancement gap, the thresholds used and whether the judge was calibrated.
-- Trust no automated score from an uncalibrated judge — not as a headline, not as a gate, not as a tiebreaker. A RAGAS faithfulness score from a judge that fails calibration is a number with no meaning, and quoting it as evidence is worse than having no number.
-- Recalibrate whenever the judge prompt changes, the judge model changes, or the task changes. A calibration result is a property of one judge on one task on one split, and it expires the moment any of the three moves.
-- The interface for rag-eval.py to consume is the report file: rag-eval.py reads it with a --judge-report flag and trusts its NLI-hook verdicts only when the report says the judge is calibrated. When the report says otherwise, or no report is given, the NLI verdicts are reported as untrusted and only the lexical proxy stands. That flag exists in rag-eval.py since v0.14.0. This skill and its script only produce the report and the importable check, load_report and judge_is_calibrated, that rag-eval.py calls.
-- The report only matters when the NLI hook actually runs: pass --nli-model together with --judge-report, because without --nli-model rag-eval.py ignores the report, warns that it gates nothing, and the lexical proxy runs uncalibrated.
-
-## Available connectors
-
-- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with your agent's custom-connector skill, or build a custom connector.
+- Each row is one JSON object: `id`, `human`, `judge`, and optionally `judge_swapped`, `a_words`, `b_words`, `judge_model`, `a_model`, `b_model`. The position, length and self-preference checks report "skipped" when those fields are missing; each skip is a warning, which fails the run only under `--strict`.
+- It prints pass, fail or warning per check and exits non-zero when the judge is not calibrated. Without the script, compute the four measures above by hand on the same rows.
+- Keep the report file beside the scores it gates. It holds the item count, the four measures, the thresholds used and whether the judge was calibrated.
+- Trust no score from an uncalibrated judge: not as a headline, a gate or a tiebreaker.
+- Recalibrate when the judge prompt, the judge model or the task changes. A result expires when any of the three moves.
+- The rag-quality skill can gate its scores on this calibration report.

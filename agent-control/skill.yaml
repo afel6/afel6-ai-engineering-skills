@@ -1,5 +1,0 @@
-name: "agent-control"
-title: "Agent Control"
-description: "Control what an agent may and may not do: the 8-pillar harness audit, the three-file harness, prompt-as-code, and staying malleable as the frontier moves."
-category: "Work and knowledge"
-include_in_prompt: true

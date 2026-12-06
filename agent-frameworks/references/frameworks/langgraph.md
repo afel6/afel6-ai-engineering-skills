@@ -1,0 +1,11 @@
+# LangGraph
+
+- What it is: a low-level orchestration runtime for long-running, stateful agents. You define workflows as graphs of shared state, nodes and edges, mixing deterministic hand-coded steps with model-driven steps in the same graph. It provides durable execution, persistence and checkpointing, streaming, human-in-the-loop interrupts, and short- and long-term memory, and it deliberately does not prescribe prompts or a fixed agent architecture. The docs name Klarna, Replit and Elastic as production users.
+- Use it when you need fine-grained, low-level control over orchestration, durable execution for a long-running stateful agent, or a workflow that mixes deterministic steps with agentic steps. Use it when the current state must be visible and inspectable at any moment.
+- Do not use it when you want a higher-level agent loop first. The docs say so directly: for a quick agent build, use Deep Agents or LangChain agents instead. Do not use it for a simple single model plus tools loop or a short stateless task, where you pay the graph-definition overhead for control you never exercise.
+- Trade-off: you get cycles for loops, retries and branching, resumability after failure, pause-and-inspect human approval, and full control over state transitions. You pay in code volume and conceptual load: you define the state schema, every node, every edge and every interrupt yourself, and you debug a graph whose execution path depends on the data.
+- Failure modes, reasoned from the documented architecture:
+  - A conditional edge that never routes to the end keeps the agent cycling. You see one thread burning tokens and wall-clock time while the trace shows the same nodes repeating.
+  - Checkpoint state bloats as message history grows with each tool round. You see checkpoint writes getting slower, resume latency climbing and per-call token cost rising.
+  - Resuming from a checkpoint written before a code or schema change replays old state into new node logic. You see threads that worked yesterday failing deep inside a node after a deploy.
+  - Interrupts pile up when approvals never come. You see a growing backlog of suspended threads and users reporting agents that went quiet mid-task.

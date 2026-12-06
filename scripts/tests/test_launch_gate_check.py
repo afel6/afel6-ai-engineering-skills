@@ -26,6 +26,17 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
+MANDATORY_CHECKLIST_IDS = (
+    "login-rate-limit",
+    "dependency-audit",
+    "least-access",
+    "encryption-at-rest",
+    "backup-restore-test",
+    "security-headers",
+)
+REMOVED_IDS = ("proof-of-authorship", "dated-records", "monitor-clones")
+
+
 def full_gate(**overrides):
     """A valid gate for a product with every surface, plus overrides."""
     record = {
@@ -272,6 +283,52 @@ class TestCatalogue(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("LGC-03", finding_ids(out))
         self.assertIn("key-list", out)
+
+    def test_checklist_items_are_mandatory_and_pass(self):
+        record = full_gate()
+        record["items"] = [
+            i for i in record["items"] if i["id"] not in MANDATORY_CHECKLIST_IDS
+        ] + [{"id": i, "status": "passed"} for i in MANDATORY_CHECKLIST_IDS]
+        code, out = run_gate(record)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(finding_ids(out), set())
+        for item_id in MANDATORY_CHECKLIST_IDS:
+            self.assertIn(item_id, gate.ITEMS)
+            self.assertIsNone(gate.ITEMS[item_id])
+
+    def test_removed_item_ids_are_unknown(self):
+        for item_id in REMOVED_IDS:
+            with self.subTest(item_id=item_id):
+                self.assertNotIn(item_id, gate.ITEMS)
+                record = full_gate()
+                record["items"].append({"id": item_id, "status": "passed"})
+                code, out = run_gate(record, args=["--strict"])
+                self.assertEqual(code, 1, out)
+                self.assertIn("LGC-09", finding_ids(out))
+                self.assertIn(item_id, out)
+
+    def test_missing_checklist_item_fails(self):
+        for item_id in MANDATORY_CHECKLIST_IDS:
+            with self.subTest(item_id=item_id):
+                record = full_gate()
+                record["items"] = [i for i in record["items"] if i["id"] != item_id]
+                code, out = run_gate(record)
+                self.assertEqual(code, 1, out)
+                self.assertIn("LGC-03", finding_ids(out))
+                self.assertIn(item_id, out)
+
+    def test_checklist_item_cannot_be_inapplicable(self):
+        for item_id in MANDATORY_CHECKLIST_IDS:
+            with self.subTest(item_id=item_id):
+                record = full_gate()
+                record["items"] = [
+                    {"id": item_id, "status": "inapplicable", "reason": "not used"}
+                    if i["id"] == item_id else i
+                    for i in record["items"]
+                ]
+                code, out = run_gate(record)
+                self.assertEqual(code, 1, out)
+                self.assertIn("LGC-04", finding_ids(out))
 
     def test_duplicate_item_fails(self):
         record = full_gate()

@@ -1,5 +1,5 @@
 name: "safe-deployment"
 title: "Safe Deployment"
-description: "Ship a change to production without taking it down: the CI/CD pipeline and its merge and deploy gates, rolling, canary and blue-green rollouts with pre-registered promotion and rollback thresholds, rollbacks and what they do not restore, feature flags and stale-flag hygiene, backward-compatible database migrations, deploy freezes, and the first five minutes when a deploy goes wrong."
+description: "Use when planning how a change reaches production: CI and environment gates, rolling vs canary vs blue-green, pre-registered rollback thresholds, what a kubectl rollback restores, feature-flag lifecycle, deploy freezes. Not for Dockerfile or CI YAML (ecc:deployment-patterns), migration safety (database-design) or running an incident (incident-response)."
 category: "Work and knowledge"
 include_in_prompt: true

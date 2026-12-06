@@ -1,5 +1,0 @@
-name: "parametric-knowledge"
-title: "Parametric Knowledge"
-description: "Integrate a large knowledge graph into a language model with tight memory and latency budgets, and know when retrieval is still the right call."
-category: "Work and knowledge"
-include_in_prompt: true

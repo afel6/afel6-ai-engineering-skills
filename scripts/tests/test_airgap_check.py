@@ -11,6 +11,7 @@ negatives cannot be trusted as a CI gate.
 """
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -23,6 +24,9 @@ from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "airgap-check.py")
 SCRIPT = os.path.normpath(SCRIPT)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script_runs  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("airgap_check", SCRIPT)
 airgap = importlib.util.module_from_spec(spec)
@@ -1199,6 +1203,19 @@ class TestProjectBoundary(unittest.TestCase):
             self.assertTrue(
                 [f for f in data["findings"] if f["file"] == "src/alias.js"]
             )
+
+
+run_alone = functools.partial(script_runs.run_alone, SCRIPT)
+stderr_lines = script_runs.stderr_lines
+
+
+class TestMissingHelper(unittest.TestCase):
+    def test_missing_js_statements_is_fatal_with_clear_message(self):
+        proc = run_alone(["{project}"])
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("js_statements.py", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(stderr_lines(proc)), 1)
 
 
 def run_check_with_broken_link(args=None):

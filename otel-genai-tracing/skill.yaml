@@ -1,5 +1,5 @@
 name: "otel-genai-tracing"
 title: "OTel GenAI Tracing"
-description: "Instrument a GenAI system with the OpenTelemetry GenAI semantic conventions: standard span names and gen_ai attributes for model calls, retrieval, tools and agents, content off by default with redaction enforced at export, deliberate sampling, and the standard metrics."
+description: "Use when adding OpenTelemetry spans or metrics to LLM calls, retrieval, tool calls or agent runs: gen_ai.* names per the GenAI semantic conventions, prompt and response capture off, allow-list redaction before export, sampling that keeps errors. Not for non-GenAI service tracing or Langfuse SDK setup (langfuse)."
 category: "Work and knowledge"
 include_in_prompt: true

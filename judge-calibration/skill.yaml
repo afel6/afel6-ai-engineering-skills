@@ -1,5 +1,5 @@
 name: "judge-calibration"
 title: "Judge Calibration"
-description: "Build, calibrate and de-bias an automated judge — position bias, verbosity bias, self-enhancement bias, and Cohen's kappa agreement against human labels on a 50-item calibration split — before trusting any automated score."
+description: "Use before trusting any LLM-as-judge score (RAGAS faithfulness, rubric grade, pairwise win rate): calibrate on 50+ human-labelled items with Cohen's kappa, test position, length and self-preference bias, recalibrate when the judge model or prompt changes. Not for building the eval set itself (evals-and-testing)."
 category: "Work and knowledge"
 include_in_prompt: true

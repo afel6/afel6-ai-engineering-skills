@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Audit a harness by presence: the 8 pillars, the three files, the prompt.
 
-This is the executable half of the agent-control skill, with the safety
-pillars from agent-harness-safety. The skill says a good harness has eight
+This is the lens-A presence check of the agent-harness-audit skill, with
+the safety pillars from agent-harness-safety. The skill says a good harness has eight
 pillars that do three jobs — what the model knows, what it can do, and
 what keeps it in check — and that you should audit them before a build
 and after every change, building only the missing ones. This script does
@@ -14,6 +14,11 @@ Usage:
     python3 harness-audit.py /path/to/your/project --json
     python3 harness-audit.py /path/to/your/project --strict   # warnings also fail
     python3 harness-audit.py --crosswalk   # print the 8-pillar to 7-subsystem map and exit
+
+git runs inside the audited tree and honours that tree's own config;
+fsmonitor and index writes (hooks) are turned off, but a clean filter
+that the audited tree's own config defines can still run when git
+re-hashes a file, so audit only trees you trust.
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
@@ -74,6 +79,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -94,8 +100,8 @@ CHECKS = {
 }
 
 CROSSWALK = """8 pillars -> 7 subsystems (practical crosswalk, not an exact equivalence)
-From the agent-control skill: harness-anatomy maps a harness by its
-architecture (seven subsystems); agent-control maps it by control
+From the agent-harness-audit skill: lens B maps a harness by its
+architecture (seven subsystems); lens A maps it by control
 (eight pillars). Use the seven when you audit what a harness is made
 of; use the eight when you audit what you control day to day.
 
@@ -158,12 +164,22 @@ def find_md_files(root, dirname):
     return found
 
 
-def read_text(path):
+def _read_text(path, errors, limit, missing):
+    # A directory or a missing file reads as `missing`; any other OS error
+    # (permissions, I/O) is the caller's to report.
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    except OSError:
-        return None
+        with open(path, "r", encoding="utf-8", errors=errors) as f:
+            return f.read(limit)
+    except (FileNotFoundError, IsADirectoryError):
+        return missing
+    except PermissionError:
+        if os.path.isdir(path):  # Windows refuses to open a directory this way
+            return missing
+        raise
+
+
+def read_text(path):
+    return _read_text(path, "ignore", -1, None)
 
 
 def read_json(path):
@@ -172,8 +188,8 @@ def read_json(path):
         return None
     try:
         return json.loads(text)
-    except (ValueError, TypeError):
-        return False  # exists but not valid JSON
+    except (ValueError, TypeError, RecursionError):
+        return False  # exists but not valid JSON (or nested too deep to read)
 
 
 def load_na_markings(root):
@@ -237,11 +253,7 @@ RESULT_EXTS = {"log", "txt", "xml", "json", "out", "tap"}
 
 def _read_text_capped(path, limit=1_000_000):
     """Read a text file for evidence, capped so a huge log cannot stall the audit."""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read(limit)
-    except OSError:
-        return ""
+    return _read_text(path, "replace", limit, "")
 
 
 TEST_ID_RE = re.compile(r"\btest[_-][A-Za-z0-9_-]+\b", re.IGNORECASE)
@@ -276,15 +288,20 @@ def _command_hook_name(command):
     if not isinstance(command, str):
         return None
     fallback = None
-    for token in command.split():
+    command = command.replace("\\", "/")
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    for token in tokens:
         token = token.strip("\"'")
         if token.startswith("-"):
             continue
-        base = os.path.basename(token)
+        base = token.rpartition("/")[2]
         stem, ext = os.path.splitext(base)
         if not stem or stem in _HOOK_COMMAND_INTERPRETERS:
             continue
-        if ext.lower() in _HOOK_SCRIPT_EXTS or "/" in token or "\\" in token:
+        if ext.lower() in _HOOK_SCRIPT_EXTS or "/" in token:
             return stem
         if fallback is None:
             fallback = stem
@@ -515,11 +532,11 @@ def find_hook_evidence(root, hook_names=()):
 def git_available(root):
     try:
         proc = subprocess.run(
-            ["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "rev-parse", "--is-inside-work-tree"],
             capture_output=True, text=True, timeout=10,
         )
         return proc.returncode == 0 and proc.stdout.strip() == "true"
-    except (OSError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
 
 
@@ -527,13 +544,13 @@ def git_status(root, rel):
     """Return git status letters for a file, '' if clean, None if git unavailable."""
     try:
         proc = subprocess.run(
-            ["git", "-C", root, "status", "--porcelain", "--", rel],
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "status", "--porcelain", "--", rel],
             capture_output=True, text=True, timeout=10,
         )
         if proc.returncode != 0:
             return None
         return proc.stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
 
 
@@ -667,7 +684,7 @@ def audit(root):
         found_key = None
         for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
             p = os.path.join(root, name)
-            data = read_json(p) if os.path.isfile(p) else None
+            data = read_json(p)
             if isinstance(data, dict) and data.get("mcpServers"):
                 found_key = name
                 break
@@ -717,7 +734,7 @@ def audit(root):
     hook_names = []
     for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
         p = os.path.join(root, name)
-        data = read_json(p) if os.path.isfile(p) else None
+        data = read_json(p)
         if isinstance(data, dict) and data.get("hooks"):
             hooks_registered = name
             hooks_value = data["hooks"]
@@ -851,7 +868,7 @@ def audit(root):
         mtime_recent = False
         try:
             mtime_recent = (os.path.getmtime(os.path.join(root, rel)) > time.time() - 86400)
-        except OSError:
+        except FileNotFoundError:
             pass
         if status:
             add("HAR-12", "WARN", rel,
@@ -884,7 +901,12 @@ def main(argv=None):
         print(f"not a directory: {root}", file=sys.stderr)
         return 2
 
-    findings = audit(root)
+    try:
+        findings = audit(root)
+    except OSError as exc:
+        print(f"harness-audit: cannot read {exc.filename or root}: {exc.strerror}",
+              file=sys.stderr)
+        return 2
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
     present = sum(1 for f in findings if f["severity"] == "PASS")

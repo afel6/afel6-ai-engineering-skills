@@ -1,5 +1,5 @@
 name: "product-ai-architecture"
 title: "Product AI Architecture"
-description: "Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability."
+description: "Use when designing the layers of a company AI assistant that answers from internal documents and calls tools: system-prompt identity, grounding, scoped tools with approval, RBAC passed into retrieval, injection boundaries, routing, replayable traces. Not for retrieval tuning (rag-quality) or tracing setup (otel-genai-tracing)."
 category: "Work and knowledge"
 include_in_prompt: true

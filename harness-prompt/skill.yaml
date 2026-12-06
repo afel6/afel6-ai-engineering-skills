@@ -1,5 +1,5 @@
 name: "harness-prompt"
 title: "Harness Prompt"
-description: "Run a multi-step task inside a harness of plan, context, tools, checks and rules, ending with a verified result and an updated CLAUDE.md."
+description: "Use when the user explicitly asks to run a long, multi-session task under a harness: approved plan.md, checks.md with pass/fail/unresolved evidence, progress.md handoff, a three-attempt fix cap, CLAUDE.md rules proposed for approval, or a planner/generator/evaluator whole-app build under a spend ceiling. Not for ordinary multi-step coding or a request for a plan only."
 category: "Work and knowledge"
 include_in_prompt: true

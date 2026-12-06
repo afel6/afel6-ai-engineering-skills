@@ -1,5 +1,5 @@
 name: "system-design-fundamentals"
 title: "System Design Fundamentals"
-description: "Build systems that survive thousands of users: load balancing, CDN, caching, rate limiting, horizontal scaling, indexing, replication, sharding, consistent hashing, eventual consistency, message queues, idempotency, microservices, circuit breaking, and observability, with the trade-off, the failure mode, and a worked check for each."
+description: "Use when choosing which scaling mechanism fixes a measured bottleneck: load balancer, CDN, cache, rate limit, autoscaling, replicas, sharding, queue, idempotency key, circuit breaker or SLO alert, each with its trade-off and a check. Not for Postgres detail (database-design), running load tests (load-testing) or REST shape (ecc:api-design)."
 category: "Work and knowledge"
 include_in_prompt: true

@@ -1,0 +1,44 @@
+# Launch-gate record schema
+
+- Write one JSON file named `launch-gate.json` and keep it with the launch record. Use exactly these top-level keys: `product`, `version`, `date`, `surfaces`, `items`, `two_tenant_test` (only when `surfaces.storage_buckets` is true) and `launch_night`. `date` is an ISO date, for example 2026-12-05 (not `launch_date`).
+- Set each key in `surfaces` to true when the product has it and false when not: `public_signup`, `user_sessions`, `redirects`, `uploads`, `storage_buckets`, `payments`, `custom_domain`, `passwords`.
+- List every item in `items` exactly once with status `passed`, `waived` or `inapplicable`. Write each item as an object, for example `{"id": "confirm-emails", "status": "passed"}`, or with its waiver: `{"id": "backup-restore-test", "status": "waived", "waiver": {"reason": "restore drill booked after launch", "risk": "an untested restore may fail", "approver": "CTO", "expires": "2027-01-31"}}`.
+  - An item with no surface is mandatory: pass or waive, never inapplicable. This holds for every id in the "No surface" list below, including login-rate-limit, dependency-audit, least-access, encryption-at-rest, backup-restore-test and security-headers.
+  - A surface the product has: pass or waive, never inapplicable.
+  - A surface the product lacks: mark it inapplicable with a written reason, never passed or waived.
+- A waived item carries a `waiver` object with `reason`, `risk`, `approver` and `expires` (ISO date). An inapplicable item carries a `reason`.
+
+## Item ids
+
+- No surface (mandatory): confirm-emails, login-rate-limit, restrict-api-keys, secret-scanning, protect-main-branch, outdated-package-alerts, dependency-audit, key-list, own-login-per-teammate, least-access, remove-access-on-leaving, encryption-at-rest, backup-restore-test, security-headers, privacy-policy, data-collection-statement.
+- passwords: leaked-passwords, min-password-length.
+- public_signup: captcha-signup, signup-spike-alert.
+- user_sessions: auto-logout.
+- redirects: restrict-redirects.
+- storage_buckets: lock-storage-buckets, two-user-storage-test.
+- uploads: cap-upload-sizes.
+- custom_domain: lock-registrar.
+- payments: payment-fraud-checks.
+
+## Two-tenant test
+
+When `surfaces.storage_buckets` is true, record `two_tenant_test` as an object holding a `steps` list, with one object per step: `"two_tenant_test": {"steps": [{"id": "user_a_read_own", "expected": "allowed", "observed": "allowed", "passed": true}, ...]}`. A bare list, or step ids used as keys, fails LGC-07. The step ids and their expected results:
+
+- `user_a_read_own`: User A reads Tenant A's invoice (allowed).
+- `user_b_read_other_denied`: User B is refused Tenant A's invoice (refused).
+- `user_b_read_own`: User B reads Tenant B's invoice (allowed).
+- `user_b_write_other_denied`: User B is refused a write to Tenant A's invoice (refused).
+- `invoice_unchanged_after_denied_write`: Tenant A's invoice is unchanged (unchanged).
+
+Record `expected` before the test and `observed` after it. Mark a step passed only when they match.
+
+## Launch night
+
+`launch_night` holds these keys as true or false: `build_frozen`, `rollback_ready`, `privacy_policy_live`, `session_test_passed`, `payment_test_passed`, `refusal_tests_passed`.
+
+- `build_frozen`, `rollback_ready` and `privacy_policy_live` are true for every launch.
+- `session_test_passed` is true when the product has user sessions.
+- `payment_test_passed` is true when the product takes payments.
+- `refusal_tests_passed` is true when the product has a redirect, upload or storage surface.
+
+Read each finding by its field path, for example `items[2].waiver.expires` or `two_tenant_test.steps[3].passed`.

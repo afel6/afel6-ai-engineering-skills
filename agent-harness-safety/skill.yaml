@@ -1,5 +1,5 @@
 name: "agent-harness-safety"
 title: "Agent Harness Safety"
-description: "Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence."
+description: "Use when an agent gets tools, keys or write access and its rules must be enforced in code: PreToolUse deny hooks, host allowlists, per-agent credentials, single-use approvals, MCP server pinning and an audit log. Not for reviewing app code for vulnerabilities (vibecode-security), auditing a harness setup (agent-harness-audit) or agent behaviour design (agent-production)."
 category: "Work and knowledge"
 include_in_prompt: true

@@ -1,5 +1,0 @@
-name: "vibe-code-safety"
-title: "Vibe Code Safety"
-description: "Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project."
-category: "Work and knowledge"
-include_in_prompt: true

@@ -1,5 +1,0 @@
-name: "structured-retrieval"
-title: "Structured Retrieval"
-description: "Retrieve whole sections from a document's own structure instead of flat vector chunks, and measure whether the change actually helps."
-category: "Work and knowledge"
-include_in_prompt: true

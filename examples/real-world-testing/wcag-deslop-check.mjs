@@ -30,6 +30,9 @@
 // unit-tested without a browser in wcag-deslop-check.test.mjs:
 //   node --test wcag-deslop-check.test.mjs
 
+import { existsSync, realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 // True when a CSS background value contains a purple gradient stop.
 // Computed styles report colours as rgb(), authored styles as hex, so
 // both forms are read. Pure, so it is unit-tested without a browser.
@@ -500,6 +503,10 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run only when node was started with this file, not when it is imported.
+// Node loads its entry file from the real path, so argv[1] is resolved the
+// same way: Windows paths, spaces, # and linked folders all match.
+const entry = process.argv[1];
+if (entry && existsSync(entry) && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
   process.exitCode = await main(process.argv);
 }

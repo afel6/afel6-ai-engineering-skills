@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the RAG-baseline half of the memory-as-model comparison.
+"""Run the RAG-baseline half of the memory-vs-rag-research comparison.
 
 This script measures the baseline only. It does NOT implement a memory
 model, and it does not pretend to. The point of the baseline is to set the
@@ -22,7 +22,10 @@ A question may instead list facts from two documents:
 single-document question's answer must appear verbatim in one of its
 facts. Each multi-document question's answer must appear in NO single
 fact, only in the combination of facts from two documents — otherwise a
-retriever can pass it without combining anything.
+retriever can pass it without combining anything. A non-numeric answer
+the tokeniser drops letters or digits from ("café", "北京"; only ASCII
+a-z, 0-9 and Arabic U+0600-U+06FF are kept) stops the run with its line
+number, because what is left of it would match outputs that never gave it.
 
 Method: for each held-out question, rank every fact in the file by Jaccard
 similarity between the question tokens and the fact tokens (lowercase
@@ -70,10 +73,7 @@ axes, not merely its answer accuracy.
 The script scores the frozen set exactly as given. It never selects or
 filters questions by baseline performance: a question the baseline fails
 stays in the set and counts against it, and no question is admitted
-because the baseline passes it. An earlier version of the skill admitted
-only questions the baseline passed, which made the baseline 100% by
-construction and the adoption test impossible — that rule is gone, and
-this script does not implement it.
+because the baseline passes it.
 
 Usage:
     python3 scripts/memory-eval.py facts.jsonl
@@ -90,15 +90,20 @@ Standard library only. No model calls, no network.
 
 import argparse
 import json
+import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from unicode_tokens import TOKEN_RE, word_tokens
-except ImportError:  # loaded by path (e.g. from the test suite), not as a package
-    import os
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from unicode_tokens import TOKEN_RE, word_tokens
+except ModuleNotFoundError as exc:
+    if exc.name != "unicode_tokens":
+        raise
+    sys.stderr.write(
+        "memory-eval: unicode_tokens.py is missing; it must sit beside this script.\n"
+    )
+    sys.exit(2)
 
 STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "what", "which", "who",
@@ -344,6 +349,28 @@ def _is_negated(output, expected_answer, expected):
     )
 
 
+KEPT_CHARACTERS = "only ASCII a-z, 0-9 and Arabic U+0600-U+06FF are kept"
+
+
+def _unscorable(answer):
+    """True when the tokeniser drops letters or digits of a non-numeric
+    expected answer ("北京", "café"): what is left of it would match
+    outputs that never gave it, so it cannot be scored. A numeric
+    answer ("10%") is matched as a number and stays scorable."""
+    if _parse_expected_number(answer) is not None:
+        return False
+    kept = sum(ch.isalnum() for ch in normalize(answer))
+    return kept < sum(ch.isalnum() for ch in answer)
+
+
+def _unscorable_reason(answer):
+    """The message naming an unscorable answer and what to do about it."""
+    return (
+        f"answer '{answer}' uses characters the scorer drops "
+        f"({KEPT_CHARACTERS}); rewrite it or widen scripts/unicode_tokens.py"
+    )
+
+
 def jaccard(a, b):
     if not a or not b:
         return 0.0
@@ -393,7 +420,12 @@ def answer_matches(output, expected_answer):
     Answer correctness and source coverage are separate numbers:
     this function says only whether the answer matches, never
     whether the sources were shown.
+
+    An expected answer the tokeniser drops letters or digits from
+    (see _unscorable) raises ValueError instead of being scored.
     """
+    if _unscorable(expected_answer):
+        raise ValueError(f"expected {_unscorable_reason(expected_answer)}")
     expected = _parse_expected_number(expected_answer)
     if expected is not None:
         matched = any(
@@ -462,7 +494,63 @@ def load_factset(path):
     """Read a JSONL fact set. Returns a list of item dicts.
 
     Each item keeps its file line number so bad lines fail loudly.
+    A file that cannot be opened or decoded fails with one line.
     """
+    try:
+        return _read_factset(path)
+    except FileNotFoundError:
+        raise SystemExit(f"{path}: file not found") from None
+    except UnicodeDecodeError:
+        raise SystemExit(f"{path}: cannot read file: not valid UTF-8") from None
+    except OSError as exc:
+        raise SystemExit(f"{path}: cannot read file: {exc.strerror}") from None
+
+
+def _item_problem(obj):
+    """Why a parsed fact-set line is not a scorable item, or None."""
+    if not isinstance(obj, dict):
+        return "each line must be a JSON object"
+    for field in ("question", "answer"):
+        if field not in obj:
+            return f"missing field {field!r}"
+    for field in ("question", "answer"):
+        if not isinstance(obj[field], str):
+            return f"{field!r} must be a string"
+    if _unscorable(obj["answer"]):
+        return _unscorable_reason(obj["answer"])
+    if "documents" in obj:
+        return _documents_problem(obj["documents"])
+    if "facts" not in obj:
+        return "missing field 'facts' (or 'documents')"
+    return _facts_problem(obj["facts"], "'facts' must be a non-empty list")
+
+
+def _facts_problem(facts, empty_reason):
+    """Why a facts value is not a non-empty list of strings, or None."""
+    if not isinstance(facts, list) or not facts:
+        return empty_reason
+    if not all(isinstance(fact, str) for fact in facts):
+        return "each fact must be a string"
+    return None
+
+
+def _documents_problem(docs):
+    """Why a documents value is not a non-empty list of named fact
+    lists, or None."""
+    if not isinstance(docs, list) or not docs:
+        return "'documents' must be a non-empty list"
+    for d in docs:
+        if not isinstance(d, dict) or "doc" not in d or "facts" not in d:
+            return "each document needs 'doc' and 'facts'"
+        if not isinstance(d["doc"], str):
+            return "'doc' must be a string"
+        problem = _facts_problem(d["facts"], f"document {d['doc']!r} has no facts")
+        if problem:
+            return problem
+    return None
+
+
+def _read_factset(path):
     items = []
     with open(path, "r", encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
@@ -473,38 +561,11 @@ def load_factset(path):
                 obj = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise SystemExit(f"{path}:{line_no}: invalid JSON: {exc}")
-            for field in ("question", "answer"):
-                if field not in obj:
-                    raise SystemExit(
-                        f"{path}:{line_no}: missing field {field!r}"
-                    )
+            problem = _item_problem(obj)
+            if problem:
+                raise SystemExit(f"{path}:{line_no}: {problem}")
             if "documents" in obj:
-                docs = obj["documents"]
-                if not isinstance(docs, list) or not docs:
-                    raise SystemExit(
-                        f"{path}:{line_no}: 'documents' must be a non-empty list"
-                    )
-                flat = []
-                for d in docs:
-                    if not isinstance(d, dict) or "doc" not in d or "facts" not in d:
-                        raise SystemExit(
-                            f"{path}:{line_no}: each document needs 'doc' and 'facts'"
-                        )
-                    if not isinstance(d["facts"], list) or not d["facts"]:
-                        raise SystemExit(
-                            f"{path}:{line_no}: document {d['doc']!r} has no facts"
-                        )
-                    flat.extend(d["facts"])
-                obj["facts"] = flat
-            else:
-                if "facts" not in obj:
-                    raise SystemExit(
-                        f"{path}:{line_no}: missing field 'facts' (or 'documents')"
-                    )
-                if not isinstance(obj["facts"], list) or not obj["facts"]:
-                    raise SystemExit(
-                        f"{path}:{line_no}: 'facts' must be a non-empty list"
-                    )
+                obj["facts"] = [fact for d in obj["documents"] for fact in d["facts"]]
             obj["_line"] = line_no
             items.append(obj)
     if not items:
@@ -538,6 +599,8 @@ def fact_docs(item):
 def split_items(items, held_out_every=5):
     """Return (train, held_out). Explicit 'split' wins; otherwise every
     Nth item (index N-1, 2N-1, ...) is held out, deterministically."""
+    if held_out_every < 1:
+        raise ValueError(f"held_out_every must be 1 or more, got {held_out_every}")
     train, held_out = [], []
     for i, item in enumerate(items):
         split = item.get("split")
@@ -720,13 +783,24 @@ def run_baseline(items, top_k=3, held_out_every=5):
     }
 
 
+def held_out_every_value(text):
+    """argparse type for --held-out-every: a whole number of 1 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number, got {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {value}")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run the keyword-retrieval baseline for the memory-as-model comparison."
+        description="Run the keyword-retrieval baseline for the memory-vs-rag-research comparison."
     )
     parser.add_argument("facts", help="JSONL fact set: {question, answer, facts, split?}")
     parser.add_argument("--top-k", type=int, default=3, help="how many retrieved facts count for top-k accuracy (default: 3)")
-    parser.add_argument("--held-out-every", type=int, default=5, help="without an explicit split, every Nth item is held out (default: 5)")
+    parser.add_argument("--held-out-every", type=held_out_every_value, default=5, help="without an explicit split, every Nth item is held out (default: 5)")
     parser.add_argument("--show-misses", type=int, default=5, help="how many missed questions to list (default: 5)")
     parser.add_argument("--json", action="store_true", help="print the report as JSON instead of text (no --strict: this runner gives no pass/fail verdict)")
     args = parser.parse_args(argv)
@@ -768,7 +842,7 @@ def main(argv=None):
         for r in misses[: args.show_misses]:
             print(f"  Q: {r['question']}")
             print(f"     gold: {r['answer']} | retrieved: {r['top1_fact']}")
-    print("\nProtocol for the memory-model comparison (see memory-as-model):")
+    print("\nProtocol for the memory-model comparison (see memory-vs-rag-research):")
     print("  Run the memory-model variant on the same file and the same")
     print("  held-out split. Score every question on the same three")
     print("  results as the baseline, with the same definitions: answer")

@@ -1,5 +1,5 @@
 name: "prompt-compilation-and-post-training"
 title: "Prompt Compilation and Post-Training"
-description: "Choose between hand-written harness tuning, DSPy and GEPA prompt compilation, LoRA fine-tuning, and RLVR with GRPO when deterministic verifiers exist — cheapest rung first, climbing only when the rung below has hit its ceiling."
+description: "Use when an LLM system has plateaued after prompt edits and you must choose the next lever: hand-tuned harness, a self-grading edit loop, DSPy/GEPA prompt compilation, LoRA fine-tuning or RLVR with GRPO, cheapest first, with a measured ceiling before each climb. Not for writing a first prompt or for training code itself (dspy, fine-tuning-with-trl, grpo-rl-training)."
 category: "Work and knowledge"
 include_in_prompt: true

@@ -2,55 +2,116 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Markdown](https://img.shields.io/badge/Markdown-skills-blue.svg)](README.md)
-[![Claude Code](https://img.shields.io/badge/Claude%20Code-compatible-orange.svg)](install.sh)
-[![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.sh)
-[![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.sh)
+[![Claude Code](https://img.shields.io/badge/Claude%20Code-compatible-orange.svg)](install.py)
+[![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.py)
+[![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.py)
 
-35 general, reusable skills for building AI systems that are measured, safe, and shippable. Each skill is a plain Markdown playbook: a coding agent reads it and follows it. No code to install, no vendor lock-in, no guarantees — just checklists and methods that have been used on real projects.
+28 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
 ## The skills
 
-| Skill | What it does | Level |
+| Skill | Use it when you need to | Level |
 | --- | --- | --- |
-| `rag-quality` | Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis. | Production Critical |
-| `rag-patterns` | Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal. | Intermediate |
-| `structured-retrieval` | Retrieve whole sections from a document's own structure instead of flat vector chunks, and measure whether the change actually helps. | Advanced |
-| `memory-as-model` | Encode new knowledge into a dedicated memory model while keeping the language model frozen, for cross-document questions, noisy retrieval and closed models. | Research |
-| `parametric-knowledge` | Integrate a large knowledge graph into a language model with tight memory and latency budgets, and know when retrieval is still the right call. | Research |
-| `air-gapped-deployment` | Run an AI system fully offline: trust boundary, hardware sizing by measurement, quantized models, local stack, verified transfers, privacy hygiene and maintenance. | Advanced |
-| `agent-production` | Turn a demo agent into a production agent: scoped tools, explicit state, human approval gates, failure tracing, budgets and graceful handoff. | Production Critical |
-| `token-economics-and-caching` | The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real. | Intermediate |
-| `agent-harness-safety` | Enforce agent safety in code with deny hooks, per-agent identities, human approval and an audit log, so a prompt rule is never the only defence. | Production Critical |
-| `agent-control` | Control what an agent may and may not do: the 8-pillar harness audit, the three-file harness, prompt-as-code, and staying malleable as the frontier moves. | Advanced |
-| `deterministic-agent-harness` | Let a model change live structured state safely: RFC 6902 patches with predicates and arithmetic, Zod validation with self-correction, reversible staging, human approval, immutable version history, live steps and telemetry, and the evals that prove it. | Production Critical |
-| `mcp-code-mode` | Run MCP tools as code: turn tools into files, load them on demand, filter outputs in code, and keep private data out of the prompt. | Intermediate |
-| `harness-design` | Build a whole app with three agents around one prompt: a planner, a generator, and an evaluator that fails anything under the bar. | Intermediate |
-| `harness-anatomy` | Audit any coding agent harness against its seven subsystems, learn from a study of eleven production harnesses, and start from a small scaffold. | Advanced |
-| `loop-engineering` | Improve a harness with a self-grading loop: write the scoring set first, let a small editor propose edits, score each one, and keep only the winner. | Research |
-| `harness-prompt` | Run a multi-step task inside a harness of plan, context, tools, checks and rules, ending with a verified result and an updated CLAUDE.md. | Intermediate |
-| `evals-and-testing` | Replace testing by feel with repeatable evaluation: golden test sets, retrieval and answer rates, same-test comparisons, significance testing and failure diagnosis. | Production Critical |
-| `vibe-code-safety` | Keep secrets, network exposure, dependencies and access safe while vibe coding, in any project. | Foundation |
-| `launch-security-checklist` | Run the pre-launch security gate before any launch, and block the launch until every item is ticked or waived in writing. | Production Critical |
-| `vibecode-security` | Audit an AI-built app before shipping: the 20 ways in, the 20 pen-test attacks, the 10 lawsuit risks, the 8 senior-dev rules, auth, database checks and a one-line leak test. | Production Critical |
-| `product-ai-architecture` | Build a company AI assistant as a layered product: identity, retrieval, tools, access control, injection defence, caching, routing and observability. | Advanced |
-| `real-world-testing` | Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass. | Intermediate |
-| `ship-and-signal` | Ship one project that proves the work and gets you hired: target one industry, map the system first, deploy with isolation and monitoring, and signal it with proof. | Foundation |
-| `system-design-fundamentals` | Build systems that survive thousands of users: load balancing, CDN, caching, rate limiting, horizontal scaling, indexing, replication, sharding, consistent hashing, eventual consistency, message queues, idempotency, microservices, circuit breaking, and observability, with the trade-off, the failure mode, and a worked check for each. | Intermediate |
-| `data-pipelines` | Move data from a source into a store other people can trust: ingestion, cleaning, idempotent loads, schema evolution, backfills, data-quality checks, dataset versioning, pipeline failure modes and run observability. | Intermediate |
-| `safe-deployment` | Ship a change to production without taking it down: pipeline gates, rolling, canary and blue-green rollouts with pre-registered thresholds, rollbacks, feature flags, backward-compatible migrations, deploy freezes, and the first five minutes when a deploy goes wrong. | Production Critical |
-| `load-testing` | Generate realistic load, read percentiles instead of means, find the actual breaking point, and say what a passing test does not prove: pre-registered thresholds, open versus closed workload models, test types from smoke to breakpoint, the four golden signals, and production-like data and environments. | Intermediate |
-| `incident-response` | Run a production incident calmly: declare severity by user impact, assign command roles, communicate without silence, mitigate first, keep a live timeline, and turn it into a blameless postmortem with owned action items. | Intermediate |
-| `database-design` | Design Postgres schemas, migrations, queries, pools and transactions that survive production: normalisation, constraints, enums and JSONB, timestamptz, expand-and-contract migrations, EXPLAIN tuning, pool sizing, isolation levels and safe denormalisation, with a worked check for each. | Intermediate |
-| `agent-frameworks` | Choose the agent framework that fits the job: LangGraph, LangChain agents, CrewAI, AutoGen and AG2, OpenAI Agents SDK, Google ADK, LlamaIndex Workflows, Haystack, Semantic Kernel, Pydantic AI, Mastra, hand-rolled routing, and model-native tool calling, with the trade-off, the failure mode, and a worked check for each. | Intermediate |
-| `document-ingestion-and-ocr` | Ingest PDFs and scanned documents honestly: layout parsing failures, multi-column OCR corruption, bounding-box table extraction, figure-to-caption linking, and time to first token and barge-in metrics for voice and streaming agents. | Intermediate |
-| `harness-profiles` | Per-model harness profiles: the tool names, prompting conventions, and reasoning-effort budgets each model family is trained for, with the Codex and Opus profiles from LangChain. | Advanced |
-| `judge-calibration` | Build, calibrate and de-bias an automated judge — position bias, verbosity bias, self-enhancement bias, and Cohen's kappa agreement against human labels on a 50-item calibration split — before trusting any automated score. | Advanced |
-| `otel-genai-tracing` | Instrument a GenAI system with the OpenTelemetry GenAI semantic conventions: standard span names and gen_ai attributes for model calls, retrieval, tools and agents, content off by default with redaction enforced at export, deliberate sampling, and the standard metrics. | Intermediate |
-| `prompt-compilation-and-post-training` | Choose between hand-written harness tuning, DSPy and GEPA prompt compilation, LoRA fine-tuning, and RLVR with GRPO when deterministic verifiers exist — cheapest rung first, climbing only when the rung below has hit its ceiling. | Advanced |
+| `rag-quality` | Measure, gate and debug a running RAG system: golden sets, Recall@k, citation checks, McNemar, CI gates, tenant-isolation tests. | Production Critical |
+| `rag-patterns` | Choose the simplest retrieval design that fixes a measured failure, from BM25 up to agentic, multimodal and section-tree retrieval for long structured documents. | Intermediate |
+| `document-ingestion-and-ocr` | Ingest PDFs and scans you can trust: layout parsing, multi-column reading order, table cells, figure captions, OCR confidence floors. | Intermediate |
+| `memory-vs-rag-research` | Weigh research-scale alternatives to RAG (a MeMo memory model, AtlasKV) and trial them fairly against a RAG baseline. Opt-in, not for everyday retrieval fixes. | Research |
+| `agent-frameworks` | Choose how to build an agent: LangGraph, CrewAI, AutoGen/AG2, OpenAI Agents SDK, Google ADK, Claude Agent SDK and others, or plain code with tool calling. | Intermediate |
+| `agent-production` | Harden a tool-using agent: state machine and step caps, least-privilege tools, approval gates, budgets, idempotent retries, human handoff. | Production Critical |
+| `agent-harness-safety` | Enforce an agent's rules in code: PreToolUse deny hooks, host allowlists, per-agent credentials, single-use approvals, MCP pinning, an audit log. | Production Critical |
+| `agent-harness-audit` | Audit how a coding agent is set up (8 pillars) or how your own harness is built (7 subsystems), plus per-model harness profiles. | Advanced |
+| `harness-prompt` | Run a long, multi-session task under a harness when you ask for one: plan, checks with evidence, a handoff file, a three-attempt cap, or a planner/generator/evaluator app build. | Intermediate |
+| `deterministic-agent-harness` | Let a model change live structured state safely: propose-only tools, JSON Patch, validation on a clone, human approval, atomic commit, immutable history. | Production Critical |
+| `mcp-code-mode` | Run MCP tools as code when schemas or outputs flood the context: typed tool files loaded on demand, filtering in a sandbox, pinned server schemas. | Intermediate |
+| `evals-and-testing` | Judge whether a change made an LLM, RAG or agent product better: frozen golden set, paired comparison, exact McNemar, CI regression gate. | Production Critical |
+| `judge-calibration` | Calibrate an LLM judge on 50+ human-labelled items (Cohen's kappa, position, length and self-preference bias) before trusting its scores. | Advanced |
+| `otel-genai-tracing` | Trace LLM calls, retrieval, tools and agents with the OpenTelemetry GenAI conventions: content off, allow-list redaction, sampling that keeps errors. | Intermediate |
+| `prompt-compilation-and-post-training` | Pick the next lever for a plateaued LLM system, cheapest first: harness tuning, a self-grading edit loop, DSPy/GEPA, LoRA, RLVR with GRPO. | Advanced |
+| `token-economics-and-caching` | Estimate and cut what an LLM feature costs: cost per completed task, prompt-cache break-even, token budgets, fallback routing, savings proven from logs. | Intermediate |
+| `product-ai-architecture` | Design the layers of a company AI assistant: identity, grounding, scoped tools with approval, RBAC in retrieval, injection boundaries, routing, traces. | Advanced |
+| `system-design-fundamentals` | Choose the scaling mechanism that fixes a measured bottleneck: load balancer, CDN, cache, rate limit, replicas, sharding, queues, circuit breakers, SLO alerts. | Intermediate |
+| `database-design` | Design and review PostgreSQL schemas, migrations, queries, pools and transactions: lock-safe DDL, EXPLAIN, PgBouncer modes, isolation and retries, RLS. | Intermediate |
+| `data-pipelines` | Build batch or webhook ingests others can trust: source contracts, idempotent loads, schema evolution, safe backfills, quality checks, a run manifest. | Intermediate |
+| `air-gapped-deployment` | Run an AI system offline or local-first: VRAM sizing, a quantization chosen by eval, verified offline transfers, egress blocking, a network-off proof. | Advanced |
+| `vibecode-security` | Set up and audit a web app an AI assistant built: secrets, network exposure and dependencies before you build; auth, RLS/IDOR, raw SQL, injection and leak tests before it ships. | Foundation, Production Critical |
+| `launch-security-checklist` | Make the go/no-go call for a public launch: every item ticked or waived with an approver and an expiry, plus the two-tenant storage test. | Production Critical |
+| `real-world-testing` | Write a pre-release manual QA pass for a mobile app or mobile-web checkout: calls, app kill, dropped network, payments that charge once, real devices. | Intermediate |
+| `safe-deployment` | Plan how a change reaches production: CI and environment gates, rolling, canary or blue-green, pre-registered rollback thresholds, flags, freezes. | Production Critical |
+| `load-testing` | Plan, run and read load, stress, spike, soak and breakpoint tests with k6, Locust or JMeter: thresholds set first, percentiles, finding the knee. | Intermediate |
+| `incident-response` | Set up how a team runs incidents: severity by user impact, roles and handoff, update cadence, runbooks, blameless postmortems, drills. | Intermediate |
+| `ship-and-signal` | Build one portfolio project that gets you hired in AI engineering: one industry, one end-to-end system, every README number backed by a recompute script. | Foundation |
 
 Level is a maturity judgement: Foundation means start here, Intermediate and Advanced mean working knowledge you can apply today, Research means paper-based and experimental, and Production Critical means the skill gates a launch or a release.
+
+## Install
+
+You need git and Python 3.10 or newer. The installer uses the standard library only.
+
+```bash
+git clone https://github.com/afel6/afel6-ai-engineering-skills.git
+cd afel6-ai-engineering-skills
+# then pick one:
+python install.py      # Windows
+python3 install.py     # macOS and Linux
+bash install.sh        # any bash: runs install.py with python3, or python when python3 is missing
+```
+
+On a terminal, the installer asks which agent you use and which skills you want, then copies each chosen skill into that agent's skills folder. It never replaces an installed skill unless you answer `y` or pass `--force`.
+
+| Option | What it does |
+| --- | --- |
+| `--agent claude` | `~/.claude/skills` (the default when no terminal can ask) |
+| `--agent cursor` | `.cursor/skills` in the folder you run it from |
+| `--agent muse` | `~/workspace/custom-skills` |
+| `--agent dir --target DIR` | any folder; `--target DIR` wins over `--agent` |
+| `--skills all` or `--skills a,b,c` | which skills; `python install.py --list` prints the names |
+| `--force` | replace skills that are already installed |
+| `--dry-run` | show what would be copied, write nothing |
+| `--list` | print the skill names and exit |
+
+The agent folders are created with their parents. A `--target` folder is created only when its parent exists, so a typo cannot make a new tree.
+
+**Scripts, CI and Git Bash.** When stdin is not a terminal (a script, CI, an agent running the command), the installer cannot ask, so pass `--skills`; without it, it exits 2 and writes nothing. Git Bash's default window (mintty) is not a terminal to Python either, so pass `--skills` there too, or run the installer from PowerShell or cmd. Off a terminal, a skill that is already installed is left as it is unless you pass `--force`; the run names it and exits 1.
+
+```bash
+python install.py --agent claude --skills rag-quality,evals-and-testing
+python install.py --agent claude --skills all --dry-run
+```
+
+Exit codes: 0 done, 1 install error (a missing file, a link, an OS error, or a skill left in place), 2 usage error.
+
+**What an installed skill holds.** Every file of the skill folder, plus each repo file its Markdown calls as `${CLAUDE_SKILL_DIR}/<path>` (a checker in `scripts/`, an example in `examples/`) and the helper modules that file imports, at the same relative paths. So the repo's `scripts/rag-eval.py` is installed as `rag-quality/scripts/rag-eval.py`, and the skill's `python "${CLAUDE_SKILL_DIR}/scripts/rag-eval.py"` finds it there.
+
+**Update.** Pull, then reinstall over the old copies:
+
+```bash
+cd afel6-ai-engineering-skills
+git pull
+python install.py --agent claude --skills all --force
+```
+
+`--force` replaces each installed copy, including any edits you made to it. Skills that were merged into others leave their old folders behind; the [CHANGELOG](CHANGELOG.md) entry for each release lists removed skill names, and you delete those folders by hand.
+
+**Uninstall.** The installer has no uninstall command: delete the skill's folder from the agent's skills folder.
+
+```bash
+rm -rf ~/.claude/skills/rag-quality                                       # bash
+Remove-Item -Recurse -Force "$HOME\.claude\skills\rag-quality"            # PowerShell
+```
+
+## How Claude Code finds a skill
+
+Claude Code reads the frontmatter of every installed skill. The `description` decides when a skill is used: Claude matches your request against it and loads the skill body only then. The `references/` files a skill names load only when the skill says to read them.
+
+Every description here starts with "Use when ...", names the job first, and ends with "Not for ..." plus the skill that wins instead, so a skill loads for its own job and hands near-misses on. Descriptions are 400 characters or fewer, and `name` equals the folder name. You can also ask for a skill by name.
+
+Personal skills live in `~/.claude/skills/<name>/`. For one project only, install into its `.claude/skills/` folder: `python install.py --target <project>/.claude/skills --skills ...` (the `.claude` folder must exist).
+
+## Other agents
+
+Skills are plain Markdown, so any agent that reads a file can use them. `--agent cursor` and `--agent muse` install for Cursor and Muse; Muse reads each skill's `skill.yaml`, which carries the same name and description as the frontmatter. For Codex, Copilot or Gemini CLI, install with `--target` into the folder that agent reads; [docs/agent-adaptation.md](docs/agent-adaptation.md) lists the folders and the equivalents of CLAUDE.md and hooks.
 
 ## Start from an idea
 
@@ -58,15 +119,16 @@ Have an idea for a system and want the agent to build it? Use the master prompt
 in [prompts/build-a-system.md](prompts/build-a-system.md): describe the idea in
 1–4 sentences, and the agent picks the skills it needs, plans it, builds it one
 feature at a time, and proves it with measured numbers. Example: "SovereignFin-3M,
-but for science" — the agent picks rag-quality, structured-retrieval, rag-patterns,
-agent-harness-safety, evals-and-testing, launch-security-checklist,
-token-economics-and-caching and ship-and-signal, then builds it sprint by sprint.
+but for science" — the agent picks rag-quality, rag-patterns (with section-tree
+retrieval for long papers), agent-harness-safety, evals-and-testing,
+launch-security-checklist, token-economics-and-caching and ship-and-signal, then
+builds it sprint by sprint.
 
 ## Which skill, when? (skill-selection map)
 
 Start from the job, not the skill name. The master prompt in
 [prompts/build-a-system.md](prompts/build-a-system.md) already picks skills
-per system type — this map is the short version for when you are choosing by
+per system type; this map is the short version for when you are choosing by
 hand.
 
 **Entry points**
@@ -76,84 +138,45 @@ hand.
   `evals-and-testing`.
 - You are about to launch: `launch-security-checklist`, then
   `vibecode-security` if the app was AI-built.
-- You are about to build anything with an AI assistant:
-  `vibe-code-safety` first.
+- You are about to build anything with an AI assistant: the "Before you
+  build" section of `vibecode-security` first.
 - You want to know if a number can be trusted: `evals-and-testing` for the
   method, `judge-calibration` before you trust any automated judge.
 
-**The six harness skills — which one, when**
+**Agent and harness skills: which one, when**
 
 | Your situation | Use |
 | --- | --- |
-| Building a whole app from a short idea, and the builder must not grade its own work | `harness-design` — planner, generator and evaluator around one prompt, sprint contracts, hard thresholds |
-| One long task, too big for a single chat, that must end with a verified result and an updated CLAUDE.md | `harness-prompt` — plan, context, tools, checks and rules in seven layers |
-| Auditing what a harness is made of | `harness-anatomy` — seven subsystems, minimal / adequate / maximal scoring, from a study of eleven production harnesses |
-| Auditing what you control day to day in a harness | `agent-control` — eight pillars, the three-file harness, prompt-as-code; it crosswalks its eight pillars against the seven subsystems |
-| The same harness runs under more than one model family | `harness-profiles` — one profile per model family; never transplant a tuned harness unchanged |
-| Improving a harness that repeats the same task and can be graded | `loop-engineering` — write the three scoring sets first, let a small editor propose edits, keep only the winner |
+| Building a whole app from a short idea, and the builder must not grade its own work | `harness-prompt`, whole-app variant: planner, generator and evaluator, sprint contracts, a spend ceiling |
+| One long task, too big for a single chat, that must end with a verified result | `harness-prompt`: plan, checks with evidence, a handoff file, a three-attempt cap; CLAUDE.md rules are proposed for your approval |
+| Auditing a Claude Code (or similar) setup | `agent-harness-audit`, lens A: eight pillars, the three-file harness, prompt-as-code, hooks credited only on a recorded denial |
+| Auditing a harness you build yourself | `agent-harness-audit`, lens B: seven subsystems scored minimal, adequate or maximal |
+| The same harness runs under more than one model family | `agent-harness-audit`, "When the model changes": one profile per model family; never transplant a tuned harness unchanged |
+| Improving a harness that repeats the same task and can be graded | `prompt-compilation-and-post-training`, rungs 0 and 1: write the scoring set first, let a small editor propose edits, keep only the winner |
+| Enforcing what an agent may do, in code | `agent-harness-safety` |
+| A model changes live structured state | `deterministic-agent-harness` |
 
-Two common confusions: `agent-control` audits, `agent-harness-safety`
-enforces — the audit finds the missing hook, the safety skill is the deny
+Two common confusions: `agent-harness-audit` audits and `agent-harness-safety`
+enforces — the audit finds the missing hook; the safety skill is the deny
 hook, the per-agent identity and the audit log that fix it. And
-`harness-design` builds a whole app while `harness-prompt` runs one long
-task — if there is no app to build, you want the prompt, not the design.
+`harness-prompt` is for when you ask for a harness run; ordinary multi-step
+coding needs no harness.
 
 **Recommended sequences**
 
-- Building an agent: `agent-frameworks` → `agent-control` → `harness-design`
-  (or `harness-prompt` for one long task) → `agent-harness-safety` →
-  `agent-production` → `evals-and-testing` → `harness-profiles` if it runs
-  under more than one model → `loop-engineering` to keep improving it.
-- Shipping a RAG system: `document-ingestion-and-ocr` →
-  `rag-patterns` → `rag-quality` → `structured-retrieval` for long,
-  structured documents → `evals-and-testing` → `judge-calibration`
-  before trusting an automated judge → `token-economics-and-caching` →
-  `launch-security-checklist`.
-- Hardening an application: `vibe-code-safety` → `vibecode-security` →
-  `launch-security-checklist` → `agent-harness-safety` if agents act on
-  live state → `real-world-testing` → `safe-deployment` →
-  `incident-response`.
-
-## How to use them with any coding agent
-
-Skills are plain Markdown. Any coding agent can read them. Using Codex,
-Cursor, Copilot, or Gemini CLI instead of Claude Code? See
-[docs/agent-adaptation.md](docs/agent-adaptation.md) for the equivalent of
-CLAUDE.md, the skills folder, and hooks in each agent.
-
-**Quick install**
-
-```bash
-git clone https://github.com/afel6/afel6-ai-engineering-skills.git
-cd afel6-ai-engineering-skills
-bash install.sh
-```
-
-The script asks which agent you use (Claude Code, Muse, Cursor, or
-Copilot / other) and which skills you want, then copies the chosen
-skill folders to the right place. It never overwrites an existing
-skill without asking first.
-
-**Claude Code**
-
-```bash
-git clone https://github.com/afel6/afel6-ai-engineering-skills.git
-cp -r afel6-ai-engineering-skills/rag-quality ~/.claude/skills/
-```
-
-Copy one skill or all of them. To use a skill in a single project only, copy it into that project's `.claude/skills/` folder instead.
-
-**Muse**
-
-Muse is Meta's personal AI agent. Copy a skill folder into `~/workspace/custom-skills/`. It appears in the skill list and can be loaded with `muse.skill_search`.
-
-**Cursor, Copilot, or any other agent**
-
-Copy the skill folder into the project, and point the agent at its `SKILL.md`. The instructions are written in plain second person and name no vendor, so they work wherever an agent can read a file.
-
-**Use only what you need**
-
-Each skill stands alone. Start with `vibe-code-safety` before you build anything with an AI assistant, add `rag-quality` or `rag-patterns` when you build retrieval, and run `vibecode-security` and `launch-security-checklist` before every launch.
+- Building an agent: `agent-frameworks` → `agent-harness-audit` →
+  `harness-prompt` (one long task or a whole app) → `agent-harness-safety` →
+  `agent-production` → `evals-and-testing` → `otel-genai-tracing` →
+  `prompt-compilation-and-post-training` to keep improving it.
+- Shipping a RAG system: `document-ingestion-and-ocr` → `rag-patterns`
+  (section-tree retrieval for long, structured documents) → `rag-quality` →
+  `evals-and-testing` → `judge-calibration` before trusting an automated
+  judge → `token-economics-and-caching` → `launch-security-checklist`.
+  `memory-vs-rag-research` only when you are ready to fine-tune or train an
+  encoder and a RAG baseline is already measured.
+- Hardening an application: `vibecode-security` → `launch-security-checklist`
+  → `agent-harness-safety` if agents act on live state → `real-world-testing`
+  → `safe-deployment` → `incident-response`.
 
 ## Example: before and after
 
@@ -161,43 +184,55 @@ See [examples/launch-security-checklist-fastapi/](examples/launch-security-check
 
 ## Executable checks
 
-A skill that only tells you what good looks like cannot catch an agent that did not do it. The scripts in [scripts/](scripts/) turn the most important checks into programs that fail the build. The eighteen checkers run on the standard library only, exit non-zero on any failure, support `--json`, and print the same finding format: id, severity, file, line, message, evidence and remediation. Fourteen of them also support `--strict` (the four that do not emit no warnings, so there is nothing to promote). `memory-eval.py` is a baseline runner, not a checker: it supports `--json` only and gives no pass/fail verdict. Two more executables live outside `scripts/`: the Playwright contrast and de-slop check in `examples/real-world-testing/` (needs Node and Playwright, not the standard library) and the generic verify template in `examples/ship-and-signal/`. A passing run means only that the implemented checks passed — never proof of security, correctness, or a good system. A regression suite for every script lives in [scripts/tests/](scripts/tests/).
+A skill that only tells you what good looks like cannot catch an agent that did not do it. These skills bundle scripts that turn their most important checks into programs. The checkers run on the standard library only, exit non-zero on a failure, and print one finding format: id, severity, file, line, message, evidence and remediation. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). A passing run means only that the implemented checks passed — never proof of security, correctness, or a good system.
 
-- `scripts/audit-vibecode.py` — for `vibecode-security`. Input: a codebase directory. A pass establishes that 11 security checks found nothing: localStorage tokens, `NEXT_PUBLIC_` / `VITE_` secrets, raw SQL (parsed with Python's AST, so SQL built by concatenation across lines, f-strings, percent formatting and `.format()` is caught), `Math.random` tokens, JWT `alg: none`, views without `security_invoker`, shipped source maps, an exposed `.git`, hardcoded secrets (including secrets split across lines), and servers bound to `0.0.0.0` (warning). Still needs a human: the IDOR console test, prompt injection, price-from-browser, SSRF allowlists, rate limits, and any finding covered by an expiring waiver in `scripts/waivers.example.json` format.
-- `scripts/rag-eval.py` — for `rag-quality`. Input: a JSONL evaluation file with query, retrieved, relevant, answer and cited per row. A pass establishes that Recall@5, Recall@10, MRR and Precision@5 were computed, every citation points at a document actually retrieved, and numeric claims in answers carry a citation. RAG-08 checks whether each citation supports its claim — a lexical claim-coverage proxy, plus an optional NLI hook whose verdicts stand only when a judge-eval.py calibration report vouches for the judge. Still needs a human: whether answers are true, whether a passage is truly relevant, and whether the golden set is a fair sample of real use.
-- `scripts/eval-check.py` — for `evals-and-testing`. Input: a directory with `baseline.jsonl` and `candidate.jsonl` (plus an optional `golden.jsonl`). A pass establishes that both runs cover the same items, accuracy is computed per run, the McNemar test and confidence interval are reported, and a verdict of "improvement" is given only when the difference is significant — "not enough evidence" is never "no difference". EVAL-S6 checks the skill states the paired counts (b, c) and sample sizes behind its worked p values. Still needs a human: whether the golden set is fair and free of leakage, whether the per-row labels are right, and whether only one thing changed between the two runs.
-- `scripts/harness-audit.py` — for `agent-control` and the safety pillars of `agent-harness-safety`. Input: a project directory, with an optional `harness-audit.json` marking a control not applicable with a reason. A pass establishes that the 8 pillars, the three harness files and the prompt-as-code rule are present, and that hooks are credited only when registered in settings with evidence they ran — a hook file that merely exists gets no credit. Still needs a human: whether CLAUDE.md, the rules and the skills are any good, whether a hook actually blocks, whether evals ran after a prompt change, and whether an N/A reason still holds.
-- `scripts/airgap-check.py` — for `air-gapped-deployment`. Input: a codebase directory. A pass establishes that no outbound call to a hosted model or API host was found by its patterns on the default path, and no hardcoded key was found in code. AIR-05 parses Python files and requires each hosted call to sit inside an `if` whose condition names the opt-in flag. Still needs a human: the network-off test, egress logs, URLs built at runtime, dependencies phoning home, and traffic from subprocesses or sidecars.
-- `scripts/cost-check.py` — for `token-economics-and-caching`. Input: a JSON cost log of invocations with token counts and stated costs, plus prices. A pass establishes that every stated cost recomputes correctly from its tokens and prices, and that a claimed saving is checked against the inputs that actually changed. COST-06 prices cache-write tokens at the write rate and fails a caching claim when the write surcharge exceeds the read saving. Still needs a human: the prices against the real bill, whether token counts were logged honestly, and whether a cheaper answer was also a worse one.
-- `scripts/memory-eval.py` — for `memory-as-model`. Input: a JSONL fact set. A pass establishes nothing about a memory model — it runs a deterministic keyword-overlap retrieval baseline and reports three results — answer correctness, source coverage, and joint success — for single- and multi-document questions separately on a held-out split, each with its own denominator. A memory model has the same three results to beat on the same set with the same scoring, joint success being the bar, plus a source-coverage field to fill in the same shape. Still needs a human: the memory model itself, a real 100-question fact set, and whether the baseline is a fair bar.
-- `scripts/pipeline-check.py` — for `data-pipelines`. Input: a JSON run manifest recording rows read and written, deduped and quarantined rows, schema version, and quality-check results. A pass establishes that the run scored at least one row and at least one quality check, that rows written match rows read minus deduped and quarantined rows within the declared tolerance, and that no failed check sits inside a run marked success. Still needs a human: whether the transform is right, whether a check's threshold was chosen before the run, and whether the data itself is correct — the checker reads the manifest, not the data.
-- `scripts/deploy-check.py` — for `safe-deployment`. Input: a JSON release record for a deploy. A pass establishes that the record names a rollback plan with a mechanism and a target revision, pre-registered canary thresholds with the time they were registered before the deploy started, a migration-safety attestation, a flag inventory with owners and expiries, and a freeze exception with an approver when the deploy falls inside a freeze. Still needs a human: whether the thresholds are the right numbers, whether the rollback will actually work, and whether the migration is truly safe.
-- `scripts/loadtest-check.py` — for `load-testing`. Input: a JSON load-test result file, flat or in k6 summary format, with the thresholds declared before the run. A pass establishes that at least one request was recorded, that p99 is present rather than only a mean, that the pre-registered thresholds are in the file, and that the error rate and p99 stayed within them. Still needs a human: whether the load was realistic, whether the environment was production-like, and whether the thresholds were the right ones.
-- `scripts/db-check.py` — for `database-design`. Input: a directory of SQL migration files, or a single `.sql` file. A pass establishes that no destructive DROP COLUMN or DROP TABLE, no ALTER COLUMN TYPE change, and no ADD COLUMN NOT NULL without a default appears, and that indexes are built concurrently and foreign keys are added NOT VALID. Still needs a human: whether a DROP was genuinely preceded by a deprecation, whether the migration was tested against production-sized data, whether the rollback was tested, and whether the deploy order matches expand and contract.
-- `scripts/rag-route-check.py` — for `rag-patterns`. Input: a JSON routing decision record. A pass establishes that the keyword baseline was measured, the candidate was compared on the same questions with cost and latency per query, the thresholds were pre-registered, and the measured gain clears them before the upgrade is adopted. Still needs a human: whether the question set is a fair sample of real use, and whether the latency and cost were measured on production-like hardware.
-- `scripts/patch-harness-check.py` — for `deterministic-agent-harness`. Input: none by default — it runs the four required tests itself against the reference in `examples/deterministic-agent-harness/`, or a module of your own with `--path`. A pass establishes that sequential double-approval, barrier-synchronised parallel approval, mid-persistence kill roll-forward, and post-reservation double-restart all hold. Still needs a human: whether the real harness exposes the same crash hooks, since the crashes here are injected, not a real power cut.
-- `scripts/harness-orchestrate.py` — for `harness-design`. Input: a JSON run record. A pass establishes that the planner, generator and evaluator outputs are named for every sprint, no sprint exceeded the 3-attempt cap, every blocked handoff carries objections, attempts, last failing evidence and a human decision, and the whole-run ceiling was checked before each sprint and attempt with the next call's maximum possible cost reserved. Still needs a human: whether the evaluator actually clicked through the running app, since this script checks the record, not the run.
-- `scripts/harness-prompt-lint.py` — for `harness-prompt`. Input: a directory holding checks.md and progress.md. A pass establishes that checks.md is a four-column table with pass, fail and unresolved as the only verdicts, every pass row carries evidence, and progress.md holds the handoff sections with the next action present and no fenced block past the pre-registered 50-line limit. Still needs a human: whether the checks themselves are the right ones, since this linter checks format only.
-- `scripts/mcp-schema-check.py` — for `mcp-code-mode`. Input: a project directory. A pass establishes that every file under `./servers/<server>/<tool>.ts` exports a tool definition whose name matches the file, with a non-empty description and an inputSchema of type object with a properties object. Still needs a human: whether the tool does what its description claims, and whether its schema is hash-pinned — this checker reads shape only, never executes the file.
-- `scripts/launch-gate-check.py` — for `launch-security-checklist`. Input: a launch-gate.json record. A pass establishes that every required field is present, every item in the 24-item catalogue is ticked or waived with reason, risk, approver and an unexpired date, absent surfaces are marked inapplicable rather than passed or waived, the five-step two-tenant denial test is recorded, and the launch-night fields are filled. Still needs a human: whether the record is true — the script checks the record, not the product.
-- `scripts/doc-layout-check.py` — for `document-ingestion-and-ocr`. Input: a JSON representation of a parsed document's layout. A pass establishes that no text blocks overlap, multi-column reading order holds, tables have no overlapping cells or ragged rows and no cell outside the table box, and every figure links to a caption. Still needs a human: whether the extractor itself is right — test it on a document you built yourself.
-- `scripts/judge-eval.py` — for `judge-calibration`. Input: a JSONL file of human-labelled calibration items. A pass establishes that the judge agrees with humans at a Cohen's kappa above the pre-registered floor, with the position-bias flip rate, verbosity win rate and self-enhancement gap all inside their ceilings, on at least 50 items. Still needs a human: whether the human labels are right, and whether the judge prompt or model has changed since calibration — if either changed, recalibrate.
-- `examples/real-world-testing/wcag-deslop-check.mjs` — for `real-world-testing`. Input: a page URL or file path. It loads the page in Playwright and checks every visible text element against the WCAG AA contrast thresholds (4.5:1 normal, 3:1 large, 3:1 non-text) and runs the automatable half of the 20 de-slop checks against the live DOM. Still needs a human: the three taste checks, which the script reports as manual and never passes by itself, and a screen-reader pass before claiming accessibility.
-- `examples/ship-and-signal/verify-template.py` — for `ship-and-signal`. Input: a claims file and the data it checks against. It recomputes every claim from the data and fails on any mismatch or on a zero-claim file, so any user can adopt the 72-claim recomputation pattern. Still needs a human: whether the claims are the right ones — the template proves only what you wrote.
+| Skill | Script |
+| --- | --- |
+| `vibecode-security` | `scripts/audit-vibecode.py` |
+| `rag-quality` | `scripts/rag-eval.py`, `rag-quality/scripts/verify_claims.py` |
+| `rag-patterns` | `scripts/rag-route-check.py` |
+| `document-ingestion-and-ocr` | `scripts/doc-layout-check.py` |
+| `memory-vs-rag-research` | `scripts/memory-eval.py` (a baseline runner with no pass/fail verdict) |
+| `evals-and-testing` | `scripts/eval-check.py` |
+| `judge-calibration` | `scripts/judge-eval.py` |
+| `agent-harness-audit` | `scripts/harness-audit.py` |
+| `agent-harness-safety` | `scripts/pre-tool-guard.py` (a PreToolUse hook; see below) |
+| `harness-prompt` | `scripts/harness-prompt-lint.py`, `scripts/harness-orchestrate.py` |
+| `deterministic-agent-harness` | `scripts/patch-harness-check.py` |
+| `mcp-code-mode` | `scripts/mcp-schema-check.py` |
+| `token-economics-and-caching` | `scripts/cost-check.py` |
+| `air-gapped-deployment` | `scripts/airgap-check.py` |
+| `data-pipelines` | `scripts/pipeline-check.py` |
+| `database-design` | `scripts/db-check.py` |
+| `safe-deployment` | `scripts/deploy-check.py` |
+| `load-testing` | `scripts/loadtest-check.py` |
+| `launch-security-checklist` | `scripts/launch-gate-check.py` |
+| `real-world-testing` | `examples/real-world-testing/wcag-deslop-check.mjs` (needs Node and Playwright) |
+| `ship-and-signal` | `examples/ship-and-signal/verify-template.py` (a template, not a checker) |
 
-Skills with no script yet are listed in [scripts/README.md](scripts/README.md), with a maturity label per standard (Beta or Experimental) and a coverage statement for each.
+`pre-tool-guard.py` is a best-effort guard, not a sandbox. It checks each tool call's text against a denylist and blocks with exit 2. It covers Bash and PowerShell forms (`Remove-Item`/`rm`/`del` with a recurse switch, `Get-Content` on `.env`, `iwr`/`irm`), fails closed on bad input and on its own crashes, and blocks writes to itself and to the `.claude`/`.gemini` settings files (rule `guard-tamper`). Its query-injection check runs only on `mcp__*` tools in Claude Code, and on every tool it does not know by name in Gemini CLI. A command built at runtime, or a write through a program it does not list, still passes.
+
+[scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
+
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1085 tests when 0.22.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+
+```bash
+python -m unittest discover -s scripts/tests     # python3 on macOS and Linux
+```
+
+CI runs the same suite on Linux and on Windows on every push and pull request. scripts/README.md gives the count per test file.
 
 ## Honest claims
 
-These skills are checklists and playbooks, not guarantees. The numbers inside them are measured results from real projects (for example the SovereignFin-3M retrieval evaluation), used as worked examples — copy the method, not the numbers. Figures taken from papers, blog posts and online notes are the source's claims, not results measured here — each skill attributes them to that source, so check the source before quoting them. Public advice from other creators is credited inside each skill where it is used. Following a skill makes a system safer and better measured; it does not make it unbreakable.
+These skills are checklists and playbooks, not guarantees. Figures taken from papers, blog posts and online notes are the source's claims, not results measured here — each skill attributes them, and [SOURCES.md](SOURCES.md) lists every source with its verification status, so check the source before quoting a figure. Measured results from the author's own projects appear only as worked examples in a skill's `references/worked-example.md`, labelled "example from one project": copy the method, not the numbers. Following a skill makes a system safer and better measured; it does not make it unbreakable.
 
 ## Credits
 
-Ideas in these skills are grounded in the author's own projects (SovereignFin-3M, AegisMed-4M, folio-ocr, section-team) and in public advice from Bashiri Smith, Ryan Naghib, Matt Murphy, Mohamed Nabil, Shirin Jam, Jake Van Clief, NextWork, Hayden Smith, Aidan Murphy, and Walaa. Each skill names its sources where they apply.
+Ideas in these skills are grounded in the author's own projects (SovereignFin-3M, AegisMed-4M, folio-ocr, section-team) and in public advice from Bashiri Smith, Ryan Naghib, Matt Murphy, Mohamed Nabil, Shirin Jam, Jake Van Clief, NextWork, Hayden Smith, Aidan Murphy, and Walaa. [SOURCES.md](SOURCES.md) lists each source and the skills that draw on it.
 
 ## Contributing
 
-Found a mistake, a missing check, or a better method? Open an issue or a pull request. Every claim in a skill should be checkable: say where the number or the rule came from, and what would prove it wrong.
+Found a mistake, a missing check, or a better method? Open an issue or a pull request. Every claim in a skill should be checkable: say where the number or the rule came from, and what would prove it wrong. A skill folder needs a `SKILL.md` with `name` and `description` frontmatter and a `skill.yaml` with the same name and description; run the test suite before you send the change.
 
 ## Licence
 

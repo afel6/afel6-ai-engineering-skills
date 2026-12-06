@@ -9,10 +9,10 @@ mechanics — whether citations point at documents that were actually
 retrieved, and whether numeric claims carry a citation at all.
 
 Usage:
-    python3 rag-eval.py /path/to/eval.jsonl
-    python3 rag-eval.py /path/to/eval.jsonl --min-recall5 0.85 --min-mrr 0.7
-    python3 rag-eval.py --self-test
-        # checks the skill's own SovereignFin-3M example figures.
+    python rag-eval.py /path/to/eval.jsonl
+    python rag-eval.py /path/to/eval.jsonl --min-recall5 0.85 --min-mrr 0.7
+    python rag-eval.py --self-test
+        # checks the skill's worked example figures (an example from one project).
 
 Input format (one JSON object per line):
     {"query": "...",
@@ -65,7 +65,9 @@ passage supports the claim — shared words are not entailment. The
 optional NLI hook (--nli-model) scores each claim against its cited
 passage with a natural-language-inference model; when the model is
 absent the hook is skipped cleanly and the run says so, instead of
-pretending entailment was checked. Pass --judge-report with a
+pretending entailment was checked. A model whose config id2label
+names no ENTAILMENT label is refused with exit code 2: the script
+never guesses which unnamed label means entailment. Pass --judge-report with a
 judge-eval.py calibration report and the hook trusts its verdicts
 only when the report says the judge is calibrated; without a report,
 or when the report says otherwise, NLI failures are warnings that
@@ -80,16 +82,20 @@ passage, or an NLI model whose verdicts you have spot-checked.
 
 import argparse
 import json
-import math
 import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from unicode_tokens import word_tokens
-except ImportError:  # loaded by path (e.g. from the test suite), not as a package
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from unicode_tokens import word_tokens
+except ModuleNotFoundError as exc:
+    if exc.name != "unicode_tokens":
+        raise
+    sys.stderr.write(
+        "rag-eval: unicode_tokens.py is missing; it must sit beside this script.\n"
+    )
+    sys.exit(2)
 
 NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
 
@@ -148,6 +154,24 @@ def claim_coverage(claim_text, passage_text):
     return len(claim_words & passage_words) / len(claim_words)
 
 
+class NliLabelError(Exception):
+    """The NLI model's config does not name exactly one ENTAILMENT label."""
+
+
+def entailment_label(id2label):
+    """The one id2label value that names ENTAILMENT (any case), or None.
+
+    Unnamed labels (LABEL_0..LABEL_2) are never mapped by position:
+    label orders differ between models (GLUE MNLI puts entailment at
+    0 and contradiction at 2), so a guess can score a contradiction
+    as support.
+    """
+    if not isinstance(id2label, dict):
+        return None
+    named = [v for v in id2label.values() if str(v).lower() == "entailment"]
+    return str(named[0]) if len(named) == 1 else None
+
+
 def load_nli(model_name):
     """Build the optional NLI hook for RAG-08.
 
@@ -155,9 +179,10 @@ def load_nli(model_name):
     The hook needs the transformers package and a model that
     classifies premise-hypothesis pairs (an MNLI model): the
     text-classification pipeline is called with text and text_pair,
-    and the returned label is mapped to entailment (a label naming
-    entailment, or LABEL_2 under the MNLI convention where 0 is
-    contradiction, 1 neutral, 2 entailment). Any failure to import
+    and the returned label counts as entailment only when it is the
+    model config's id2label entry that names ENTAILMENT. A model whose
+    id2label names no such entry (or more than one) raises
+    NliLabelError — the caller refuses the run. Any failure to import
     the package, load the model, or run it raises RuntimeError with
     the reason — the caller turns that into a clean SKIP, never a
     crash and never a pretend pass.
@@ -174,6 +199,16 @@ def load_nli(model_name):
         classifier = pipeline("text-classification", model=model_name)
     except Exception as exc:
         raise RuntimeError(f"could not load NLI model {model_name!r}: {exc}")
+    config = getattr(getattr(classifier, "model", None), "config", None)
+    id2label = getattr(config, "id2label", None)
+    entail = entailment_label(id2label)
+    if entail is None:
+        labels = ", ".join(map(str, id2label.values())) if isinstance(id2label, dict) else "none"
+        raise NliLabelError(
+            f"NLI model {model_name!r} must name exactly one ENTAILMENT label "
+            f"in its config id2label (it has: {labels}); use a model whose "
+            "config id2label names ENTAILMENT"
+        )
 
     def nli(premise, hypothesis):
         try:
@@ -186,10 +221,7 @@ def load_nli(model_name):
             result = result[0]
         label = str(result.get("label", ""))
         score = float(result.get("score", 0.0))
-        entailed = (
-            "entail" in label.lower() or label in ("LABEL_2", "2")
-        )
-        return entailed, score
+        return label == entail, score
 
     return nli
 
@@ -313,24 +345,32 @@ def load_judge_calibration(report_path):
     """Whether a judge-eval.py report vouches for the NLI model.
 
     Loads scripts/judge-eval.py (sitting beside this file) and asks
-    its load_report / judge_is_calibrated. Returns False when the
-    script is missing, the report cannot be read, or the report
-    says the judge is not calibrated. A report carries no judge
+    its load_report / judge_is_calibrated. Exits with code 2 and one
+    stderr line when the script is missing. Returns False when the
+    report cannot be read or the report says the judge is not
+    calibrated. A report carries no judge
     model or prompt identity, so staleness — the judge prompt or
     model changing since calibration — cannot be detected here;
     recalibrate with judge-eval.py whenever either changes.
     """
-    try:
-        import importlib.util
-        here = os.path.dirname(os.path.abspath(__file__))
-        spec = importlib.util.spec_from_file_location(
-            "judge_eval", os.path.join(here, "judge-eval.py"))
-        if spec is None or spec.loader is None:
-            return False
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location(
+        "judge_eval", os.path.join(here, "judge-eval.py"))
+    missing = False
+    if spec is None or spec.loader is None:
+        missing = True
+    else:
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    except Exception:
-        return False
+        try:
+            spec.loader.exec_module(module)
+        except FileNotFoundError:
+            missing = True
+    if missing:
+        sys.stderr.write(
+            "rag-eval: judge-eval.py is missing; it must sit beside this script.\n"
+        )
+        sys.exit(2)
     report = module.load_report(report_path)
     if report is None:
         return False
@@ -476,7 +516,7 @@ def check_claim_support(usable, nli=None, min_coverage=0.2,
                             "line": line_no,
                             "message": f"NLI verdicts untrusted — judge not calibrated (NLI hook does not entail the claim: entailed={entailed}, score {score:.2f} below the pre-registered floor {min_entailment:.2f})",
                             "evidence": f"claim: {text[:120]}",
-                            "remediation": "Calibrate the judge with scripts/judge-eval.py on a 50-item human-labelled split and pass --judge-report with the report, then re-run; until then the lexical proxy result above is the only verdict that stands.",
+                            "remediation": "Calibrate the judge with judge-eval.py (bundled beside this script) on a 50-item human-labelled split and pass --judge-report with the report, then re-run; until then the lexical proxy result above is the only verdict that stands.",
                         })
     if n_checked == 0 and n_unchecked == 0 and n_skipped == 0:
         return []
@@ -717,8 +757,28 @@ def apply_thresholds(findings, summary, min_recall5, min_mrr):
             })
 
 
+def _recall_share_check():
+    """RAG-S4: Recall@k is the share of a row's relevant docs in the
+    top k, not a hit: one of two relevant docs retrieved is 0.5."""
+    _, summary, _ = evaluate([(1, {
+        "query": "q", "retrieved": ["doc-A", "doc-B"],
+        "relevant": ["doc-A", "doc-C"], "answer": "No numbers here.",
+        "cited": [],
+    })])
+    got = summary["recall5"] if summary else None
+    return {
+        "id": "RAG-S4",
+        "severity": "PASS" if got == 0.5 else "FAIL",
+        "file": "self-test",
+        "line": 0,
+        "message": f"Recall@5 with one of two relevant docs retrieved: got {got}, expected 0.5",
+        "evidence": "relevant doc-A and doc-C; retrieved doc-A and doc-B",
+        "remediation": "No action." if got == 0.5 else "Fix the Recall@5 computation in this script: it must count the share of relevant docs in the top 5, not a hit.",
+    }
+
+
 def self_test():
-    """Check the skill's own SovereignFin-3M example figures.
+    """Check the skill's worked example figures (an example from one project).
 
     The skill states Recall at 5 of 0.911 with the ticker filter and
     0.868 without it, on the 1782 questions that name the company. This
@@ -779,6 +839,8 @@ def self_test():
                 "remediation": "Fix the Recall@5 computation in this script.",
             })
 
+    findings.append(_recall_share_check())
+
     # RAG-S3: the improvement is 76 more questions with the filter.
     findings.append({
         "id": "RAG-S3",
@@ -838,13 +900,13 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", default=".", help="JSONL evaluation file, or a directory containing one .jsonl file (default: current directory)")
     parser.add_argument("--min-recall5", type=float, default=None, help="fail if Recall@5 is below this threshold")
     parser.add_argument("--min-mrr", type=float, default=None, help="fail if MRR is below this threshold")
-    parser.add_argument("--nli-model", default=None, help="optional NLI model for the RAG-08 claim-support check (e.g. an MNLI model name); when the model cannot be loaded the hook is skipped cleanly and the lexical proxy runs alone")
+    parser.add_argument("--nli-model", default=None, help="optional NLI model for the RAG-08 claim-support check (e.g. an MNLI model name); when the model cannot be loaded the hook is skipped cleanly and the lexical proxy runs alone; a model whose config id2label names no ENTAILMENT label is refused (exit 2)")
     parser.add_argument("--judge-report", default=None, help="judge-eval.py calibration report (JSON) for the NLI hook: NLI verdicts stand as FAIL/PASS only when the report says the judge is calibrated; without it, or when the report says otherwise, NLI failures are warnings and only the lexical proxy fails the run")
     parser.add_argument("--min-claim-coverage", type=float, default=0.2, help="pre-registered floor for the RAG-08 lexical claim-coverage proxy (default 0.2)")
     parser.add_argument("--min-entailment", type=float, default=0.5, help="pre-registered floor for the RAG-08 NLI entailment score (default 0.5)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
-    parser.add_argument("--self-test", action="store_true", help="check the skill's own SovereignFin-3M example figures")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's worked example figures (an example from one project)")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -887,10 +949,15 @@ def main(argv=None):
     # The optional NLI hook: a model that cannot be loaded is a clean
     # skip, never a crash and never a pretend pass. The lexical proxy
     # still runs, and the run says the hook was skipped.
+    report_calibrated = (
+        load_judge_calibration(args.judge_report) if args.judge_report else False)
     nli = None
     if args.nli_model:
         try:
             nli = load_nli(args.nli_model)
+        except NliLabelError as exc:
+            print(f"rag-eval: {exc}", file=sys.stderr)
+            return 2
         except RuntimeError as exc:
             findings.append({
                 "id": "RAG-08",
@@ -906,14 +973,11 @@ def main(argv=None):
     # when a judge-eval.py report says the judge is calibrated.
     # Without a report, or when the report says otherwise, NLI
     # failures are warnings and only the proxy fails the run.
-    # The report is consulted only when the NLI hook actually
-    # loaded — a skipped hook has no verdicts to distrust.
+    # The report's verdict is used only when the NLI hook loaded —
+    # a skipped hook has no verdicts to distrust.
     judge_calibrated = True
     if nli is not None:
-        if args.judge_report:
-            judge_calibrated = load_judge_calibration(args.judge_report)
-        else:
-            judge_calibrated = False
+        judge_calibrated = report_calibrated
         if not judge_calibrated:
             findings.append({
                 "id": "RAG-08",
@@ -922,7 +986,7 @@ def main(argv=None):
                 "line": 0,
                 "message": "NLI verdicts untrusted — judge not calibrated: no usable judge-eval.py report was given, or the report says the judge is not calibrated",
                 "evidence": "",
-                "remediation": "Calibrate the judge with scripts/judge-eval.py on a 50-item human-labelled split and pass --judge-report with the report, then re-run.",
+                "remediation": "Calibrate the judge with judge-eval.py (bundled beside this script) on a 50-item human-labelled split and pass --judge-report with the report, then re-run.",
             })
     elif args.judge_report:
         findings.append({

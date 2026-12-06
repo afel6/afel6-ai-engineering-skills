@@ -35,6 +35,9 @@ result):
   (default 0.6). Landis and Koch (1977) call 0.61 to 0.80 substantial
   and 0.81 to 1.00 almost perfect; they described those bands as
   arbitrary, so the threshold is your pre-registered bar, not theirs.
+  The report carries kappa's 95 percent interval (kappa_low,
+  kappa_high), and a warning flags a kappa that reaches the floor
+  while the interval's low end does not.
 - JUDGE-02 position bias: the flip rate — the share of rows where the
   judge's verdict does not survive swapping the presentation order —
   must stay under --max-flip-rate (default 0.10).
@@ -65,6 +68,7 @@ re-run the calibration whenever either changes.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -81,6 +85,8 @@ CHECKS = {
 # Mirror map for pairwise verdicts: swapping the presentation order
 # swaps "a" and "b", and leaves "tie" alone.
 MIRROR = {"a": "b", "b": "a", "tie": "tie"}
+# Two-sided 95 percent normal interval for kappa.
+KAPPA_Z = 1.96
 
 
 def read_jsonl(path):
@@ -145,6 +151,21 @@ def cohen_kappa(pairs):
     if pe >= 1.0:
         return None
     return (po - pe) / (1 - pe), po, pe, n
+
+
+def kappa_interval(kappa, po, pe, n):
+    """Approximate 95 percent interval for kappa.
+
+    se = sqrt(po * (1 - po) / (n * (1 - pe) ** 2)), and the interval
+    is kappa +/- 1.96 * se, clipped to [-1, 1] because kappa never
+    leaves that range. Returns (low, high, se), or None when pe is 1
+    or n is 0, where kappa itself is undefined.
+    """
+    if n <= 0 or pe >= 1.0:
+        return None
+    se = math.sqrt(po * (1 - po) / (n * (1 - pe) ** 2))
+    return (max(-1.0, kappa - KAPPA_Z * se),
+            min(1.0, kappa + KAPPA_Z * se), se)
 
 
 def landis_koch_label(kappa):
@@ -279,6 +300,8 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
     summary = {
         "n": len(usable),
         "kappa": None,
+        "kappa_low": None,
+        "kappa_high": None,
         "agreement": None,
         "flip_rate": None,
         "verbosity_win_rate": None,
@@ -319,9 +342,12 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
             "remediation": "Label a split with both outcomes in it — a calibration set the judge or the human never disagrees on cannot calibrate anything.",
         })
         return findings, summary
-    kappa, po, _pe, _n = result
+    kappa, po, pe, n = result
     summary["kappa"] = round(kappa, 3)
     summary["agreement"] = round(po, 3)
+    kappa_low, kappa_high, kappa_se = kappa_interval(kappa, po, pe, n)
+    summary["kappa_low"] = round(kappa_low, 3)
+    summary["kappa_high"] = round(kappa_high, 3)
     if kappa >= min_kappa:
         findings.append({
             "id": "JUDGE-01",
@@ -332,6 +358,16 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
             "evidence": f"raw agreement {po:.3f} on {len(usable)} items",
             "remediation": "No action.",
         })
+        if kappa_low < min_kappa:
+            findings.append({
+                "id": "JUDGE-01",
+                "severity": "WARN",
+                "file": "calibration.jsonl",
+                "line": 0,
+                "message": f"kappa {kappa:.3f} reaches the floor {min_kappa}, but the low end of its 95% interval, {kappa_low:.3f}, does not",
+                "evidence": f"95% interval {kappa_low:.3f} to {kappa_high:.3f} (standard error {kappa_se:.3f}) on {len(usable)} items",
+                "remediation": "Label more items to narrow the interval, then recalibrate on a fresh split.",
+            })
     else:
         findings.append({
             "id": "JUDGE-01",
@@ -414,7 +450,7 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
                 "line": 0,
                 "message": f"judge picks the longer answer {rate:.3f} of the time, above the ceiling {max_verbosity_win_rate} — it grades length, not quality",
                 "evidence": f"{n_longer} of {n_checked} decisive rows went to the longer answer",
-                "remediation": "Add a length instruction to the judge rubric, or truncate answers to equal length before judging, then recalibrate.",
+                "remediation": "Add a length instruction to the judge rubric and recalibrate on a fresh split. Check for remaining length bias on length-matched pairs or with a regression on length difference. Do not truncate answers before scored judging; it changes what is scored.",
             })
 
     # JUDGE-04: self-enhancement bias.
@@ -506,6 +542,7 @@ def print_text(findings, summary):
     print(f"\n{summary['n']} calibration items.")
     if summary["kappa"] is not None:
         print(f"kappa {summary['kappa']:.3f} ({landis_koch_label(summary['kappa'])}), "
+              f"95% interval {summary['kappa_low']:.3f} to {summary['kappa_high']:.3f}, "
               f"raw agreement {summary['agreement']:.3f}")
     if summary["flip_rate"] is not None:
         print(f"flip rate {summary['flip_rate']:.3f}")

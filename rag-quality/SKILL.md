@@ -1,8 +1,15 @@
+---
+name: rag-quality
+description: "Use when measuring, gating or debugging an existing RAG system: golden sets, Recall@k, citation and faithfulness checks, McNemar significance, CI regression gates, tenant-isolation tests, or tracing a bad answer to ingest, retrieve or generate. Not for picking a retrieval architecture (rag-patterns) or parsing PDFs (document-ingestion-and-ocr)."
+---
+
 # RAG Quality
 
-Use this skill whenever the user builds, changes, reviews or ships a retrieval-augmented generation system, in any project and any domain. It keeps the system measured and honest instead of letting it drift. It covers ingestion, retrieval, grounded generation, evaluation, regression gates, tenant safety, observability and the final check before shipping.
+Keeps a RAG system measured and honest: ingestion, retrieval, grounded generation, evaluation, regression gates, tenant safety and failure diagnosis. To choose the retrieval pattern itself, use rag-patterns.
 
-The worked example running through this skill is the user's own SovereignFin-3M system. It retrieves over SEC 10-K filings in Qdrant behind a LangGraph supervisor. Its test split numbers are Recall at 5 of 0.911 with a ticker filter and 0.868 without it, on the 1782 questions that name the company. Its numeric match is 0.925 against plain dense RAG at 0.875, which is not significant with a McNemar p value of 0.289. Those two rates are the lenient match, on the 80 questions that have a numeric gold, and the paired counts behind the p value are b of 6 and c of 2, so anyone can recompute the p value from the numbers on this page. The strict match on the same run is 0.920 against 0.867 on 75 questions, with the same paired counts, b of 6 and c of 2. Its citation score is 0.900 against 0.825, with a p value of 0.064, on all 120 questions, with paired counts b of 14 and c of 5. Both comparisons ran on subsets of the 1782-question set, not the full set, and the eval-check self-test inversion bounds of at most 489 and 648 items agree with those exact sizes. The counts come from the committed per-row file evaluation/core/results.csv in the SovereignFin-3M 10-K benchmark run of 29 to 30 November 2026, question seed 20261125, code version a009cad. Publish b and c beside every p value from now on. Its latency is p50 4172 ms and p95 7388 ms. Its verify.py recomputes 72 committed claims and passes 72 of 72. Those numbers are the example, not a target every project must hit. Copy the method, not the numbers.
+Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+
+Read references/worked-example.md when you want one project's numbers run through this method (an example, not a target).
 
 ## Ingest and chunk with the source in mind
 
@@ -19,15 +26,13 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 ## Retrieve so the right passages win
 
-- Start with dense embeddings in a vector store such as Qdrant for questions about meaning, and measure Recall at k before adding anything else — but for exact identifiers (invoice numbers, product codes, case IDs) keyword search runs first, because dense search alone misses exact matches. Dense retrieval is the fallback for semantic questions, not the default for identifiers: run the keyword baseline first when the question names an identifier, and let dense retrieval answer the questions that need meaning.
-- Add BM25 keyword search and combine it with dense search when exact terms, tickers, codes or names matter, because dense search alone misses exact matches.
+- Choosing the retrieval pattern (keyword, dense, hybrid, section tree and so on) is rag-patterns' job; this skill measures whichever one runs, and when a question names an exact identifier, check that keyword retrieval finds it.
 - Apply metadata filters before ranking, never after, so a filter cannot silently drop the best passage.
 - Test every relevance filter both ways and keep the numbers, because a filter that helps one query set can hurt another. A relevance filter such as a ticker filter is a claim that needs evidence. An authorization filter such as a tenant filter is not — it is unconditional and never traded for recall.
 - Rerank the top candidates with a cross encoder or a language model judge when the first stage returns plausible but wrong passages.
 - Choose top k from measurement, not from a round number, and record the Recall at k curve for k of 1, 3, 5 and 10.
 - Measure Recall at k on a held out set, and report the set size and the split beside the number.
 - Measure Recall at k only within the documents the user is allowed to access: run retrieval with the tenant filter on, and report recall against the relevant documents inside that tenant's set. A recall number measured over documents the user must never see is not a result, it is a leak.
-- In the SovereignFin-3M example the ticker filter raised Recall at 5 from 0.868 to 0.911 on the 1782 questions that name the company, which is why the filter stayed.
 
 ## Generate only from what was retrieved
 
@@ -45,11 +50,11 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - Build a golden question and answer set before changing anything, with the expected answer, the expected source and the expected numbers for each question.
 - Commit the per row results of every evaluation run as files in the repo, so any later run can be recomputed from the same rows.
 - Measure Recall at k, precision, citation accuracy, faithfulness, numeric match and latency p50 and p95 on every run, and record the definitions in references/evaluation-metrics.md.
-- Check whether each citation actually supports the claim it is attached to, instead of only checking that the citation points at a retrieved document: give the evaluation file a claims list and a passages map for each row, run `python3 scripts/rag-eval.py eval.jsonl --json` from the repo root, and read the RAG-08 findings in the output, which name the claim, the line and the reason.
+- Check whether each citation actually supports the claim it is attached to, instead of only checking that the citation points at a retrieved document: give the evaluation file a claims list and a passages map for each row, run `python "${CLAUDE_SKILL_DIR}/scripts/rag-eval.py" eval.jsonl --json`, and read the RAG-08 findings in the output, which name the claim, the line and the reason.
 - Treat the lexical claim-coverage proxy as a proxy, never as entailment: it counts how many of the claim's content words appear in the cited passage, so a low score means the passage does not even mention what the claim is about, but a high score does not prove the passage supports the claim, because shared words can still say opposite things. Only the NLI hook or a human reading proves support.
-- Tokenise claims and passages with Unicode-aware word tokens, so Arabic words and Eastern Arabic numerals count as content words: a claim with no extractable content words is skipped and reported, never counted as checked or as passing.
-- Use the optional NLI hook when you need a semantic verdict: pass `--nli-model` with an MNLI model name to the same command, and read the RAG-08 NLI findings beside the proxy findings. When the model is absent the hook skips cleanly and the run reports the skip, so a run without the model never pretends entailment was checked. Spot-check NLI verdicts against a human reading before trusting them at scale.
-- Trust the NLI hook's verdicts only when a judge calibration report vouches for the judge: calibrate the judge with scripts/judge-eval.py on a 50-item human-labelled split first (see judge-calibration), then pass --judge-report with the report file to the same command. Without a report, or when the report says the judge is not calibrated, NLI failures are warnings that the verdict is untrusted and only the lexical proxy fails the run. Recalibrate whenever the judge prompt or model changes — the report carries no model or prompt identity, so staleness cannot be detected from it.
+- Tokenise claims and passages with the shared tokeniser in `${CLAUDE_SKILL_DIR}/scripts/unicode_tokens.py`. It keeps only ASCII letters and digits plus the Arabic block U+0600-U+06FF, so Arabic words and Eastern Arabic numerals count as content words. It is not full Unicode: accented Latin letters split words (café becomes caf, Zürich becomes z and rich), and other scripts such as Cyrillic or CJK yield no tokens. A claim with no extractable content words is skipped and reported, never counted as checked or as passing, so read the RAG-08 'claim skipped' warnings before trusting RAG-08 on a corpus outside ASCII Latin and Arabic.
+- Use the optional NLI hook when you need a semantic verdict: pass `--nli-model` with an MNLI model whose config id2label names ENTAILMENT (for example FacebookAI/roberta-large-mnli) to the same command, because the script refuses unnamed labels (LABEL_0..LABEL_2) with exit code 2 instead of guessing their order, and read the RAG-08 NLI findings beside the proxy findings. When the model is absent the hook skips cleanly and the run reports the skip, so a run without the model never pretends entailment was checked. Spot-check NLI verdicts against a human reading before trusting them at scale.
+- Trust the NLI hook's verdicts only when a judge calibration report vouches for the judge: calibrate the judge with `python "${CLAUDE_SKILL_DIR}/scripts/judge-eval.py" calibration.jsonl --out judge-report.json` on a 50-item human-labelled split first (see judge-calibration), one JSON object per line such as `{"id": "c001", "human": "a", "judge": "a", "judge_swapped": "b"}` (judge_swapped is optional), then pass --judge-report judge-report.json to the same command. Without a report, or when the report says the judge is not calibrated, NLI failures are warnings that the verdict is untrusted and only the lexical proxy fails the run. Recalibrate whenever the judge prompt or model changes — the report carries no model or prompt identity, so staleness cannot be detected from it.
 - The --judge-report flag only matters when the NLI hook runs: pass --nli-model together with --judge-report, because without --nli-model rag-eval.py ignores the report and warns that it gates nothing, so the lexical proxy runs uncalibrated.
 - Pre-register the claim-coverage floor and the entailment floor before the run, and record them beside the result: the script defaults are 0.2 for coverage and 0.5 for entailment, and those defaults are floors in the script, not measured optima, so set them for your corpus instead of accepting them blindly.
 - Report the scored count beside every metric, so a reader can see how many questions each number rests on — a recall of 0.911 over 40 scored questions is a different claim from the same number over 1782.
@@ -57,12 +62,10 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 - A p value above 0.05 means the experiment did not provide enough evidence for an improvement — it does not prove there is no improvement. Say "not enough evidence", never "no difference".
 - Report the confidence interval for the difference alongside the p value, and plan the sample size before the test so it has the power to detect the improvement you care about. When you test several metrics, correct for multiple comparisons.
 - State the sample size (n) beside every p value — a p value without n cannot be checked. The same p value means different things at different sample sizes, and a comparison run on a subset must say so instead of letting the reader assume the full set.
-- Publish the paired counts b and c beside every McNemar p value, so the test can be recomputed from the numbers shown. In this skill's worked example the numeric match p value of 0.289 rests on b of 6 and c of 2 on 80 questions for the lenient match and 75 for the strict match, and the citation p value of 0.064 rests on b of 14 and c of 5 on 120 questions. Both comparisons ran on subsets of the 1782-question set, not the full set. The eval-check self-test inversion bounds of at most 489 and 648 items agree with those exact sizes, so --self-test now clears with 0 warnings.
-- In the SovereignFin-3M example the numeric match improvement from 0.875 to 0.925 has a McNemar p value of 0.289, so it is not significant and must not be presented as a win.
-- Write a verify script that recomputes the committed claims from the committed per row files and exits non-zero on any mismatch, following scripts/verify_claims.py.
+- Publish the paired counts b and c beside every McNemar p value, so the test can be recomputed from the numbers shown.
+- Write a verify script that recomputes the committed claims from the committed per-row files and exits non-zero on any mismatch; the bundled `python "${CLAUDE_SKILL_DIR}/scripts/verify_claims.py" --claims claims.json --rows rows.csv` is a starting point.
 - Run the verify script in CI on every pull request, and treat a mismatch as a failed check.
 - Never present recomputed committed numbers as a live run, and label them as recomputed from committed results with the date and the commit they came from.
-- In the SovereignFin-3M example verify.py passes 72 of 72 claims in about 1.5 seconds, and that result clears only the claim that the committed numbers recompute, not that the live system was run.
 
 ## Gate regressions in CI
 
@@ -79,7 +82,6 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 - Enforce tenant filtering inside retrieval, at the query level, so a query for one tenant can never return another tenant's passages.
 - Test tenant isolation with attack tests that try to cross tenants, and keep them in the test suite.
-- In the AegisMed-4M example the system serves Clinic A and Clinic B with tenant filtered retrieval, and 25 attack tests named ATK-01 to ATK-25 probe that isolation.
 - Carry one two-tenant example through the whole pipeline: Tenant A's invoice INV-1042 and Tenant B's invoice INV-2077 both contain the sentence "Payment terms: net 30." A query from Tenant A returns only INV-1042, never INV-2077, and a citation to INV-1042 belongs to Tenant A. The identical text is the test: if the system ever returns the wrong invoice, the tenant filter failed, however good the recall number looks.
 - Redact personal data from retrieved snippets before they reach the model, and test the redaction with examples that contain names, dates of birth and record numbers.
 - Keep all patient or customer data synthetic in a system built for synthetic data, and fail the build when a real record is detected.
@@ -109,13 +111,6 @@ The worked example running through this skill is the user's own SovereignFin-3M 
 
 - Treat a near perfect score on synthetic data as a warning, not as a result.
 - Re-run the same evaluation on real or held out data before believing a synthetic score.
-- In the SovereignFin-3M example an anomaly score of 0.999 on synthetic data collapsed to 0.429 in the rule blind arm, which says nothing about real records.
 - Check for leakage whenever a score jumps, by asking whether the answer or the label was visible to the system during retrieval.
 - Check the split whenever a score jumps, because a dev split score is not a test split score.
-- In the SovereignFin-3M example the test split Recall at 5 is 0.911 with the ticker filter, and the dev split 0.927 must not be quoted as the headline.
 - Say plainly what a number does not prove, in the same sentence as the number.
-
-## Available connectors
-
-- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with your agent's custom-connector skill, or build a custom connector.

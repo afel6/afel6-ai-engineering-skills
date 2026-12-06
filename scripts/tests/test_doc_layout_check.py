@@ -291,6 +291,29 @@ class TestFigureCaptions(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("DOC-04", out)
 
+    def test_caption_words_the_skill_accepts_pass(self):
+        # The skill accepts a caption that starts with "Figure",
+        # "Fig." or "شكل", with or without a space before the number.
+        for text in ("Figure 3: The table.", "Fig. 3: The table.",
+                     "Fig.3: The table.", "شكل 3: الجدول."):
+            with self.subTest(text=text):
+                doc = clean_doc()
+                doc["pages"][0]["captions"][0]["text"] = text
+                code, out, _ = run_layout_doc(doc)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("DOC-04", out)
+
+    def test_words_that_only_look_like_a_caption_fail(self):
+        # "Figurehead" is not "Figure", and "fig" without the dot is
+        # not "Fig.", so none of these starts a caption.
+        for text in ("Figurehead of the board.", "fig", "Fig 3: The table."):
+            with self.subTest(text=text):
+                doc = clean_doc()
+                doc["pages"][0]["captions"][0]["text"] = text
+                code, out, _ = run_layout_doc(doc)
+                self.assertEqual(code, 1, out)
+                self.assertIn("DOC-04", out)
+
 
 class TestConfidence(unittest.TestCase):
     def test_low_confidence_warns_not_fails(self):

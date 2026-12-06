@@ -1,12 +1,19 @@
+---
+name: deterministic-agent-harness
+description: "Use when a model must change live structured state (a catalogue, config or records) where a bad write costs money: propose-only tools, JSON Patch with predicate paths and arithmetic, validation on a clone, staged diff, human approve/reject/modify, atomic commit and immutable history. Not for free-form agents, document editing or approval rules in general (agent-harness-safety)."
+---
+
 # Deterministic Agent Harness
 
-Use this skill whenever an agent has to change live structured state — a store, a catalogue, a configuration — and a wrong write costs real money. The core idea: the model proposes, the harness decides. The model never writes anything itself — it emits patches, and the harness validates, stages, and holds them for a human before anything goes live.
+Build a harness where a model proposes patches to live structured state and the harness validates, stages and commits them after human approval.
+
+The core idea: the model proposes, the harness decides. The model never writes anything itself — it emits patches, and the harness validates, stages, and holds them for a human before anything goes live.
 
 ## The split: propose, then prove
 
 - Give the model exactly four tools and nothing else: propose the change, search the documentation, inspect the live state, and navigate to a settings page.
-- Turn parallel tool calls off and keep the temperature low (0.1 is a good default), so the agent works one step at a time and its output stays predictable.
-- Cap the loop at a small number of turns (6 is a good default) so a confused agent stops instead of spiralling.
+- Use the most deterministic settings the provider allows (check the claude-api skill for Claude). Keep parallel tool calls off, so the agent works one step at a time.
+- Cap the loop at a small number of turns (6 is a starting default; tune it on your evals) so a confused agent stops instead of spiralling.
 - The agent's only way to change anything is the propose tool. There is no direct write path, no shell, no database handle in the model's hands.
 
 ## Patches, not rewrites
@@ -27,7 +34,7 @@ Use this skill whenever an agent has to change live structured state — a store
 
 ## Validate on a clone, then self-correct
 
-- Stage every mutation through the same pipeline, in this order: check the version, clone the state in memory, compile the predicate paths, apply the RFC 6902 patches to the clone, validate the whole cloned state against a schema, build a human-readable diff, and check the result is not a no-op. Only then does a pending staging session exist.
+- Stage every mutation through the same pipeline, in this order: check the version, clone the state in memory, compile the predicate paths, apply the RFC 6902 patches to the clone, run schema validation on the whole cloned state, build a human-readable diff, and check the result is not a no-op. Only then does a pending staging session exist.
 - Validate the whole state, not just the patched fields. The schema is the contract: hex colours, non-negative prices and inventory, required SKUs, a fixed currency list. A patch that breaks any of it fails, even if the patched field itself looks fine.
 - When validation fails, feed the exact validation issue paths back to the model — one line per issue, path and message — and let it propose a corrected patch. Allow up to 3 self-correction retries.
 - Fail fast on the errors a rewrite cannot fix. A version conflict means the live state moved under the proposal, so return the conflict immediately without burning retries. A no-op means the requested values already match the live state, so answer that instead of staging nothing.
@@ -40,6 +47,8 @@ Use this skill whenever an agent has to change live structured state — a store
 - Refuse redundant edits. If every patch turns out to be a no-op — the value is already what was requested, the item is already removed — reject the staging with a clear message instead of creating an empty proposal.
 
 ## A human approves, rejects, or modifies
+
+- This section and the atomic commit below hold the patch-specific protocol. Approval binding and the audit log in general belong to agent-harness-safety.
 
 - Show the proposal as a card with the semantic diff and three actions: Accept, Reject, Modify. Never ask for text confirmation as well — the card is the confirmation.
 - Never claim changes are staged or live unless the propose tool actually returned success. A model that says "done" without the tool call is lying to the user.
@@ -68,30 +77,17 @@ Use this skill whenever an agent has to change live structured state — a store
 - Price cost from per-million-token rates the operator can override with environment variables, so the numbers track the real bill instead of a hardcoded guess.
 - Keep a short, capped conversation memory per session (for example 3 turns, a few hundred characters each, at most 100 sessions), so follow-ups such as "make it 60" still resolve, and a long session cannot grow without bound.
 
-## Retrieval: hybrid, bilingual, cached — in brief
-
-- Retrieve with two rankings and fuse them: dense vectors plus Okapi BM25 (k1 1.5, b 0.75), merged with reciprocal rank fusion at k 60, then optionally re-ranked with a cross-encoder — a local reranker or a commercial one — falling back to the fused order if the reranker is down.
-- Make every stage degrade gracefully: the vector store offline falls back to a file-backed store, an embedding endpoint failure falls back to BM25 alone, and a reranker failure falls back to the fusion order. A retrieval failure must never take the agent down.
-- Normalise for the languages you serve. For Arabic and English: strip diacritics, unify Alef variants and Taa Marbuta and Alef Maqsura, strip clitic prefixes, apply a light English stemmer, and boost titles, section headers, entities, and tags above body text.
-- Filter retrieved chunks by the store's own constraints — currency and country from the document frontmatter — so a store in one country never gets another country's payment guide.
-- Cache answers in two tiers: an exact match on the canonicalised question costs no API call at all, and a paraphrase match is accepted only when every content word has a matching normalised form in the cached question and the embedding cosine is at least 0.90. The threshold alone is not enough — near-misses that flip meaning can score close to paraphrases, so the lexical check does the real filtering. Calibrate the threshold on your own near-misses before trusting it.
-- Partition the cache by corpus hash plus currency, country, and locale, invalidate it when the corpus changes, cache only informational questions (an imperative such as "enable the new payment method" is a mutation and must always reach the agent), and never write tenant-specific state into the shared cache.
-- Ground every answer: require a documentation search before answering any platform question, decline off-topic questions instead of force-fitting documentation, prune retrieved chunks that do not answer the question, and map answer sentences back to the passages they came from.
-- For depth on retrieval design and on keeping it honest over time, use rag-patterns and rag-quality — this skill does not repeat them.
-
-## Two providers, one harness
-
-- Route the same harness across a commercial pair and a self-hosted pair: a hosted model with hosted embeddings against an open model served locally with local embeddings, each pair with its own vector collection.
-- Probe before you trust: check each endpoint is alive (a models list or a health endpoint, with a short timeout) and treat placeholder keys as not configured, so an unconfigured pair is shown as unavailable instead of failing mid-conversation.
-- Let the pairs choose their reranker independently, and migrate stored vectors for free when the corpus hash matches, instead of re-embedding everything when the vector store changes.
-
 ## Prove it with evals
 
-- Keep two datasets: an agent task dataset (a dozen or more tasks across single mutations, arithmetic, wildcards, store inspection, compound question-plus-mutation, a second language, modify-proposal, guards, and navigation) and a RAG dataset (a dozen or more bilingual queries with ground truths, expected documents, currency and country constraints, and unanswerable hallucination traps).
+- Keep an agent task dataset: a dozen or more tasks across single mutations, arithmetic, wildcards, store inspection, compound question-plus-mutation, a second language, modify-proposal, guards, and navigation.
 - Score the agent tasks on more than a pass rate: task success rate, tool accuracy against expected and forbidden tools, state checks on the staged store, answer-term checks, latency p50 and p95, tokens per second, retries, JSON parse errors, and cost per task.
-- Score retrieval with RAGAS — faithfulness, answer relevancy, context precision, context recall, answer correctness — and run the same suites against each provider pair so the comparison is a table, not an opinion.
-- Keep a numbered integration test suite that exercises the harness without a model: staging, concurrency conflicts, predicate compilation, arithmetic and clamping, wildcards, no-op rejection, rollback, commit-after-rollback, atomic commit (two approvals on one base version, two approvals released together, restart midway through persistence, crash immediately after the reservation with a double restart), inspection-receipt enforcement, retrieval, the router, and the step stream. Run it before every change.
-- Run the four atomic-commit tests with scripts/patch-harness-check.py in the skills repo: it executes PHC-01 sequential double-approval, PHC-02 barrier-synchronised parallel approval, PHC-03 mid-persistence kill roll-forward, and PHC-04 post-reservation double-restart against the standalone reference implementation in examples/deterministic-agent-harness/atomic_commit.py, which implements the three RFC 6902 operations over dict keys and list indices plus the rollback command. A TypeScript port of the commit protocol sits beside it at examples/deterministic-agent-harness/atomic_commit.ts; it covers the same four crash and concurrency barriers but not the array paths, the add and remove operations, or rollback yet. Run it with python3 scripts/patch-harness-check.py from the repo root; exit code 0 means all four passed. Pass --path to run the four tests against your own module instead of the reference, for example python3 scripts/patch-harness-check.py --path path/to/your/store.py; without --path it checks the reference.
+- Run the same suite against each provider you support, so the comparison is a table, not an opinion.
+- Keep a numbered integration test suite that exercises the harness without a model: staging, concurrency conflicts, predicate compilation, arithmetic and clamping, wildcards, no-op rejection, rollback, commit-after-rollback, atomic commit (two approvals on one base version, two approvals released together, restart midway through persistence, crash immediately after the reservation with a double restart), inspection-receipt enforcement, and the step stream. Run it before every change.
+- Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+- Run the four atomic-commit tests with the bundled runner: `python "${CLAUDE_SKILL_DIR}/scripts/patch-harness-check.py"`. It executes PHC-01 sequential double-approval, PHC-02 barrier-synchronised parallel approval, PHC-03 mid-persistence kill roll-forward, and PHC-04 post-reservation double-restart. Exit code 0 means all four passed. Add `--json` to print findings as JSON.
+- The runner checks the reference store by default. To check your own module, pass `--path`: `python "${CLAUDE_SKILL_DIR}/scripts/patch-harness-check.py" --path path/to/your/store.py`.
+- The reference store is `${CLAUDE_SKILL_DIR}/examples/deterministic-agent-harness/atomic_commit.py`. It is a standard-library module with no tests of its own: the runner imports it, so run the runner to test it. It implements the three RFC 6902 operations over dict keys and list indices plus the rollback command.
+- A TypeScript port of the commit protocol sits at `${CLAUDE_SKILL_DIR}/examples/deterministic-agent-harness/atomic_commit.ts`. It covers the same crash and concurrency barriers, except the parallel-approval barrier, which the Python runner exercises, and it does not cover the array paths, the add and remove operations, or rollback yet. Run its demo with `node "${CLAUDE_SKILL_DIR}/examples/deterministic-agent-harness/atomic_commit.ts"`, as its header says (this needs a Node.js version that runs TypeScript files directly). The repo's test suite (not installed with the skill) runs the Python reference through the runner. For the TypeScript port it only checks that the file exists and defines finishCommit, recover, VersionClaimError and NeedsHuman. Nothing executes the port, so run its demo yourself before relying on it.
 - The reference is the protocol, not a production store: it proves the commit holds when the crash is injected at an exact point through a crash hook and the restart is a fresh load of the same directory, and the parallel test releases two writers together through a barrier at the claim step. It does not prove survival of a real power cut or a real kill mid-write, and its claim lock is in-process only, so two processes writing the same directory at once are out of scope.
 
 ## Worked example: enable a payment method and 10 percent off all fiction
@@ -109,5 +105,6 @@ Use this skill whenever an agent has to change live structured state — a store
 
 - There are no measured results behind this pattern. Run the evals yourself before quoting any number — a skill that states a success rate, a recall figure, or a latency without a run behind it is guessing.
 - The reference shape here is one store in files on disk, plus snapshots and a changelog. That is fine for one shop and honest about its limits: there is no database and no backup story, and the concurrency control is the atomic version claim in the commit path plus the optimistic version check at staging — the harness is single-writer by design, and two writers never commit at the same time.
-- Multi-tenant isolation needs more than this pattern. Shared retrieval with per-tenant files is the minimum: each tenant's state lives in its own files, and tenant-specific state never enters the shared cache. A hosted multi-tenant deployment needs its own design on top of this skill.
+- Multi-tenant isolation needs more than this pattern. Keep each tenant's state in its own files as the minimum. A hosted multi-tenant deployment needs its own design on top of this skill.
+- Retrieval belongs to rag-patterns and rag-quality.
 - The harness catches bad patches, not bad judgement. A model that proposes the wrong change, politely and with valid JSON, still needs the human on the proposal card. That is the point of the design, and it is also its limit.
