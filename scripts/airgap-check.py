@@ -647,11 +647,14 @@ def is_scanned_file(path):
     return ext.lower() in CODE_EXTS or ext.lower() in CONFIG_EXTS or is_env_file(os.path.basename(path))
 
 
-def is_test_file(path):
-    parts = [p.lower() for p in os.path.relpath(path, os.getcwd()).split(os.sep)]
+def is_test_file(rel):
+    """True for test files: a test folder inside the scanned folder, or
+    a test/spec filename. rel is the path inside the scanned folder,
+    with /, so folders above it never count."""
+    parts = [p.lower() for p in rel.split("/")]
     if any(p in ("test", "tests", "__tests__", "spec", "specs") for p in parts):
         return True
-    name = os.path.basename(path).lower()
+    name = parts[-1]
     return (
         name.startswith("test_")
         or name.endswith("_test.py")
@@ -1156,7 +1159,7 @@ def scan(root, allow_hosts):
                     "remediation": "confirm the host is an intended service; if it is a model API, add it to the hosted list or allow it explicitly",
                 })
 
-        for line_no, msg, snippet in check_keys(path, text):
+        for line_no, msg, snippet in check_keys(rel, text):
             findings.append({
                 "id": "AIR-04", "severity": "FAIL", "file": rel, "line": line_no,
                 "message": msg, "evidence": redact_evidence(snippet),

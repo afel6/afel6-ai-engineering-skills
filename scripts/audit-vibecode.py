@@ -230,16 +230,18 @@ def is_code_file(path):
     return ext.lower() in CODE_EXTS or is_env_file(os.path.basename(path))
 
 
-def is_test_file(path):
+def is_test_file(rel):
     """True for test files only: test dirs, or test/spec filename patterns.
 
     A substring match would wrongly skip production files such as
     contest.ts, so match path components and filename patterns instead.
+    rel is the path inside the scanned folder, with /, so folders above
+    the scanned folder never count.
     """
-    parts = [p.lower() for p in os.path.relpath(path, os.getcwd()).split(os.sep)]
+    parts = [p.lower() for p in rel.split("/")]
     if any(p in ("test", "tests", "__tests__", "spec", "specs") for p in parts):
         return True
-    name = os.path.basename(path).lower()
+    name = parts[-1]
     return (
         name.startswith("test_")
         or name.endswith("_test.py")
@@ -1149,7 +1151,7 @@ def main(argv=None):
         scanned += 1
         rel = _report_path(path, root)
         for cid, fn in CODE_CHECKS.items():
-            for line_no, msg, snippet in fn(path, text):
+            for line_no, msg, snippet in fn(rel, text):
                 found[cid].append((rel, line_no, msg, redact_evidence(snippet)))
 
     artifacts = artifact_checks(root, traversal_errors)

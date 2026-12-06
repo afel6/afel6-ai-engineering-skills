@@ -60,12 +60,12 @@ from the repo root with `python -m unittest discover -s scripts/tests
 -v` (`python3` on macOS and Linux if `python` is missing). CI runs the
 same command on Linux and on Windows on every push and pull request.
 
-- `test_audit_vibecode.py` — 80 tests for `audit-vibecode.py`.
+- `test_audit_vibecode.py` — 82 tests for `audit-vibecode.py`.
 - `test_memory_eval.py` — 49 tests for `memory-eval.py`.
 - `test_rag_eval.py` — 45 tests for `rag-eval.py`.
 - `test_eval_check.py` — 42 tests for `eval-check.py`.
 - `test_harness_audit.py` — 51 tests for `harness-audit.py`.
-- `test_airgap_check.py` — 79 tests for `airgap-check.py`.
+- `test_airgap_check.py` — 81 tests for `airgap-check.py`.
 - `test_cost_check.py` — 62 tests for `cost-check.py`.
 - `test_parametric_fixture.py` — 6 tests for the memory-vs-rag-research trial fixture.
 - `test_pipeline_check.py` — 32 tests for `pipeline-check.py`.
@@ -95,7 +95,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_hook.py` — 49 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
 
-1085 tests in total. A suite proves what its standard catches and what it
+1089 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

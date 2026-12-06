@@ -46,6 +46,23 @@ def run_audit(files, args=None):
         return proc.returncode, proc.stdout
 
 
+KEY_LINE = "API_KEY = \"sk-live-abcdefgh12345678\"\n"
+
+
+def write_tree(root, files):
+    """Write {relative path: content} under root."""
+    for rel, content in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(content)
+
+
+def files_with(check_id, out):
+    """Files the --json output names for check_id."""
+    return {f["file"] for f in json.loads(out)["findings"] if f["id"] == check_id}
+
+
 def findings_of(out):
     """Return the set of check IDs present as FAIL/WARN findings in text output."""
     found = set()
@@ -130,6 +147,32 @@ class TestSecrets(unittest.TestCase):
             "tests/test_auth.py": "API_KEY = \"sk-live-abcdefgh12345678\"\n",
         })
         self.assertNotIn("VIB-09", findings_of(out))
+
+    def test_test_folders_are_judged_inside_the_scanned_folder(self):
+        # A project kept under a folder named tests is still checked;
+        # its own tests/ folder is still skipped. The run starts from
+        # the folder above, so tests/ sits between it and the files.
+        with tempfile.TemporaryDirectory() as outer:
+            root = os.path.join(outer, "tests", "app")
+            write_tree(root, {"src/app.py": KEY_LINE, "tests/fixtures.py": KEY_LINE})
+            proc = subprocess.run(
+                [sys.executable, os.path.abspath(SCRIPT), root, "--json"],
+                capture_output=True, text=True, cwd=outer,
+                timeout=script_runs.RUN_TIMEOUT_SECONDS,
+            )
+            self.assertEqual(files_with("VIB-09", proc.stdout), {"src/app.py"}, proc.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows paths carry a drive letter")
+    def test_current_folder_on_another_drive_does_not_stop_the_scan(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_tree(root, {"src/app.py": KEY_LINE})
+            drive = os.path.splitdrive(root)[0].upper()
+            other_drive = "Y:\\" if drive == "Z:" else "Z:\\"
+            buf = io.StringIO()
+            with mock.patch("os.getcwd", return_value=other_drive):
+                with contextlib.redirect_stdout(buf):
+                    audit.main([root, "--json"])
+            self.assertEqual(files_with("VIB-09", buf.getvalue()), {"src/app.py"})
 
 
 class TestArtifactsAndOutput(unittest.TestCase):
