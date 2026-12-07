@@ -11,6 +11,7 @@ negatives cannot be trusted as a CI gate.
 """
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -23,6 +24,9 @@ from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "audit-vibecode.py")
 SCRIPT = os.path.normpath(SCRIPT)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script_runs  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("audit_vibecode", SCRIPT)
 audit = importlib.util.module_from_spec(spec)
@@ -40,6 +44,23 @@ def run_audit(files, args=None):
         cmd = [sys.executable, SCRIPT, root] + (args or [])
         proc = subprocess.run(cmd, capture_output=True, text=True)
         return proc.returncode, proc.stdout
+
+
+KEY_LINE = "API_KEY = \"sk-live-abcdefgh12345678\"\n"
+
+
+def write_tree(root, files):
+    """Write {relative path: content} under root."""
+    for rel, content in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(content)
+
+
+def files_with(check_id, out):
+    """Files the --json output names for check_id."""
+    return {f["file"] for f in json.loads(out)["findings"] if f["id"] == check_id}
 
 
 def findings_of(out):
@@ -126,6 +147,32 @@ class TestSecrets(unittest.TestCase):
             "tests/test_auth.py": "API_KEY = \"sk-live-abcdefgh12345678\"\n",
         })
         self.assertNotIn("VIB-09", findings_of(out))
+
+    def test_test_folders_are_judged_inside_the_scanned_folder(self):
+        # A project kept under a folder named tests is still checked;
+        # its own tests/ folder is still skipped. The run starts from
+        # the folder above, so tests/ sits between it and the files.
+        with tempfile.TemporaryDirectory() as outer:
+            root = os.path.join(outer, "tests", "app")
+            write_tree(root, {"src/app.py": KEY_LINE, "tests/fixtures.py": KEY_LINE})
+            proc = subprocess.run(
+                [sys.executable, os.path.abspath(SCRIPT), root, "--json"],
+                capture_output=True, text=True, cwd=outer,
+                timeout=script_runs.RUN_TIMEOUT_SECONDS,
+            )
+            self.assertEqual(files_with("VIB-09", proc.stdout), {"src/app.py"}, proc.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows paths carry a drive letter")
+    def test_current_folder_on_another_drive_does_not_stop_the_scan(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_tree(root, {"src/app.py": KEY_LINE})
+            drive = os.path.splitdrive(root)[0].upper()
+            other_drive = "Y:\\" if drive == "Z:" else "Z:\\"
+            buf = io.StringIO()
+            with mock.patch("os.getcwd", return_value=other_drive):
+                with contextlib.redirect_stdout(buf):
+                    audit.main([root, "--json"])
+            self.assertEqual(files_with("VIB-09", buf.getvalue()), {"src/app.py"})
 
 
 class TestArtifactsAndOutput(unittest.TestCase):
@@ -237,7 +284,7 @@ class TestRedaction(unittest.TestCase):
                 f.write(f'OPENAI_API_KEY = "{self.DUMMY_KEY}"\n')
             waivers = os.path.join(root, "waivers.json")
             with open(waivers, "w") as f:
-                json.dump({"waivers": [{"id": "VIB-09", "file": "config.py",
+                json.dump({"waivers": [{"id": "VIB-09", "file": "src/config.py",
                                         "reason": "test waiver", "owner": "test",
                                         "expires": "2999-01-31"}]}, f)
             proc = subprocess.run(
@@ -886,6 +933,86 @@ class TestTsStatements(unittest.TestCase):
         vib03 = [f for f in data["findings"] if f["id"] == "VIB-03"]
         self.assertTrue(vib03)
         self.assertEqual(vib03[0]["line"], 1)
+
+
+CONCAT_SQL_JS = 'const q = "SELECT * FROM users WHERE id = " + userId;\n'
+
+
+def audit_with_waiver(files, waiver_file):
+    return script_runs.run_with_waiver(SCRIPT, files, "VIB-03", waiver_file)
+
+
+def vib03_severities(data):
+    return [f["severity"] for f in data["findings"] if f["id"] == "VIB-03"]
+
+
+class TestWaiverFileMatching(unittest.TestCase):
+    def test_waiver_file_must_equal_path_not_be_a_substring(self):
+        proc, data = audit_with_waiver({"src/admin/userdb.js": CONCAT_SQL_JS}, "db.js")
+        self.assertEqual(vib03_severities(data), ["FAIL"])
+        self.assertEqual(proc.returncode, 1)
+
+    def test_waiver_file_with_backslashes_matches_forward_slash_path(self):
+        proc, data = audit_with_waiver({"src/config.js": CONCAT_SQL_JS}, "src\\config.js")
+        self.assertEqual(vib03_severities(data), ["WAIVED"])
+        self.assertEqual(proc.returncode, 0)
+
+    def test_waiver_file_equal_to_relative_path_waives(self):
+        proc, data = audit_with_waiver({"src/config.js": CONCAT_SQL_JS}, "src/config.js")
+        self.assertEqual(vib03_severities(data), ["WAIVED"])
+
+    def test_malformed_waivers_file_is_one_line_error_naming_waivers(self):
+        bad_files = {
+            "top level array": [],
+            "waivers is a string": {"waivers": "none"},
+            "not UTF-8": b"\xff\xfe{",
+        }
+        for label, content in bad_files.items():
+            with self.subTest(label):
+                proc, _ = script_runs.run_with_waivers_file(
+                    SCRIPT, {"src/config.js": CONCAT_SQL_JS}, content)
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                lines = script_runs.stderr_lines(proc)
+                self.assertEqual(len(lines), 1, proc.stderr)
+                self.assertIn("waivers", lines[0])
+                self.assertNotIn("Traceback", proc.stderr)
+
+    def test_waiver_with_empty_file_is_skipped_with_warning(self):
+        proc, data = audit_with_waiver({"src/config.js": CONCAT_SQL_JS}, "")
+        self.assertEqual(vib03_severities(data), ["FAIL"])
+        self.assertIn("warning", proc.stderr.lower())
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_waiver_with_non_string_file_is_skipped_with_warning(self):
+        proc, data = audit_with_waiver({"src/config.js": CONCAT_SQL_JS}, 5)
+        self.assertEqual(vib03_severities(data), ["FAIL"])
+        self.assertIn("warning", proc.stderr.lower())
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+run_alone = functools.partial(script_runs.run_alone, SCRIPT)
+stderr_lines = script_runs.stderr_lines
+
+
+class TestMissingHelper(unittest.TestCase):
+    def test_missing_js_statements_is_fatal_with_clear_message(self):
+        proc = run_alone(["{project}"])
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("js_statements.py", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(stderr_lines(proc)), 1)
+
+    def test_with_js_statements_beside_it_the_script_runs(self):
+        proc = run_alone(
+            ["{project}"], siblings=("js_statements.py",),
+            project_files={"src/db.ts": (
+                'const q = "SELECT * FROM users WHERE id = " +\n'
+                "  userId;\n"
+                "await db.query(q);\n"
+            )},
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("VIB-03", findings_of(proc.stdout))
 
 
 def run_audit_with_broken_link(args=None):

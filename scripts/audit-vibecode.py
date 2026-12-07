@@ -31,8 +31,8 @@ scripts/waivers.example.json):
     {"waivers": [{"id": "VIB-02", "file": "src/config.js",
                   "reason": "Firebase web key, public by design",
                   "owner": "Raouf", "expires": "2027-01-31"}]}
-A finding is waived when its check id matches and the waiver's file string
-appears in the finding's file path, and today is on or before the expiry
+A finding is waived when its check id matches and the waiver's file equals
+the finding's path relative to the scanned folder (written with /), and today is on or before the expiry
 date. A waived finding is reported as WAIVED and does not fail the run. An
 expired waiver is reported normally, with a note that it expired — renew
 the waiver with a new expiry date or fix the finding.
@@ -71,8 +71,8 @@ Checks (IDs match the skill's sections):
                   parser: SQL built through an alias, a helper, or a
                   computed property can still evade it. When the
                   script is copied on its own without
-                  js_statements.py, the JavaScript and TypeScript
-                  checks fall back to the old line matching.
+                  js_statements.py, the script exits 2 with a
+                  message that the helper is missing.
     VIB-04  FAIL  Math.random / random.* used to make a token or secret
     VIB-05  WARN  JWT accepted with alg none (heuristic — confirm it is
                   real verification config, not a test or comment)
@@ -98,35 +98,31 @@ import argparse
 import ast
 import json
 import os
+import pathlib
 import re
 import sys
 from datetime import date
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from js_statements import (
         js_string_spans,
         normalize_js_statements,
         strip_js_strings,
     )
+except ModuleNotFoundError as exc:
+    if exc.name != "js_statements":
+        raise
+    sys.stderr.write(
+        "audit-vibecode: js_statements.py is missing; it must sit beside this script.\n"
+    )
+    sys.exit(2)
 
-    _JS_STATEMENTS = True
-except ImportError:
-    # The script is also run on its own, copied into a project, and
-    # loaded by path in the tests: in both cases the helper module
-    # may not sit on sys.path yet. Without it the JavaScript and
-    # TypeScript checks fall back to the old line matching instead of
-    # failing the run.
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    try:
-        from js_statements import (
-            js_string_spans,
-            normalize_js_statements,
-            strip_js_strings,
-        )
 
-        _JS_STATEMENTS = True
-    except ImportError:
-        _JS_STATEMENTS = False
+def _report_path(path, root):
+    """Path relative to the scanned folder, with / on every OS."""
+    return pathlib.PurePath(os.path.relpath(path, root)).as_posix()
+
 
 CODE_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".sql"}
 SKIP_DIRS = {
@@ -234,16 +230,18 @@ def is_code_file(path):
     return ext.lower() in CODE_EXTS or is_env_file(os.path.basename(path))
 
 
-def is_test_file(path):
+def is_test_file(rel):
     """True for test files only: test dirs, or test/spec filename patterns.
 
     A substring match would wrongly skip production files such as
     contest.ts, so match path components and filename patterns instead.
+    rel is the path inside the scanned folder, with /, so folders above
+    the scanned folder never count.
     """
-    parts = [p.lower() for p in os.path.relpath(path, os.getcwd()).split(os.sep)]
+    parts = [p.lower() for p in rel.split("/")]
     if any(p in ("test", "tests", "__tests__", "spec", "specs") for p in parts):
         return True
-    name = os.path.basename(path).lower()
+    name = parts[-1]
     return (
         name.startswith("test_")
         or name.endswith("_test.py")
@@ -296,7 +294,7 @@ def _walk(root, traversal_errors):
 
     def on_error(exc):
         traversal_errors.setdefault(
-            os.path.relpath(getattr(exc, "filename", root), root), str(exc)
+            _report_path(getattr(exc, "filename", root), root), str(exc)
         )
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
@@ -314,7 +312,7 @@ def _walk(root, traversal_errors):
                     reason = "symlinked path excluded from the scan (target outside the scanned tree)"
                 else:
                     continue
-                traversal_errors.setdefault(os.path.relpath(full, root), reason)
+                traversal_errors.setdefault(_report_path(full, root), reason)
                 if entry in dirnames:
                     flagged_dirs.add(entry)
                 else:
@@ -590,33 +588,26 @@ def check_vib03(path, text):
     # or inside a template literal with an interpolated value. The
     # statements are joined across lines first, so a query built over
     # several lines is read as one statement with the line it starts
-    # on; without the helper module the old line matching stands.
+    # on.
     if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
         sql_in_string = re.compile(r"""['"`][^'"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b""", re.IGNORECASE)
-        if _JS_STATEMENTS:
-            for stmt in normalize_js_statements(text):
-                if "$queryRaw" in stmt.text:
-                    continue  # the tagged template parameterises; $queryRawUnsafe is handled above
-                if not sql_in_string.search(stmt.text):
-                    continue
-                code = strip_js_strings(stmt.text)
-                message = None
-                if re.search(r"\+\s*[A-Za-z_$]", code):
-                    message = "SQL built by string concatenation — use parameterised queries"
-                elif _template_sql_interpolation(stmt.text):
-                    message = "SQL built by template-literal interpolation — use parameterised queries"
-                if message is None:
-                    continue
-                if any(ignored(lines[n - 1], "VIB-03") for n in range(stmt.first_line, stmt.end_line + 1)):
-                    continue
-                if not any(f[0] == stmt.start_line for f in findings):
-                    findings.append((stmt.start_line, message, redact_evidence(lines[stmt.start_line - 1].strip())))
-        else:
-            for i, line in enumerate(lines, 1):
-                if ignored(line, "VIB-03"):
-                    continue
-                if sql_in_string.search(line) and re.search(r"\+\s*[A-Za-z_$]", line):
-                    findings.append((i, "SQL built by string concatenation — use parameterised queries", redact_evidence(line.strip())))
+        for stmt in normalize_js_statements(text):
+            if "$queryRaw" in stmt.text:
+                continue  # the tagged template parameterises; $queryRawUnsafe is handled above
+            if not sql_in_string.search(stmt.text):
+                continue
+            code = strip_js_strings(stmt.text)
+            message = None
+            if re.search(r"\+\s*[A-Za-z_$]", code):
+                message = "SQL built by string concatenation — use parameterised queries"
+            elif _template_sql_interpolation(stmt.text):
+                message = "SQL built by template-literal interpolation — use parameterised queries"
+            if message is None:
+                continue
+            if any(ignored(lines[n - 1], "VIB-03") for n in range(stmt.first_line, stmt.end_line + 1)):
+                continue
+            if not any(f[0] == stmt.start_line for f in findings):
+                findings.append((stmt.start_line, message, redact_evidence(lines[stmt.start_line - 1].strip())))
     # Python: parse the file; fall back to the line regex on a syntax error.
     if path.endswith(".py"):
         try:
@@ -849,12 +840,8 @@ def _js_secret_findings(path, text):
     flagged; a value read from the environment is not flagged either.
     Only the shapes the line regex cannot see are flagged, and a
     finding VIB-09 already fires on the first line is not repeated.
-    Without the helper module there is no joined statement to read,
-    so the check stays quiet instead of guessing from lines.
     """
     findings = []
-    if not _JS_STATEMENTS:
-        return findings
     lines = text.splitlines()
     for stmt in normalize_js_statements(text):
         code = strip_js_strings(stmt.text)
@@ -1053,7 +1040,7 @@ def count_unreadable_build_artifacts(root, traversal_errors):
                 path = os.path.join(dirpath, name)
                 if not _readable(path):
                     count += 1
-                    paths.append(os.path.relpath(path, root))
+                    paths.append(_report_path(path, root))
     return count, paths
 
 
@@ -1063,35 +1050,50 @@ def load_waivers(path):
     Format: {"waivers": [{"id", "file", "reason", "owner", "expires"}]}.
     A waiver without a parseable expiry date is invalid and skipped with
     a warning on stderr — an exception with no expiry is not an exception.
+    A waiver whose file is missing, not a string or empty is skipped the
+    same way; backslashes in file become /.
     """
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(f"cannot read waivers file {path}: {exc}", file=sys.stderr)
         raise SystemExit(2)
+    entries = data.get("waivers", []) if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        print(
+            f"cannot read waivers file {path}: expected an object with a waivers list",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     waivers = []
-    for w in data.get("waivers", []):
+    for w in entries:
+        if not isinstance(w, dict):
+            print(f"warning: skipping waiver that is not an object: {w}", file=sys.stderr)
+            continue
         try:
-            w["expires_date"] = date.fromisoformat(w["expires"])
+            expires_date = date.fromisoformat(w["expires"])
         except (KeyError, ValueError, TypeError):
             print(
                 f"warning: skipping waiver without a valid expiry date: {w}",
                 file=sys.stderr,
             )
             continue
-        if "id" not in w or "file" not in w:
+        wfile = w.get("file")
+        if "id" not in w or not isinstance(wfile, str) or not wfile:
             print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
             continue
-        waivers.append(w)
+        waivers.append(
+            {**w, "file": wfile.replace("\\", "/"), "expires_date": expires_date}
+        )
     return waivers
 
 
 def apply_waivers(found, waivers):
     """Split findings into active, waived and expired-waiver notes.
 
-    A finding is waived when a waiver's id matches and its file string
-    appears in the finding's file path, and today is on or before the
+    A finding is waived when a waiver's id matches and its file equals
+    the finding's file path (relative to the scanned folder, with /), and today is on or before the
     waiver's expiry date. An expired match is reported normally, with a
     note. Returns (active, waived, expired) where active has the same
     shape as found, waived is a list of (cid, rel, line, msg, snippet,
@@ -1105,7 +1107,7 @@ def apply_waivers(found, waivers):
         for rel, line_no, msg, snippet in items:
             match = None
             for w in waivers:
-                if w["id"] == cid and w["file"] in rel:
+                if w["id"] == cid and w["file"] == rel:
                     match = w
                     break
             if match is None:
@@ -1144,12 +1146,12 @@ def main(argv=None):
     for path in walk_source(root, traversal_errors):
         text = read_text(path)
         if text is None:
-            unreadable_paths.add(os.path.relpath(path, root))
+            unreadable_paths.add(_report_path(path, root))
             continue
         scanned += 1
-        rel = os.path.relpath(path, root)
+        rel = _report_path(path, root)
         for cid, fn in CODE_CHECKS.items():
-            for line_no, msg, snippet in fn(path, text):
+            for line_no, msg, snippet in fn(rel, text):
                 found[cid].append((rel, line_no, msg, redact_evidence(snippet)))
 
     artifacts = artifact_checks(root, traversal_errors)

@@ -94,7 +94,10 @@ CHECKS = {
 OVERLAP_FRACTION = 0.10
 DEFAULT_CAPTION_DISTANCE = 40.0
 DEFAULT_MIN_CONFIDENCE = 0.80
-CAPTION_RE = re.compile(r"^\s*(figure|fig\.|شكل)\b", re.IGNORECASE)
+# "Fig." needs no word boundary after it: the dot ends the word, so
+# "Fig. 3" and "Fig.3" both match, while "Figurehead" and a bare "fig"
+# do not.
+CAPTION_RE = re.compile(r"^\s*(figure\b|fig\.|شكل\b)", re.IGNORECASE)
 
 
 def _span(cell, key):

@@ -11,6 +11,7 @@ negatives cannot be trusted as a CI gate.
 """
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -23,6 +24,9 @@ from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "airgap-check.py")
 SCRIPT = os.path.normpath(SCRIPT)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script_runs  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("airgap_check", SCRIPT)
 airgap = importlib.util.module_from_spec(spec)
@@ -40,6 +44,23 @@ def run_check(files, args=None):
         cmd = [sys.executable, SCRIPT, root] + (args or [])
         proc = subprocess.run(cmd, capture_output=True, text=True)
         return proc.returncode, proc.stdout
+
+
+KEY_LINE = "API_KEY = \"sk-live-abcdefgh12345678\"\n"
+
+
+def write_tree(root, files):
+    """Write {relative path: content} under root."""
+    for rel, content in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(content)
+
+
+def files_with(check_id, out):
+    """Files the --json output names for check_id."""
+    return {f["file"] for f in json.loads(out)["findings"] if f["id"] == check_id}
 
 
 def findings_of(out):
@@ -124,6 +145,32 @@ class TestKeysAndFallback(unittest.TestCase):
             "src/app.py": "print('hello')\n",
         })
         self.assertNotIn("AIR-04", findings_of(out))
+
+    def test_test_folders_are_judged_inside_the_scanned_folder(self):
+        # A project kept under a folder named tests is still checked;
+        # its own tests/ folder is still skipped. The run starts from
+        # the folder above, so tests/ sits between it and the files.
+        with tempfile.TemporaryDirectory() as outer:
+            root = os.path.join(outer, "tests", "app")
+            write_tree(root, {"src/app.py": KEY_LINE, "tests/fixtures.py": KEY_LINE})
+            proc = subprocess.run(
+                [sys.executable, os.path.abspath(SCRIPT), root, "--json"],
+                capture_output=True, text=True, cwd=outer,
+                timeout=script_runs.RUN_TIMEOUT_SECONDS,
+            )
+            self.assertEqual(files_with("AIR-04", proc.stdout), {"src/app.py"}, proc.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows paths carry a drive letter")
+    def test_current_folder_on_another_drive_does_not_stop_the_scan(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_tree(root, {"src/app.py": KEY_LINE})
+            drive = os.path.splitdrive(root)[0].upper()
+            other_drive = "Y:\\" if drive == "Z:" else "Z:\\"
+            buf = io.StringIO()
+            with mock.patch("os.getcwd", return_value=other_drive):
+                with contextlib.redirect_stdout(buf):
+                    airgap.main([root, "--json"])
+            self.assertEqual(files_with("AIR-04", buf.getvalue()), {"src/app.py"})
 
     def test_hosted_call_without_optin_fails_when_ollama_configured(self):
         code, out = run_check({
@@ -1199,6 +1246,19 @@ class TestProjectBoundary(unittest.TestCase):
             self.assertTrue(
                 [f for f in data["findings"] if f["file"] == "src/alias.js"]
             )
+
+
+run_alone = functools.partial(script_runs.run_alone, SCRIPT)
+stderr_lines = script_runs.stderr_lines
+
+
+class TestMissingHelper(unittest.TestCase):
+    def test_missing_js_statements_is_fatal_with_clear_message(self):
+        proc = run_alone(["{project}"])
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("js_statements.py", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(stderr_lines(proc)), 1)
 
 
 def run_check_with_broken_link(args=None):

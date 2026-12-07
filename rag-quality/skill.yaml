@@ -1,5 +1,5 @@
 name: "rag-quality"
 title: "RAG Quality"
-description: "Keep a retrieval-augmented generation system good over time: ingestion, retrieval, grounded generation, honest evaluation, regression gates, tenant safety and failure diagnosis."
+description: "Use when measuring, gating or debugging an existing RAG system: golden sets, Recall@k, citation and faithfulness checks, McNemar significance, CI regression gates, tenant-isolation tests, or tracing a bad answer to ingest, retrieve or generate. Not for picking a retrieval architecture (rag-patterns) or parsing PDFs (document-ingestion-and-ocr)."
 category: "Work and knowledge"
 include_in_prompt: true

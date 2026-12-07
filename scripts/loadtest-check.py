@@ -23,11 +23,17 @@ Input format (flat JSON, one object):
      "mean_ms": 210,
      "thresholds": {"p99_ms_max": 1000, "max_error_rate": 0.01}}
 
-A k6 native summary file is also accepted (k6 run --summary-export):
-its metrics.http_req_duration.values carry avg, p(50), p(99) and
-p(99.9), metrics.http_req_failed.values carry rate and fails,
-metrics.http_reqs.values carry count, and state.testRunDurationMs
-carries the duration in milliseconds. Either format must carry a
+A k6 summary is also accepted, in either shape k6 writes. In the
+handleSummary data object (JSON.stringify(data)),
+metrics.http_req_duration.values carry avg, p(50), p(99) and p(99.9),
+metrics.http_req_failed.values carry rate and passes (k6 counts a
+Rate's true values as passes, and http_req_failed is true for a
+failed request, so passes are the errors), metrics.http_reqs.values
+carry count, and state.testRunDurationMs carries the duration in
+milliseconds. A k6 run --summary-export file puts each metric's
+values on the metric itself, names the rate "value" and has no state,
+so its duration comes from a top-level duration_s or is reported
+missing. Either format must carry a
 top-level "thresholds" object with p99_ms_max and max_error_rate,
 declared before the run — thresholds passed on the command line would
 let someone pick a passing threshold after seeing the results, which
@@ -86,6 +92,18 @@ def _number(value):
     return None
 
 
+def _k6_values(metrics, name):
+    """One k6 metric's values. The handleSummary data object nests them
+    under "values"; a --summary-export file puts them on the metric
+    itself and names a Rate's rate "value". Anything else reads as no
+    values."""
+    metric = metrics.get(name)
+    if not isinstance(metric, dict):
+        return {}
+    values = metric.get("values", metric)
+    return values if isinstance(values, dict) else {}
+
+
 def parse_result(obj):
     """Normalise a flat or k6-native result object.
 
@@ -105,19 +123,19 @@ def parse_result(obj):
 
     metrics = obj.get("metrics") if isinstance(obj.get("metrics"), dict) else None
     if metrics is not None:
-        duration = metrics.get("http_req_duration", {})
-        values = duration.get("values", {}) if isinstance(duration, dict) else {}
+        values = _k6_values(metrics, "http_req_duration")
         data["mean_ms"] = _number(values.get("avg"))
         data["p50_ms"] = _number(values.get("p(50)"))
         data["p99_ms"] = _number(values.get("p(99)"))
         data["p999_ms"] = _number(values.get("p(99.9)"))
-        failed = metrics.get("http_req_failed", {})
-        failed_values = failed.get("values", {}) if isinstance(failed, dict) else {}
-        data["error_rate"] = _number(failed_values.get("rate"))
-        data["errors"] = _number(failed_values.get("fails"))
-        reqs = metrics.get("http_reqs", {})
-        reqs_values = reqs.get("values", {}) if isinstance(reqs, dict) else {}
-        data["requests"] = _number(reqs_values.get("count"))
+        # http_req_failed is a Rate that is true for a failed request.
+        # k6 counts a Rate's true values as passes and its false values
+        # as fails, so the error count is passes, not fails.
+        failed_values = _k6_values(metrics, "http_req_failed")
+        rate = _number(failed_values.get("rate"))
+        data["error_rate"] = rate if rate is not None else _number(failed_values.get("value"))
+        data["errors"] = _number(failed_values.get("passes"))
+        data["requests"] = _number(_k6_values(metrics, "http_reqs").get("count"))
         if data["requests"] is None:
             problems.append("k6 summary has no http_reqs count")
         state = obj.get("state") if isinstance(obj.get("state"), dict) else None

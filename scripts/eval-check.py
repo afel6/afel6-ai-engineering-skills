@@ -13,7 +13,7 @@ Usage:
         # plus an optional golden.jsonl to check coverage against.
     python3 eval-check.py /path/to/eval-dir --baseline b.jsonl --candidate c.jsonl
     python3 eval-check.py --self-test
-        # checks the skill's own SovereignFin-3M example figures.
+        # checks the skill's worked example figures (an example from one project).
 
 Input format (one JSON object per line):
     {"id": "q-001", "correct": true}
@@ -601,17 +601,26 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
     return findings, summary
 
 
-def skill_states_paired_counts(skill_path):
+def skill_states_paired_counts(skill_paths):
     """Check the skill states the paired counts and set sizes for the
     numeric-match and citation comparisons. Returns (ok, detail):
     ok is True only when the skill text names b of 6 and c of 2 beside
     the numeric-match figures and b of 14 and c of 5 beside the
     citation figures, with the 80-question and 120-question set sizes.
-    A missing or unreadable skill file counts as not stated."""
-    try:
-        with open(skill_path, "r", encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
+    skill_paths is a list of candidate paths; the first one that
+    opens is read. A missing or unreadable skill file counts
+    as not stated."""
+    text = None
+    for skill_path in skill_paths:
+        try:
+            with open(skill_path, "r", encoding="utf-8") as f:
+                text = f.read()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            break
+        break
+    if text is None:
         return False, "the skill file could not be read"
     checks = (
         ("b of 6" in text and "c of 2" in text, "numeric match b of 6 and c of 2"),
@@ -626,7 +635,7 @@ def skill_states_paired_counts(skill_path):
 
 
 def self_test():
-    """Check the skill's own SovereignFin-3M example figures.
+    """Check the skill's worked example figures (an example from one project).
 
     The skill states, for the numeric-match comparison, 0.925 against
     0.875 with a McNemar p value of 0.289; for citation, 0.900 against
@@ -754,11 +763,14 @@ def self_test():
     # file, so both p-values are recomputable from the numbers on the
     # page; this check reads the skill and passes only when they are
     # actually there.
-    skill_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "..", "evals-and-testing", "SKILL.md",
-    )
-    stated, detail = skill_states_paired_counts(skill_path)
+    # Repo layout: scripts/ beside evals-and-testing/. Installed layout:
+    # <skills>/evals-and-testing/scripts/eval-check.py.
+    here = os.path.dirname(os.path.abspath(__file__))
+    skill_paths = [
+        os.path.join(here, "..", "evals-and-testing", "SKILL.md"),
+        os.path.join(here, "..", "..", "evals-and-testing", "SKILL.md"),
+    ]
+    stated, detail = skill_states_paired_counts(skill_paths)
     if stated:
         findings.append({
             "id": "EVAL-S6",
@@ -896,7 +908,7 @@ def main(argv=None):
     parser.add_argument("--golden", help="golden set file (default: golden.jsonl in path, if present)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
-    parser.add_argument("--self-test", action="store_true", help="check the skill's own SovereignFin-3M example figures")
+    parser.add_argument("--self-test", action="store_true", help="check the skill's worked example figures (an example from one project)")
     args = parser.parse_args(argv)
 
     if args.self_test:

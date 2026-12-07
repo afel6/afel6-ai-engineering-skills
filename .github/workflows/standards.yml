@@ -6,7 +6,11 @@ on:
 
 jobs:
   standards:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -16,11 +20,11 @@ jobs:
           python-version: "3.12"
 
       - name: Run the standards test suite
-        run: python3 -m unittest discover -s scripts/tests -v
+        run: python -m unittest discover -s scripts/tests -v
 
       # The audit runs without --strict on purpose: the repo contains a
       # deliberately flawed demo app (examples/launch-security-checklist-fastapi/app_before.py),
-      # which correctly raises a VIB-09 warning. Warnings alone must not
-      # fail this step; a FAIL still fails it.
+      # which correctly raises VIB-09 and VIB-10 warnings. Warnings alone must
+      # not fail this step; a FAIL still fails it.
       - name: Audit the repo itself
-        run: python3 scripts/audit-vibecode.py .
+        run: python scripts/audit-vibecode.py .

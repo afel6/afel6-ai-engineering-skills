@@ -20,7 +20,7 @@ satisfies, and what the code alone cannot do.
   of every key and where it lives; run secret scanning on the repo.
 - **The server binds to `127.0.0.1` instead of `0.0.0.0`.** Remote
   access goes through a reverse proxy that demands authentication.
-  Satisfies: the network-exposure rule from `vibe-code-safety`.
+  Satisfies: the network-exposure rule in the "Before you build" section of `vibecode-security`.
 - **Signup now uses a Pydantic model with `password: str =
   Field(min_length=12)`.** Short passwords are refused at signup.
   Satisfies: set a minimum password length and enforce it at signup.

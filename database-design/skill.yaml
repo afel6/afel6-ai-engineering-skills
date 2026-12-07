@@ -1,5 +1,5 @@
 name: "database-design"
 title: "Database Design"
-description: "Design Postgres schemas, migrations, queries, pools and transactions that survive production: normalisation versus denormalisation, keys and constraints, enums and JSONB, timestamptz, expand-and-contract migrations, reading EXPLAIN ANALYZE, pool sizing and PgBouncer modes, isolation levels and serialization retries, materialised views and counter caches, with a worked check for each."
+description: "Use when designing or reviewing a PostgreSQL schema, migration, slow query, pool or transaction: constraints, enum vs lookup, JSONB vs columns, timestamptz, lock-safe DDL, EXPLAIN (ANALYZE, BUFFERS), PgBouncer modes, isolation and 40001 retries, RLS. Not for ORM migration code (ecc:database-migrations) or a quick index lookup (ecc:postgres-patterns)."
 category: "Work and knowledge"
 include_in_prompt: true

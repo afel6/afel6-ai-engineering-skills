@@ -6,54 +6,72 @@ identifier, and whether that identifier was verified.
 
 Verification statuses mean:
 
-- **verified** — the identifier is given in the skill exactly as written
-  here, and it is well-formed (for example a well-formed arXiv ID or CVE ID).
-  That confirms the reference exists in that form, not that every number
-  taken from it was checked.
+- **verified** — either the identifier is given in the skill exactly as
+  written here and is well-formed (for example a well-formed arXiv ID or
+  CVE ID), or the link given here was opened and found to state what the
+  entry says. That confirms the reference exists in that form, not that
+  every number taken from it was checked.
 - **as cited in the skill — not independently verified** — the skill names
   the source but gives no link or identifier to check, or the claim comes
   from a video caption or on-screen card that was not independently checked.
 - **no link given in the skill** — the skill names the source but gives no
   URL or identifier at all.
 
-No URL in this file was invented. Where a skill gives no link, none is shown.
+No URL in this file was invented. A link appears only when the skill gives
+it or when it was opened and checked; otherwise none is shown. "Cited in"
+names the skills that draw on a source, and says so where a skill uses the
+material without naming its author.
 
 ## Papers
 
-- **MEMo: Memory as a Model** — Ryan Wei Heng Quek and colleagues, NUS,
+- **MeMo: Memory as a Model** — Ryan Wei Heng Quek and colleagues, NUS,
   University of Tokyo, Liquid AI, MIT CSAIL, AI Singapore, A*STAR, SMART,
   arXiv:2605.15156. The source for the memory-model method, its claims,
-  and the five-step reflection QA generation pipeline (fact extraction,
-  consolidation, verification and rewriting, entity surfacing,
-  cross-document synthesis; supervised fine-tuning with loss over answer
-  tokens only). Cited in: `memory-as-model`. Status: **verified** —
-  arXiv ID quoted in the skill, pipeline checked against the paper
-  §4.1–4.2.
+  the three benchmarks named in the abstract (BrowseComp-Plus,
+  NarrativeQA and MuSiQue), the example of a 1.5B memory model against a
+  32B executive model (section 4.2), and the five-step reflection QA
+  generation pipeline (fact extraction, consolidation, verification and
+  rewriting, entity surfacing, cross-document synthesis; supervised
+  fine-tuning with loss over answer tokens only). Cited in:
+  `memory-vs-rag-research` (references/memo.md,
+  references/eval-protocol.md). Status: **verified** — arXiv ID quoted in
+  the skill, pipeline checked against the paper §4.1–4.2. The paper says
+  datasets and code are in its supplementary materials (§5); no public
+  repository or arXiv ancillary files are linked.
 - **AtlasKV: Augmenting LLMs with Billion-Scale Knowledge Graphs in 20GB
-  VRAM** — Haoyu Huang and colleagues, HKUST and Huawei Theory Lab. The
-  source for the parametric-knowledge method and its scale and performance
-  claims (1B triples in 20GB VRAM, as attributed in the skill).
-  Cited in: `parametric-knowledge`. Status: **no link given in the skill**.
+  VRAM** — Haoyu Huang and colleagues, HKUST and Huawei Theory Lab,
+  arXiv:2510.17934 (ICLR 2026). The source for the knowledge-graph memory
+  method and its scale and performance claims (1B triples in 20GB VRAM,
+  as attributed in the skill; the abstract says "less than 20GB VRAM").
+  The paper links the official code at
+  https://github.com/HKUST-KnowComp/AtlasKV (MIT; training, embedding and
+  dataset-generation scripts), which the skill gives as the build path.
+  Cited in: `memory-vs-rag-research` (SKILL.md, references/atlaskv.md).
+  Status: **verified** — arXiv ID quoted in the skill; the code link was
+  found in the paper's HTML version and the repository opened on
+  6 December 2026.
 - **Harness Engineering: Anatomy, Architecture, and Evolution of Coding
   Agents** — Paul Barbaste, Tristan Darrigol, Germain Vu, Tom Wiltberger,
-  Inclusive Brains and Wavestone AI Lab, July 2026, arXiv:2609.00006v1.
+  Inclusive Brains and Wavestone AI Lab, 2026, arXiv:2609.00006v1.
   The source for the seven subsystems and the study of eleven production
   coding harnesses. The 90-line minimum-viable-harness scaffold is
   Listing 3 in §16.10, reproduced verbatim in
   examples/harness-anatomy/minimum_viable_harness.py. Cited in:
-  `harness-anatomy`. Status: **verified** — arXiv ID quoted in the skill;
+  `agent-harness-audit`. Status: **verified** — arXiv ID quoted in the skill;
   scaffold extracted from the PDF and verified to compile. Note: the PDF
   text layer splits some identifiers; they were rejoined to the required
   names, no logic changed.
 - **Harness Engineering for Agentic AI Coding Tools** — Galster et al.,
   arXiv:2602.14690. The 2,853-repo study cited for the eight-pillar audit
   (context files the top mechanism at 90.6 percent, others under 20
-  percent). Cited in: `agent-control`, as cited in the video.
+  percent). Cited in: `agent-harness-audit`, as cited in the video.
   Status: **verified** — arXiv ID quoted in the skill.
 - **STAIR** — Kumar, Pulivarthi, Kumar, Sen, Bhat and Joshi, IBM Research,
-  arXiv:2609.03874. The source for the structured-retrieval figures
+  arXiv:2609.03874. The source for the section-tree retrieval figures
   (82.6 percent Recall@1 on SearchTome, 18 books across 6 domains;
-  hallucination under 0.05 percent). Cited in: `structured-retrieval`.
+  hallucination under 0.05 percent), given in the skill as reported in
+  the abstract. Cited in: `rag-patterns`
+  (references/structured-retrieval.md).
   Status: **verified** — figures checked against the paper abstract; the
   paper's code and benchmark links point at an anonymous review-time
   address that no longer answers (410 Gone), so the numbers cannot be
@@ -61,17 +79,31 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   the arXiv page exists (submitted 3 Sep 2026, v2 13 Oct 2026).
 - **PageIndex** — a vectorless reasoning-based retrieval engine, described
   on its site, in its GitHub repo and in a Medium article by Vishal Mysore.
-  The source for the structured-retrieval figures (98.7 percent on
+  The source for the section-tree retrieval figures (98.7 percent on
   FinanceBench, as attributed in the skill). Cited in:
-  `structured-retrieval`. Status: **verified as the vendor's own claim** —
+  `rag-patterns` (references/structured-retrieval.md). Status: **verified as the vendor's own claim** —
   the 98.7 percent figure appears on the vendor's GitHub README, not as an
   independent measurement; an independent replication by
   agent-engineering.ch measured 87 percent on FinanceBench.
-- **Loop-engineering paper** — a paper by a team of Chinese researchers,
-  known to the repo only through reading notes from 2026. The source for
-  the self-grading harness loop (small editor model, held-out scoring set,
-  only the best edit survives). Cited in: `loop-engineering`.
-  Status: **no link given in the skill** — no title or identifier is quoted.
+- **Self-grading loop paper: Harness Learning Enables Generalizable
+  Test-Time Adaptation** — Alvin Zhang, Xuecheng Liu, Zixuan Wang, Fahim
+  Tajwar, Daman Arora, Ruslan Salakhutdinov, Daniel Khashabi, Yuda Song
+  and Andrea Zanette, arXiv:2609.35738 (v1 submitted 28 September 2026),
+  https://arxiv.org/abs/2609.35738. The source for every figure in the
+  self-grading harness loop: a proposer trained with reinforcement
+  learning revises the harness of a solver it keeps fixed ("Qwen3-4B
+  proposer, Qwen3-8B solver" for multi-hop QA); Appendix D.3 "samples G=8
+  revisions and advances to the candidate with the highest scoring exact
+  match", even below its parent; §5.3 "Both RL proposers continue to
+  improve beyond the first revision and finish above Base on all three
+  benchmarks". Cited in: `prompt-compilation-and-post-training`
+  (references/loop.md). Status: **verified** — arXiv ID quoted in the
+  skill; the quoted strings were found in the paper's HTML version on
+  6 December 2026. Whether the 2026 reading notes behind the earlier
+  version of the loop describe this paper is not confirmed: the paper has
+  no "Algorithm 1" (the notes cited one), and its acknowledgments name
+  Johns Hopkins and CMU compute facilities, while the notes spoke of a
+  team of Chinese researchers. No figure in the skill rests on those notes.
 - **Dynamo: Amazon's Highly Available Key-Value Store (DeCandia and
   colleagues, SOSP 2007) and Martin Kleppmann, Designing Data-Intensive
   Applications, chapters 5 and 11** — the source for the replication
@@ -86,9 +118,9 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   Hen-Hsen Huang, arXiv:2412.15605. The source for Cache-Augmented
   Generation (preload the corpus, precompute the KV cache, answer with no
   retrieval step). Cited in: `rag-patterns`. Status: **verified** —
-  arXiv ID quoted in the skill. Note: the grade's attribution of CAG to
-  the ICLR 2026 AtlasKV review did not verify (OpenReview blocked) and is
-  not cited.
+  arXiv ID quoted in the skill. Note: a link between CAG and the
+  ICLR 2026 AtlasKV reviews could not be verified (OpenReview blocked)
+  and is not cited.
 - **GEPA: Reflective Prompt Evolution Can Outperform Reinforcement
   Learning** — Agrawal, Tan, Soylu, Ziems, Khare, Opsahl-Ong, Singhvi,
   Shandilya, Ryan, Jiang, Potts, Sen, Dimakis, Stoica, Klein, Zaharia,
@@ -96,9 +128,12 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   optimizer (Genetic-Pareto) evolving textual components from scalar
   scores and text feedback; beats GRPO by 6 percent on average and up to
   20 percent with up to 35 times fewer rollouts; beats MIPROv2 by over
-  10 percent including 12 percent better accuracy on AIME-2025. Cited in:
-  `loop-engineering`, `prompt-compilation-and-post-training`. Status:
-  **verified** — arXiv ID as quoted in the skills.
+  10 percent including 12 percent better accuracy on AIME-2025. The
+  abstract also says RL methods such as Group Relative Policy
+  Optimization (GRPO) often need thousands of rollouts to learn new
+  tasks. Cited in: `prompt-compilation-and-post-training` (SKILL.md,
+  references/evidence.md, references/loop.md). Status:
+  **verified** — arXiv ID as quoted in the skill.
 - **LoRA: Low-Rank Adaptation of Large Language Models** — Hu, Shen,
   Wallis, Allen-Zhu, Li, Wang, Wang, Chen, arXiv:2106.09685. Source for
   LoRA freezing pretrained weights and training low-rank adapters,
@@ -109,8 +144,9 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
 - **DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open
   Language Models** — Shao, Wang, Zhu, Xu, Song, Bi, Zhang, Zhang, Li,
   Wu, Guo, DeepSeek-AI, arXiv:2402.03300. Source for GRPO (Group Relative
-  Policy Optimization): samples a group of outputs per prompt, uses the
-  within-group reward rank as its advantage, drops the critic model.
+  Policy Optimization): samples a group of outputs per prompt, scores
+  each against its group (reward minus the group mean, divided by the
+  group standard deviation) as its advantage, drops the critic model.
   Cited in: `prompt-compilation-and-post-training`. Status: **verified** —
   arXiv ID as quoted in the skill.
 - **Landis, J. R., and Koch, G. G., "The Measurement of Observer Agreement
@@ -119,15 +155,30 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   0.41–0.60 moderate, 0.61–0.80 substantial, 0.81–1.00 almost perfect),
   described by the authors as arbitrary. Cited in: `judge-calibration`.
   Status: **verified** — citation as quoted in the skill.
+- **Length-Controlled AlpacaEval: A Simple Way to Debias Automatic
+  Evaluators** — Yann Dubois, Balázs Galambosi, Percy Liang and Tatsunori
+  B. Hashimoto, arXiv:2404.04475 (v1 6 April 2024),
+  https://arxiv.org/abs/2404.04475. The abstract fits a generalized
+  linear model to predict the auto-annotator's preferences from the
+  mediators to control for (length difference) and other features, then
+  gets length-controlled preferences by "conditioning the GLM with a zero
+  difference in lengths". Source for the regression on length difference
+  as an alternative length-bias check. Cited in: `judge-calibration`
+  (SKILL.md, Fix what fails). Status: **verified** — abstract read on
+  6 December 2026.
 
 ## Creator videos, posts and notes
 
 - **Aidan Murphy (murphmaxxing)** — videos: the 20 ways into a vibecoded
-  app; the 20 pen-test attacks that hit real companies; the 10 ways an app
-  gets sued; vibecoder vs senior dev ep. 1 (security, the 8 senior-dev
-  rules); the AI-slop video (20 de-slop checks, built on "unslop"); the
-  harness videos (8 pillars, three-file harness). Cited in:
-  `vibecode-security`, `agent-control`, `real-world-testing`.
+  app, the 20 pen-test attacks that hit real companies, and vibecoder vs
+  senior dev ep. 1 (security, the 8 senior-dev rules), all in
+  `vibecode-security/references/attack-checklist.md`; the 10 ways an app
+  gets sued, in `vibecode-security/references/legal-risks.md`; the
+  AI-slop video (20 de-slop checks, built on "unslop"), in
+  `real-world-testing/references/ui-deslop.md`; the harness videos
+  (8 pillars, three-file harness). Cited in:
+  `vibecode-security`, `agent-harness-audit`, `real-world-testing`; the
+  three-file harness also runs in `harness-prompt`, which does not name him.
   Status: **as cited in the skill — not independently verified** — the
   videos list the holes; their fixes are gated behind the creator's guides
   and were not obtained, so each fix in the skill is the standard
@@ -135,46 +186,74 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   on the video's cards, not independently verified.
 - **Walaa (code aether)** — videos: AI-built login systems (auth token in
   localStorage); five database commands; the one-line IDOR leak test.
-  Cited in: `vibecode-security`. Status: **as cited in the skill — not
-  independently verified**.
-- **Mohamed Nabil (mnabilai66)** — videos and writing on AI products: the 8
-  layers of a company AI assistant (parcelco / Nova example) and the
-  Friday-edit lesson (a struck-through word in the system prompt undoes a
-  rule while all checks stay green). Cited in: `product-ai-architecture`,
-  `agent-control`. Status: **as cited in the skill — not independently
-  verified**.
-- **Ryan Naghib** — the 18 pre-launch security settings; the secrets rules;
-  the vibe-coding video (Closetloop shopping app, vintage denim chore
-  jacket, 64 dollars). Cited in: `launch-security-checklist`,
-  `vibe-code-safety`, `real-world-testing`. Status: **as cited in the
-  skill — not independently verified**.
+  Cited in: `vibecode-security`, which uses the material without naming
+  the creator. Status: **as cited in the skill — not independently verified**.
+- **Mohamed Nabil (mnabilai66)** — videos and writing on AI products: the
+  prompt-as-code lesson (a struck-through word in the system prompt undoes
+  a rule while all checks stay green). Cited in: `agent-harness-audit`.
+  Status: **as cited in the skill — not independently verified** — the
+  skill gives the lesson without naming him.
+- **Ryan Naghib** — the 18 pre-launch security settings; the secrets rules
+  (in `vibecode-security`, "Before you build"). Cited in:
+  `launch-security-checklist`, `vibecode-security`; neither skill names him.
+  Status: **as cited in the skill — not independently verified**.
 - **Matt Murphy (mattmurphyai)** — network exposure and patch-gap rules;
   agent enforcement rules (deny hooks, identities, approval, audit log).
-  Cited in: `vibe-code-safety`, `agent-harness-safety`. Status: **as
+  Cited in: `agent-harness-safety`, and `vibecode-security`, which uses
+  the network rules without naming him. Status: **as cited in the skill —
+  not independently verified**.
+- **Shirin Jam** — "All the RAG in 45 seconds", the seven RAG patterns:
+  Semantic, Hybrid, GraphRAG, Corrective, Self-RAG, Agentic and
+  Multimodal. The skill's Keyword pattern (BM25 baseline) is its own
+  addition with no outside source. Cited in: `rag-patterns`. Status: **as
   cited in the skill — not independently verified**.
-- **Shirin Jam** — "All the RAG in 45 seconds", the seven RAG patterns.
-  Cited in: `rag-patterns`. Status: **as cited in the skill — not
-  independently verified**.
+- **DailyDoseofDS.com, "RAG vs. Graph RAG vs. Agentic RAG"** — Avi
+  Chawla, 28 May 2026,
+  https://blog.dailydoseofds.com/p/rag-vs-graph-rag-vs-agentic-rag. A
+  post and diagram comparing the three architectures: plain RAG "embeds
+  documents into vectors and retrieves the most similar chunks via
+  similarity search"; in Graph RAG "an LLM extracts entities and
+  relationships from the documents" and retrieval "traverses these
+  connections"; in Agentic RAG "an LLM agent decides at query time which
+  tools to invoke, which sources to query, and in what order". Cited in:
+  `rag-patterns` (SKILL.md, RAG vs Graph RAG vs Agentic RAG). Status:
+  **verified** for those three descriptions — post text read on
+  6 December 2026. Not confirmed: the diagram itself was not read, and the
+  post text names no graph database, web search, database or APIs as
+  agent tools and no agent loop (it speaks of a "knowledge graph layer"
+  and of "tools" in general), so those details in the skill rest on its
+  own reading.
 - **Damir Sokolovsky (@heydamir on X)** — "unslop", the basis of the
-  20 de-slop checks. Cited in: `real-world-testing`, via Aidan Murphy's
+  20 de-slop checks. Cited in: `real-world-testing`
+  (references/ui-deslop.md), via Aidan Murphy's
   video. Status: **as cited in the skill — not independently verified**.
 - **Valentin, November 2026 notes on X** — the three-agent harness (planner,
   generator, evaluator), describing work by Anthropic's Labs team; solo one
   sentence prompt gave a broken game in 20 minutes for $9, the harness ran
-  6 hours for $200 and the game was playable. Cited in: `harness-design`.
-  Status: **as cited in the skill — not independently verified**.
-- **Anthropic engineering post on MCP tools run as code** — the worked
-  example where context shrank from 150,000 to 2,000 tokens (98.7 percent
-  less, as reported in the note). Cited in: `mcp-code-mode`.
-  Status: **no link given in the skill**.
+  6 hours for $200 and the game was playable. Cited in: `harness-prompt`
+  (references/three-agent-app-build.md). Status: **as cited in the skill —
+  not independently verified** — the skill marks the cost and time pair as
+  reported by a secondary source.
+- **Anthropic engineering post, "Code execution with MCP: Building more
+  efficient agents"** — https://www.anthropic.com/engineering/code-execution-with-mcp
+  (published 4 November 2025). The worked example where token use fell
+  from 150,000 to 2,000 tokens, a saving of 98.7 percent. Cited in:
+  `mcp-code-mode`. Status: **verified** — page read 2026-12-06; the
+  title and the 150,000 to 2,000 token figure match.
 - **Research Note — "Cherny-inspired harness prompt — Opus 5.5"** — a
   research note the author saved, adapted from Claude Code habits Boris
   Cherny has shared publicly. Not written or endorsed by Boris Cherny.
-  Cited in: `harness-prompt`. Status: **no link given in the skill**.
-- **Google Artemis** — open-source tool for driving a real Android phone,
-  cited as the style to follow for real-device testing. Cited in:
-  `real-world-testing`. Status: **as cited in the skill — not
-  independently verified**.
+  Cited in: `harness-prompt`. Status: **no link given in the skill** —
+  the note itself is still unlinked.
+- **InfoQ, "Inside the Development Workflow of Claude Code's Creator"** —
+  Sergio De Simone, 10 January 2026,
+  https://www.infoq.com/news/2026/01/claude-code-creator-workflow. Reports
+  Boris Cherny's habits: plan mode until he likes the plan, giving Claude
+  a way to verify its work, a CLAUDE.md in git to record mistakes, and
+  many parallel sessions. The public report of the habits the research
+  note above adapts. Cited in: `harness-prompt` (SKILL.md, after the
+  attribution line; references/template.md). Status: **verified** — page
+  read on 6 December 2026.
 - **Abdulrahman Gaoba, Facebook reel on 15 system-design concepts** — the
   list of fifteen concepts (load balancing, CDN, caching, rate limiting,
   horizontal scaling, indexing, replication, sharding, consistent
@@ -206,13 +285,42 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   `$queryRawUnsafe`, `Prisma.raw`, `Prisma.sql`. Cited in:
   `vibecode-security` (and checked by the audit script). Status: **no link
   given in the skill**.
+- **Prisma Client Extension, "Row Level Security" README** —
+  https://github.com/prisma/prisma-client-extensions/tree/main/row-level-security
+  — the application "should connect to the database as a user with
+  limited permissions that do not allow bypassing RLS", and FORCE ROW
+  LEVEL SECURITY applies "even for the table's owner, which normally
+  bypasses row security policies". These back the skill's "Connect
+  Prisma as a role that cannot bypass RLS: if its role owns the tables,
+  RLS applies to it only when the table has `FORCE ROW LEVEL SECURITY`."
+  Cited in: `vibecode-security` (Leak test bullet). Status: **verified**
+  for those two lines — read on 6 December 2026. The page does not say
+  which role Prisma Client uses by default, and the skill does not claim
+  one.
 - **Vite documentation** — keys in frontend code and frontend env vars are
   public. Cited in: `vibecode-security`. Status: **no link given in the
   skill**.
 - **Supabase, Clerk, Sentry documentation** — Supabase Auth / Clerk as
   proven auth providers; Sentry for error and failed-login alerting; RLS
-  policies. Cited in: `vibecode-security`. Status: **no link given in the
-  skill**.
+  policies. Also Supabase Docs, "Row Level Security"
+  (https://supabase.com/docs/guides/database/postgres/row-level-security):
+  its service_role row reads "Full access. It bypasses RLS, so keep it
+  server-side"; "A secret key authorizes access through the service_role
+  Postgres role, which has the bypassrls attribute"; "The JWT-based
+  service_role key is a legacy alternative. Prefer a secret key where
+  possible."; and "A secret key bypasses RLS only when the request
+  carries no user access token. If the request carries one, it runs
+  under the RLS policies of that signed-in user". And Supabase Docs, "API
+  keys" (https://supabase.com/docs/guides/getting-started/api-keys): its
+  service_role row reads "Legacy version of secret keys"; "Supabase is
+  deprecating the anon and service_role keys in early 2027"; and
+  "Policies never apply to a secret key, because service_role has the
+  BYPASSRLS attribute." Cited in: `vibecode-security` (the RLS and key
+  lines back its Leak test bullet). Status: **no link given in the
+  skill** for the auth and Sentry points; both Supabase pages were read
+  on 6 December 2026 and the lines above found there. Note: the API keys
+  page states the secret-key bypass with no user-token condition; the
+  skill follows the RLS page, which gives the condition.
 - **Claude Code documentation** — default permission prompts on, bypass
   mode only inside a container or virtual machine. Cited in:
   `vibecode-security`, as cited in the video. Status: **no link given in
@@ -237,8 +345,15 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   golden signals, and the SLI, SLO, error-budget, and burn-rate numbers,
   and for the incident lifecycle, command roles and explicit handoff,
   the blameless postmortem triggers and review criteria, and the Wheel
-  of Misfortune practice. Cited in: `system-design-fundamentals`,
-  `incident-response`. Status: **no link given in the skill**.
+  of Misfortune practice. Also the Introduction (Change Management:
+  about 70 percent of outages come from changes), the Workbook chapter on
+  canarying releases, and the SRE material on load testing, N+2
+  provisioning and testing beyond rated capacity. Cited in:
+  `system-design-fundamentals`, `incident-response`, `load-testing`,
+  `safe-deployment`. Status: **no link given in the skill** — the canary
+  details (the 20 percent at 5 percent example, one canary at a time, the
+  dozen-metric guidance) are cited via secondary summaries of the Workbook
+  chapter, not the original chapter.
 - **AWS documentation** — Network Load Balancer health checks and
   Application Load Balancer limits; CloudFront expiration and managed
   cache policies; SQS visibility timeout and quotas; RDS Multi-AZ DB
@@ -256,8 +371,30 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   the rate-limits docs, the idempotency post, and the idempotent-requests
   API reference. The source for the token-bucket and fail-open rules, the
   per-endpoint limits, and the idempotency-key retention and replay
-  behaviour. Cited in: `system-design-fundamentals`. Status: **no link
-  given in the skill**.
+  behaviour. Also the Stripe testing docs
+  (https://docs.stripe.com/testing and
+  https://docs.stripe.com/testing/overview): test cards work only with
+  test API keys, and 4242 4242 4242 4242 is a successful Visa; "Don't use
+  real card details", and the "Always blocked" fraud test card, which
+  Radar always blocks with a card error of code fraud. Also the decline
+  codes page (https://docs.stripe.com/declines/codes): `testmode_decline`
+  means "A Stripe test card number was used", so a test card in live mode
+  is refused just for being one. Also the webhook pages: Manage webhook
+  endpoints (https://docs.stripe.com/events/manage-webhook-endpoints:
+  verify the exact raw body Stripe sent, since frameworks that parse or
+  change it break the signature, and only a valid `v1` HMAC-SHA256
+  signature authenticates the request) and the Python and Node libraries'
+  webhook code
+  (https://github.com/stripe/stripe-python/blob/master/stripe/_webhook.py,
+  `DEFAULT_TOLERANCE = 300`;
+  https://github.com/stripe/stripe-node/blob/master/src/Webhooks.ts,
+  `DEFAULT_TOLERANCE: 300, // 5 minutes`), the source for the 5-minute
+  replay tolerance. Cited in: `system-design-fundamentals`,
+  `real-world-testing`, `launch-security-checklist` (launch-night payment
+  test), `data-pipelines` (Webhooks bullet). Status: **no link given in
+  the skill** for the first four pages; the testing, decline-codes and
+  webhook links were read on 2026-12-06 and the facts above checked
+  against them that day.
 - **PostgreSQL documentation** — indexes introduction and types,
   building indexes concurrently, transaction isolation, using EXPLAIN,
   row-level security, data types and date and time types, runtime
@@ -265,9 +402,53 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   for the B-tree, Hash, GIN, and BRIN operator coverage, the
   write-blocking build warning, the isolation anomaly table, the
   planner cost defaults, the timestamptz rules, the pool and timeout
-  defaults, and the concurrent-build and enum restrictions. Cited in:
-  `system-design-fundamentals`, `database-design`. Status: **no link
-  given in the skill**.
+  defaults, and the concurrent-build and enum restrictions. Also:
+  ALTER TYPE (https://www.postgresql.org/docs/current/sql-altertype.html),
+  row security policies
+  (https://www.postgresql.org/docs/current/ddl-rowsecurity.html) and
+  ALTER TABLE (https://www.postgresql.org/docs/current/sql-altertable.html).
+  The row security page also backs `vibecode-security`'s leak-test rule:
+  superusers and BYPASSRLS roles always bypass row security, and table
+  owners normally do unless the table has FORCE ROW LEVEL SECURITY. Also
+  these PostgreSQL 18 pages, read for `database-design`:
+  Hot Standby (https://www.postgresql.org/docs/18/hot-standby.html:
+  hot_standby_feedback delays cleanup of dead rows on the primary, and
+  conflicting standby queries are canceled), SET TRANSACTION
+  (https://www.postgresql.org/docs/18/sql-set-transaction.html:
+  SERIALIZABLE READ ONLY DEFERRABLE is "well suited for long-running
+  reports or backups"), Client Connection Defaults
+  (https://www.postgresql.org/docs/18/runtime-config-client.html:
+  transaction_timeout bounds a whole transaction, statement_timeout one
+  statement), Explicit Locking
+  (https://www.postgresql.org/docs/18/explicit-locking.html: ACCESS SHARE
+  conflicts only with ACCESS EXCLUSIVE, and which commands take ACCESS
+  EXCLUSIVE), The Cumulative Statistics System
+  (https://www.postgresql.org/docs/18/monitoring-stats.html: all
+  counters reset when the server starts from an unclean shutdown, such
+  as an immediate shutdown, a crash, a base backup or point-in-time
+  recovery; pg_stat_database.stats_reset), EXPLAIN
+  (https://www.postgresql.org/docs/18/sql-explain.html: what a shared hit
+  means, and read times only with track_io_timing), Run-time Statistics
+  (https://www.postgresql.org/docs/18/runtime-config-statistics.html:
+  track_io_timing is off by default), ALTER TABLE
+  (https://www.postgresql.org/docs/18/sql-altertable.html: no table
+  rewrite for a binary-coercible type change whose USING clause leaves
+  the contents unchanged), SET
+  (https://www.postgresql.org/docs/18/sql-set.html: SET LOCAL outside a
+  transaction block only warns and has no effect) and System
+  Administration Functions
+  (https://www.postgresql.org/docs/18/functions-admin.html:
+  current_setting errors without missing_ok; set_config with is_local
+  true lasts only for the current transaction). The PostgreSQL 18 pages
+  were read directly and are the authority for every PostgreSQL claim in
+  `database-design`; the claim that statistics counters are per server is
+  not stated as a sentence on the statistics page. Cited in:
+  `system-design-fundamentals`, `database-design`, `vibecode-security`.
+  Status: **no link given in the skill** for the general pages; the three
+  /docs/current/ links returned HTTP 200 on 2026-12-06, and the PostgreSQL 18
+  links were read and their quoted lines found on 2026-12-06. The example
+  EXPLAIN outputs and timings in `database-design` are illustrative, not
+  measured.
 - **Kubernetes HorizontalPodAutoscaler and Deployment docs** — the
   source for the control-loop interval, the replica formula, the
   tolerance, and the downscale stabilisation and readiness windows,
@@ -308,15 +489,29 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   merge strategy with `unique_key`, `on_schema_change` values, the four
   generic data tests (`unique`, `not_null`, `accepted_values`,
   `relationships`), enforced model contracts, and model versions. The
-  source for the idempotent-load and schema-evolution rules. Cited in:
-  `data-pipelines`. Status: **no link given in the skill**.
+  source for the idempotent-load and schema-evolution rules. Also the
+  dbt-adapters `default__test_unique` macro,
+  https://github.com/dbt-labs/dbt-adapters/blob/main/dbt-adapters/src/dbt/include/global_project/macros/generic_test_sql/unique.sql:
+  it selects the column value and `count(*) as n_records`, groups by the
+  value and keeps groups with `count(*) > 1`, so the unique test returns
+  one row per duplicated value. Cited in: `data-pipelines`. Status: **no
+  link given in the skill** for the docs pages; the macro was read on
+  2026-12-06.
 - **Airflow defaults and backfill behaviour, as restated in the
   Astronomer rerunning guide** — task retries default 0, `retry_delay`
-  300 seconds, `max_task_retry_delay` 86,400 seconds, catchup defaults
-  true, the `airflow dags backfill` CLI, and a retry repeating the whole
-  task instance. Cited in: `data-pipelines`. Status: **as cited in the
-  skill — not independently verified** — via the Astronomer guide, not
-  the Airflow configuration reference read in full.
+  300 seconds, `max_task_retry_delay` 86,400 seconds, and a retry
+  repeating the whole task instance. For Airflow 3 the skill relies on
+  the 3.1.6 files instead: `catchup_by_default` is False (release notes,
+  https://github.com/apache/airflow/blob/3.1.6/RELEASE_NOTES.rst),
+  catchup behaviour (timetable docs,
+  https://github.com/apache/airflow/blob/3.1.6/airflow-core/docs/authoring-and-scheduling/timetable.rst),
+  and `airflow backfill create --dag-id <dag_id> --from-date <start>
+  --to-date <end>` (start docs,
+  https://github.com/apache/airflow/blob/3.1.6/airflow-core/docs/start.rst).
+  Cited in: `data-pipelines`. Status: **as cited in the skill — not
+  independently verified** — the retry defaults come via the Astronomer
+  guide, not the Airflow configuration reference read in full; the three
+  3.1.6 links returned HTTP 200 on 2026-12-06.
 - **Great Expectations documentation (docs.greatexpectations.io)** —
   Checkpoints as the primary means of validating data in production,
   with Actions after validation. Cited in: `data-pipelines`. Status:
@@ -336,23 +531,25 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
 - **GitHub Actions environments documentation** — deployment protection
   rules: at most 6 rules per environment, at most 6 required reviewers
   of whom one approval suffices, wait timer 1 to 43,200 minutes, and
-  prevent self-review. Cited in: `safe-deployment`. Status: **no link
-  given in the skill**.
+  prevent self-review. Plan limits: on GitHub Free, Pro and Team plans,
+  required reviewers, wait timers and custom deployment protection rules
+  are available only in public repositories, while deployment branch and
+  tag restrictions also work in private repositories on Pro and Team.
+  https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/deployments-and-environments.md
+  Cited in: `safe-deployment`. Status: **verified** — the link returned
+  HTTP 200 on 2026-12-06; the figures are as cited in the skill, and the
+  plan limits were read in the page source that day.
 - **Argo Rollouts guides** — canary steps (`setWeight`, `pause`,
   `analysis`), failed analysis aborting to the stable version, and the
   pod-ratio approximation without a traffic router. Cited in:
   `safe-deployment`. Status: **as cited in the skill — not
-  independently verified** — community guides, not the official docs.
+  independently verified** — community guides, not the official docs;
+  read the official Argo Rollouts canary docs before relying on a field
+  name.
 - **LaunchDarkly documentation** — temporary versus permanent flags,
   the stale definition, the 7-day launched rule, and the 30-day
   minimum before code-removal recommendation. Cited in:
   `safe-deployment`. Status: **no link given in the skill**.
-- **Flyway (Redgate) blue-green guide** — versioned migrations applied
-  exactly once with checksums in the schema history table, and the
-  expand step for a shared database. Cited in: `safe-deployment`.
-  Status: **as cited in the skill — not independently verified** — via
-  a secondary source that checked the Flyway docs, not read in the
-  Flyway docs themselves.
 - **PagerDuty severity classification page and incident response
   practice** — the SEV-1 to SEV-5 definitions, the higher-level-when-
   unsure rule, severity versus priority, and the "up to 40%" resolution-
@@ -378,12 +575,31 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
 - **Grafana k6 documentation** — test types and durations, open versus
   closed workload models, the `dropped_iterations` metric, and the
   threshold example `http_req_failed: ['rate<0.01']` with
-  `http_req_duration: ['p(99)<1000']`. Cited in: `load-testing`.
-  Status: **no link given in the skill**.
+  `http_req_duration: ['p(99)<1000']`. Also, for the summary formats:
+  the options reference
+  (https://grafana.com/docs/k6/latest/using-k6/k6-options/reference/:
+  default trend stats `avg,min,med,max,p(90),p(95)` and
+  `--summary-trend-stats`), the custom summary page
+  (https://grafana.com/docs/k6/latest/results-output/end-of-test/custom-summary/:
+  `handleSummary()` data with a top-level `metrics` object and
+  `state.testRunDurationMs`), the v1.5.0 release notes
+  (https://grafana.com/docs/k6/latest/release-notes/v1.5.0/: the opt-in
+  `--new-machine-readable-summary` format that will become the default in
+  k6 v2), the grafana/k6-summary example
+  (https://github.com/grafana/k6-summary/blob/main/examples/v1/example-summary-v1-basic.json:
+  metrics listed under `results.metrics`) and the k6 source at v2.4.0
+  (https://github.com/grafana/k6/blob/v2.4.0/internal/cmd/runtime_options.go:
+  the flag still defaults to false). Cited in: `load-testing`
+  (references/tools.md, references/loadtest-check.md). Status: **no link
+  given in the skill** for the general pages — read directly; the
+  summary-format links were read on 2026-12-06. No sourced latency or
+  error-rate target applies across systems, so the skill gives none; its
+  other numbers are illustrative examples.
 - **Locust documentation** — `wait_time` with `between`,
   `constant_throughput`, `constant_pacing`, and the warnings that wait
   time applies after task execution and to tasks, not requests. Cited
-  in: `load-testing`. Status: **no link given in the skill**.
+  in: `load-testing`. Status: **no link given in the skill** — read
+  directly.
 - **Apache JMeter manual** — Thread Group controls, ramp-up arithmetic,
   and the starting rule of ramp-up equal to thread count. Cited in:
   `load-testing`. Status: **no link given in the skill** — the component
@@ -405,14 +621,24 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   (connections = core count × 2 + effective spindle count), the
   4-core + 1 disk = 9 worked example, and its own caveat that there
   has been no analysis of how the formula holds on SSDs. Cited in:
-  `database-design`. Status: **no link given in the skill**.
+  `database-design`. Status: **no link given in the skill** — the formula
+  is a starting point, not a measured optimum for your hardware.
 - **PgBouncer documentation** — the three pool modes (session,
   transaction, statement) and what transaction mode breaks. The
   prepared-statement version detail (support in 1.21, default in
   1.24, max_prepared_statements 200) comes from a 2026 guide
-  summarising the release notes. Cited in: `database-design`. Status:
-  mixed — the docs read; the version detail not read in the release
-  notes in full, flagged in the skill.
+  summarising the release notes. Also the configuration page
+  (https://www.pgbouncer.org/config.html: with server_reset_query_always
+  off, the default, server_reset_query runs only in session pooling, and
+  server connections are reused last-in first-out by default), the usage
+  page (https://www.pgbouncer.org/usage.html: SHOW CONFIG, and the SHOW
+  DATABASES pool_mode column that is NULL when the default applies) and
+  the features page (https://www.pgbouncer.org/features.html: SET/RESET
+  "Never" in transaction pooling), behind the transaction-mode worked
+  check in references/pooling.md. Cited in: `database-design`. Status:
+  mixed — the docs read, and the three links above read on 2026-12-06;
+  the version detail not read in the release notes in full, flagged in
+  the skill.
 - **pganalyze engineering blog** — the expand-and-contract pattern and
   zero-downtime migration practice. Cited in: `database-design`.
   Status: **no link given in the skill**.
@@ -431,93 +657,164 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   orchestration runtime for long-running, stateful agents, LangChain
   agents as a minimal harness built on LangGraph, and the docs' own
   guidance to use LangChain agents for a quick agent loop and LangGraph
-  for explicit control over state and flow. Cited in:
-  `agent-frameworks`. Status: **no link given in the skill** — the
-  failure modes in the skill are reasoned from the documented
-  architecture, not quoted from the docs, and the docs state no
-  latency, cost or benchmark numbers for either framework.
-- **CrewAI documentation, version 1.15.32** — Flows as the structured
-  event-driven backbone and Crews as role-playing agent teams, when to
-  choose each, and the complexity-precision guidance. Cited in:
-  `agent-frameworks`. Status: **no link given in the skill** — the
-  failure modes in the skill are reasoned from the documented design,
-  and the docs state no latency, cost, accuracy or benchmark figures.
-- **Microsoft AutoGen repository README, archived** — AutoGen is no
-  longer actively maintained by Microsoft, with no bug fixes, security
-  fixes, new features or support, and Microsoft advises against
-  production use, directing new users to Microsoft Agent Framework 1.0.
-  Cited in: `agent-frameworks`. Status: **no link given in the
-  skill**.
-- **AG2 repository README, version 1.0** — AG2 as a separate community
-  fork from AutoGen, the Network and Hub design with a write-ahead log
-  and audit trail, the Classic split, and the compaction warning to
-  subscribe to both the completed and the failed compaction events.
-  Cited in: `agent-frameworks`. Status: **no link given in the
-  skill**.
+  for explicit control over state and flow. Links:
+  https://docs.langchain.com/oss/python/langgraph/overview (the
+  low-level runtime, and Deep Agents or LangChain agents for a quick
+  build), https://github.com/langchain-ai/langgraph (Klarna, Replit and
+  Elastic named as production users; the names are in the README, not
+  the docs overview) and
+  https://docs.langchain.com/oss/python/langchain/overview (a minimal,
+  highly configurable harness built on LangGraph, agent equals model
+  plus harness). Cited in: `agent-frameworks`. Status: **verified** for
+  the points named beside each link — read on 6 December 2026; other
+  points were not rechecked. The failure modes in the skill are reasoned
+  from the documented architecture, not quoted from the docs, and the
+  docs state no latency, cost or benchmark numbers for either framework.
+- **CrewAI documentation** — Flows as the structured event-driven
+  backbone and Crews as role-playing agent teams, when to choose each,
+  and the complexity-precision guidance. Links:
+  https://docs.crewai.com/en/introduction (Flows, Crews, and "start any
+  production-ready application with a Flow") and
+  https://docs.crewai.com/en/guides/concepts/evaluating-use-cases (low
+  complexity and high precision to Flows with direct LLM calls; high
+  complexity and high precision to Flows orchestrating Crews with
+  validation steps). Neither page shows a version number. Cited in:
+  `agent-frameworks`. Status: **verified** for those points — read on
+  6 December 2026; simple automation as a single Flow with Python tasks
+  was not found on these pages. The failure modes in the skill are
+  reasoned from the documented design, and the docs state no latency,
+  cost, accuracy or benchmark figures.
+- **Microsoft AutoGen repository README, archived** —
+  https://github.com/microsoft/autogen. AutoGen is no longer actively
+  maintained by Microsoft, with no bug fixes, security fixes, new
+  features or support; Microsoft advises against production use and
+  directs new users to Microsoft Agent Framework, which the README calls
+  "the enterprise-ready successor to AutoGen", "a production-ready
+  release" and "Microsoft Agent Framework 1.0"; AutoGen Studio is for
+  rapid prototyping, not a production-ready app. Cited in:
+  `agent-frameworks`. Status: **verified** — read on 6 December 2026.
+- **AG2 repository README, version 1.0** — https://github.com/ag2ai/ag2.
+  AG2 (formerly AutoGen), which calls itself a fork and gives no fork
+  date; the Network and Hub design, the Hub owning the registry, the
+  write-ahead log and the audit trail; AG2 Classic in its own repository
+  and "not a drop-in upgrade from Classic"; the four-message, 120-second
+  channel bound; and the compaction warning to subscribe to both the
+  completed and the failed compaction events. Cited in:
+  `agent-frameworks`. Status: **verified** for the Hub, Classic, channel
+  bound and compaction points — read on 6 December 2026; the rest of the
+  Network design was not rechecked.
 - **OpenAI Agents SDK documentation** — the SDK as a lightweight
   Python-first toolkit, the guardrail parallel-run behaviour, the
   max-turns and unknown-tool-name errors, and the 60-minute websocket
-  limit. Cited in: `agent-frameworks`. Status: **no link given in the
-  skill** — the docs state no latency, cost or benchmark numbers.
+  limit. Links: https://openai.github.io/openai-agents-python/ (few
+  primitives; use the Responses API directly to own the loop or for a
+  short-lived workflow),
+  https://openai.github.io/openai-agents-python/guardrails/ (input
+  guardrails run in parallel by default, so the agent may already have
+  used tokens and run tools before it is cancelled; blocking mode avoids
+  this) and https://openai.github.io/openai-agents-python/running_agents/
+  (the max-turns error, the unknown-tool-name model-behaviour error and
+  the tool-not-found setting; a Responses websocket connection is limited
+  to 60 minutes). Cited in: `agent-frameworks`. Status: **verified** for
+  those points — read on 6 December 2026. The docs state no latency, cost
+  or benchmark numbers.
 - **Google ADK documentation** — the Agent Development Kit for
   building, debugging and deploying agents at enterprise scale, the
-  in-memory session loss on restart, and the deprecation of the
-  sequential, parallel and loop workflow agents in favour of graph
-  workflows. Cited in: `agent-frameworks`. Status: **no link given in
-  the skill** — the docs state no latency, cost or benchmark numbers.
-- **LlamaIndex Workflows documentation** — event-driven orchestration
-  with typed steps, the ephemeral-by-default behaviour, at-least-once
-  resume, snapshot failure on unencodable values, and the 45-second
-  default timeout. Cited in: `agent-frameworks`. Status: **no link
-  given in the skill** — the docs state no latency, cost or benchmark
-  numbers.
+  in-memory session loss on restart, and third-party reports that
+  ADK 2.x deprecates the sequential, parallel and loop workflow agents in
+  favour of graph workflows. Links: https://adk.dev/ (google.github.io/adk-docs
+  now redirects here: "build, debug and deploy reliable agents at
+  enterprise scale"; Python, TypeScript, Go, Java and Kotlin; the
+  Sequential, Parallel and Loop workflow agents still documented and not
+  marked deprecated) and https://adk.dev/sessions/session/ (the in-memory
+  session service is for local testing, and "All conversation data is
+  lost if the application restarts"). Cited in: `agent-frameworks`.
+  Status: **verified** for those points — read on 6 December 2026. The
+  deprecation claim has no link and stays **as cited in the skill — not
+  independently verified**, third-party. The docs state no latency, cost
+  or benchmark numbers.
+- **LlamaIndex Workflows documentation and source** — event-driven
+  orchestration with typed steps, the ephemeral-by-default behaviour,
+  at-least-once resume, snapshot failure on unencodable values, and the
+  45-second default timeout. Links:
+  https://developers.llamaindex.ai/python/llamaagents/workflows/durable_workflows/
+  ("Workflows are ephemeral by default", at-least-once resume, the whole
+  snapshot failing on a value it cannot encode, instance attributes not
+  in the snapshot) and
+  https://github.com/run-llama/workflows-py/blob/main/packages/llama-index-workflows/src/workflows/workflow.py
+  (`timeout: float | None = 45.0`; exceeding it raises
+  WorkflowTimeoutError; the docs pages read do not state the default).
+  Cited in: `agent-frameworks`. Status: **verified** for those points —
+  read on 6 December 2026; "simple and lightweight ... minimal
+  boilerplate" and a timed-out event on expiry were not found there. The
+  docs state no latency, cost or benchmark numbers.
 - **Haystack documentation by deepset** — explicit modular pipelines
   with typed sockets, the Pipeline versus Agent choice, the 100-step
   default agent cap, tool failures swallowed by default, and sync
-  components completing their side effects after cancellation. Cited
-  in: `agent-frameworks`. Status: **no link given in the skill** — the
-  docs state no latency, cost or benchmark numbers.
+  components completing their side effects after cancellation. Link:
+  https://docs.haystack.deepset.ai/docs/agent (100 maximum steps by
+  default; `raise_on_tool_invocation_failure` defaults to False, and the
+  error goes back to the model as a message). Cited in:
+  `agent-frameworks`. Status: **verified** for those two points — read
+  on 6 December 2026; the bounded model calls of a fixed pipeline, the
+  cost warning on raising the step cap and the sync-component side
+  effects after cancellation were not confirmed on that page. The docs
+  state no latency, cost or benchmark numbers.
 - **Semantic Kernel documentation and the Microsoft Agent Framework
-  blog post, 8 October 2025** — Semantic Kernel as a lightweight kit
-  for C#, Python and Java enterprise codebases, and Agent Framework as
-  its successor, with most new features going there and Semantic Kernel
-  version 1.x receiving critical and security fixes. Cited in:
-  `agent-frameworks`. Status: **no link given in the skill** — the
-  failure modes in the skill are reasoned from the documented design,
-  and the docs state no latency, cost or benchmark numbers.
+  blog posts, 7 October 2025 and 3 April 2026** — Semantic Kernel as a
+  lightweight kit for C#, Python and Java enterprise codebases, and
+  Agent Framework as its successor, with most new features going there
+  and Semantic Kernel version 1.x receiving critical and security fixes.
+  Links: https://learn.microsoft.com/en-us/semantic-kernel/overview/ (the
+  lightweight, open-source kit and middleware, OpenAPI sharing, the
+  version 1.0+ non-breaking commitment),
+  https://devblogs.microsoft.com/agent-framework/semantic-kernel-and-microsoft-agent-framework/
+  (7 October 2025: Agent Framework as "the successor to Semantic Kernel
+  for building AI agents", most new features going there, critical-bug
+  and security fixes continuing for Semantic Kernel) and
+  https://devblogs.microsoft.com/agent-framework/microsoft-agent-framework-version-1-0/
+  (3 April 2026: Agent Framework "has reached version 1.0", "the
+  production-ready release"; the post does not say "generally available"
+  and does not call itself a successor to Semantic Kernel or AutoGen).
+  Cited in: `agent-frameworks`. Status: **verified** for those points —
+  read on 6 December 2026. The failure modes in the skill are reasoned
+  from the documented design, and the docs state no latency, cost or
+  benchmark numbers.
 - **Pydantic AI documentation, including the Retries page** — the typed
-  Python agent loop, the seven retry layers and their multiplication,
-  the docs' own worked example of 18 wire requests for one logical
-  call, the request-limit blind spot, and unbounded durable retry on
-  Temporal by default. Cited in: `agent-frameworks`. Status: **no link
-  given in the skill** — the docs state no latency benchmark or pricing
-  numbers.
+  Python agent loop, the retry layers and their multiplication, the
+  docs' own worked example of 18 wire requests for one logical call, the
+  request-limit blind spot, and unbounded durable retry on Temporal by
+  default. Link: https://pydantic.dev/docs/ai/core-concepts/retries/ (18
+  requests for one logical call, 36 with a two-model fallback, up to 180
+  seconds of request time before backoff; the request limit defaults to
+  50 and does not count retries beneath it; Temporal durable retry
+  unbounded by default). The page says "Retry" means "nine different
+  things in an agent run, at nine different layers", and that "Batched
+  requests add one more layer"; the skill says the same: nine layers,
+  plus one more for batched requests. Cited in: `agent-frameworks`.
+  Status: **verified** for those points — read on 6 December 2026. The
+  docs state no latency benchmark or pricing numbers.
 - **Mastra documentation** — the open-source TypeScript framework for
   agents, workflows, memory and observability, model routing to more
   than 90 providers, and the default in-memory store losing data on
-  restart. Cited in: `agent-frameworks`. Status: **no link given in the
-  skill** — the docs state no latency, cost or benchmark numbers.
-- **Google Research blog, Introducing MedGemma 2, 3 December 2026,
-  and the Google blog post of the same date** — MedGemma 2 as an open
-  model for health AI developers built on Gemma 4, native tool calling
-  with SQL and FHIR queries, code generation for clinical scores and
-  cited sources, the benchmark gains relative to Gemma 4 from Google's
-  own tests, the deployment sizes, and the disclaimer that the outputs
-  are not intended to inform clinical decisions directly. Cited in:
-  `agent-frameworks`. Status: **no link given in the skill** — no
-  accuracy scores are published for the 4-bit phone build, and the
-  published gains are for the 16-bit models.
+  restart. Links: https://mastra.ai/docs/agents/overview (agents iterate
+  until a final answer or an optional stop condition; workflows for
+  predetermined multi-step processes; in-memory storage loses data on
+  restart) and https://mastra.ai/models (now 9274 models from 317
+  providers, so "more than 90" holds but understates it). Cited in:
+  `agent-frameworks`. Status: **verified** for those points — read on
+  6 December 2026. The docs state no latency, cost or benchmark numbers.
 - **LangChain, "Improving Deep Agents with harness engineering",
   February 2026** — https://www.langchain.com/blog/improving-deep-agents-with-harness-engineering
-  — source for the harness upgrade from 52.8 percent to 66.5 percent on
+  — source for the harness upgrade from 52.8 percent to 66.5 percent
+  (+13.7 points, about 26 percent relative) on
   Terminal-Bench 2.0 with GPT-5.2-Codex, the reasoning sandwich (maximum
   effort for planning and verification, lower in the middle; 53.9 percent
   at maximum throughout), and the fifth takeaway to tailor harnesses to
   models (Claude Opus 4.6 at 59.6 percent on a Codex-tuned harness
   because the improvement loop had not been run for Claude). Cited in:
-  `agent-control`, `harness-profiles`. Status: **verified** — read in the
-  primary source, December 2026. Replaces the earlier entry that cited
-  this post second-hand through a video.
+  `agent-harness-audit`. Status: **verified** — read in the
+  primary source, December 2026.
 - **LangChain, "Tuning Deep Agents to Work Well with Different Models",
   April 2026** — https://www.langchain.com/blog/tuning-deep-agents-different-models
   — source for harness profiles: a declarative override layer (system
@@ -528,12 +825,12 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   (tool_result_reflection plus tool_usage prompt blocks); the tau2-bench
   subset (GPT 5.3 Codex 33 percent to 53 percent, Claude Opus 4.7 43
   percent to 53 percent, a 10 to 20 point jump over the default harness).
-  Cited in: `agent-control`, `harness-profiles`. Status: **verified** —
+  Cited in: `agent-harness-audit`. Status: **verified** —
   read in the primary source, December 2026. Note: the post ships a
   Google profile but does not publish what changed; no Google deltas are
   recorded.
-- **OpenTelemetry GenAI semantic conventions v0.1.0 (open-telemetry/semantic-conventions-genai repository, release v0.1.0, 21 November 2026)** — the client inference, retrieval, tool execution, agent and metrics documents: span names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool, invoke_agent), the gen_ai.* attribute table including opt-in content attributes, and the standard metrics; Development status. The v0.1.0 release notes list the breaking changes since v1.41.0: gen_ai.usage.cache_creation.input_tokens renamed to gen_ai.usage.cache_write.input_tokens; gen_ai.client.token.usage histogram and gen_ai.token.type replaced by the gen_ai.client.inference.usage.* counters and gen_ai.client.inference.operation.* histograms; inference calls moved off gen_ai.client.operation.duration onto the new gen_ai.client.inference.duration; gen_ai.workflow.name replaced by gen_ai.agent.name; gen_ai.agent.id and gen_ai.agent.version removed from the internal agent span. Release notes: https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0 Cited in: `product-ai-architecture`, `otel-genai-tracing`, `agent-production`. Status: **verified** — read in the repository and the release notes, 5 December 2026. The v0.1.0 release itself was verified on the GitHub releases page that day; the 21 November 2026 date is the release record's date as corroborated by secondary sources — the GitHub page text does not expose the date directly. Note: every GenAI name is Development status; gen_ai.client.operation.duration still exists on main but must not be used for inference, embeddings, tool execution, agent invocation or retrieval.
-- **Anthropic pricing page (Claude Platform docs)** — current model rates per million tokens, read 5 December 2026: Claude Opus 5.5 $4 input / $20 output, Claude Sonnet 5.5 $2 / $10, Claude Haiku 5.5 $0.10 / $0.50 for prompts up to 100,000 tokens, Claude Fable 5.2 $8 / $40; legacy Opus 4.5/4.6/4.7/4.8/5 $5 / $25, Sonnet 4.6 $3 / $15, retired Opus 4/4.1 $15 / $75. Prompt caching: 5-minute write 1.25x, 1-hour write 2x, cache read 0.1x on most models, 0.05x on Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10), 0.025x on Fable 5.2, Mythos 5.2 ($0.20) and Fable 5.1, Mythos 5.1 ($0.25). https://platform.claude.com/docs/en/about-claude/pricing Cited in: none in this batch — verification record only. Status: **verified** — read on the official pricing docs, 5 December 2026.
+- **OpenTelemetry GenAI semantic conventions v0.1.0 (open-telemetry/semantic-conventions-genai repository, release v0.1.0, 21 November 2026)** — the client inference, retrieval, tool execution, agent and metrics documents: span names (gen_ai.client.inference, gen_ai.retrieval, gen_ai.execute_tool, invoke_agent), the gen_ai.* attribute table including opt-in content attributes, and the standard metrics; Development status. The v0.1.0 release notes list the breaking changes since v1.41.0: gen_ai.usage.cache_creation.input_tokens renamed to gen_ai.usage.cache_write.input_tokens; gen_ai.client.token.usage histogram and gen_ai.token.type replaced by the gen_ai.client.inference.usage.* counters and gen_ai.client.inference.operation.* histograms; inference calls moved off gen_ai.client.operation.duration onto the new gen_ai.client.inference.duration; gen_ai.workflow.name replaced by gen_ai.agent.name; gen_ai.agent.id and gen_ai.agent.version removed from the internal agent span. Release notes: https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0 Cited in: `otel-genai-tracing` (references/attributes.md, the only place that pins the names, as read on 5 December 2026). Status: **verified** — read in the repository and the release notes, 5 December 2026. The v0.1.0 release itself was verified on the GitHub releases page that day; the 21 November 2026 date is the release record's date as corroborated by secondary sources — the GitHub page text does not expose the date directly. Note: every GenAI name is Development status; gen_ai.client.operation.duration still exists on main but must not be used for inference, embeddings, tool execution, agent invocation or retrieval. The v0.1.0 span documents (https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0/docs/gen-ai, read 6 December 2026) list the attributes that "SHOULD be provided at span creation time" for sampling: client-inference.md (operation, provider, request model, server.address, server.port), execute-tool.md (agent name, operation, tool name, tool type), the invoke agent internal span in gen-ai-agent-spans.md (agent name, operation, request model; the model only "if and only if the instrumented library allows to set only a single model per agent") and retrieval.md (operation only). Cited for the SKILL.md Spans bullets and the "Sampling-relevant at creation" line in references/attributes.md.
+- **Anthropic pricing page (Claude Platform docs)** — current model rates per million tokens, read 5 December 2026: Claude Opus 5.5 $4 input / $20 output, Claude Sonnet 5.5 $2 / $10, Claude Haiku 5.5 $0.10 / $0.50 for prompts up to 100,000 tokens, Claude Fable 5.2 $8 / $40; legacy Opus 4.5/4.6/4.7/4.8/5 $5 / $25, Sonnet 4.6 $3 / $15, retired Opus 4/4.1 $15 / $75. Prompt caching: 5-minute write 1.25x, 1-hour write 2x, cache read 0.1x on most models, 0.05x on Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10), 0.025x on Fable 5.2, Mythos 5.2 ($0.20) and Fable 5.1, Mythos 5.1 ($0.25). https://platform.claude.com/docs/en/about-claude/pricing Cited in: `token-economics-and-caching` (references/pricing.md). Status: **verified** — read on the official pricing docs, 5 December 2026.
 - **OWASP Top 10 for Agentic Applications 2026** — OWASP GenAI Security
   Project, Agentic Security Initiative, published 9 December 2025 —
   https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
@@ -566,8 +863,10 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   read 0.1x on most models, 0.05x on Opus 5.5 and Sonnet 5.5, 0.025x on
   Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1; break-even after one
   cache read for the 5-minute write and two for the 1-hour write. Cited
-  in: `token-economics-and-caching`. Status: **verified** — read on the
-  pricing page 5 December 2026. Anthropic has no 12-hour cache tier
+  in: `token-economics-and-caching` (references/pricing.md). Status:
+  **verified** — read on the pricing page 5 December 2026; the multipliers
+  were checked again on 6 December 2026 against the Claude API prompt
+  caching reference. Anthropic has no 12-hour cache tier
   (only the 5-minute and 1-hour writes); the 12-hour 2.5x tier is
   OpenAI's, stated on the OpenAI line below.
 - **OpenAI pricing page** — prompt caching prices per million tokens:
@@ -575,15 +874,244 @@ No URL in this file was invented. Where a skill gives no link, none is shown.
   example GPT-6.2 Astra input $8.00, 30-minute write $10.00, 12-hour
   write $20.00); cached input 0.1x on GPT-6 Astra and 0.05x on GPT-6.1
   Sol, GPT-6.2 Sol and GPT-6.2 Astra; older models list no separate
-  write price. Cited in: `token-economics-and-caching`. Status:
-  **verified** — read on the pricing page 5 December 2026. GPT-6 Astra
+  write price. Cited in: `token-economics-and-caching`
+  (references/pricing.md). Status: **verified** — read on the pricing
+  page 5 December 2026; not checked again since. GPT-6 Astra
   ($10 input / $50 output per 1M tokens) and GPT-6.1 Sol ($2 / $10) are
   listed on the same page, as are GPT-6.2 Astra ($8 / $40) and GPT-6.2
   Sol ($2 / $10).
+- **Anthropic prompt caching (Claude Platform docs)** —
+  https://platform.claude.com/docs/en/build-with-claude/prompt-caching:
+  "Different organizations never share caches, even if they use
+  identical prompts"; on the Claude API, Claude Platform on AWS and
+  Microsoft Foundry, "caches are also isolated between workspaces"; and
+  "Cache hits require 100 percent identical prompt segments". Cited in:
+  `token-economics-and-caching` (SKILL.md, Use prompt caching where it
+  helps). Status: **verified** — read on 2026-12-06.
+- **OpenAI prompt caching guide** —
+  https://developers.openai.com/api/docs/guides/prompt-caching: "Caches
+  are not shared across organizations and cannot be reused across
+  regional processing boundaries"; "Cache reuse requires the entire
+  rendered prefix to match"; and `prompt_cache_key` values "influence
+  routing; they do not pin requests to a machine or guarantee a cache
+  hit". Cited in: `token-economics-and-caching` (SKILL.md, Use prompt
+  caching where it helps). Status: **verified** — read on 2026-12-06.
 - **WCAG 2.2 (W3C)** — the AA contrast thresholds the skill states:
   4.5:1 for normal text, 3:1 for large text, 3:1 for non-text interface
   components and graphical objects. Cited in: `real-world-testing`.
   Status: **no link given in the skill**.
+- **Hugging Face Hub environment variables** — `HF_HUB_OFFLINE` and
+  `HF_HUB_DISABLE_TELEMETRY`.
+  https://github.com/huggingface/huggingface_hub/blob/main/docs/source/en/package_reference/environment_variables.md
+  Cited in: `air-gapped-deployment`. Status: **verified** — the link
+  returned HTTP 200 on 2026-12-06.
+- **vLLM documentation, Usage Stats Collection** —
+  https://docs.vllm.ai/en/stable/usage/usage_stats.html — usage stats are
+  switched off with `VLLM_NO_USAGE_STATS` or `DO_NOT_TRACK`. Cited in:
+  `air-gapped-deployment`. Status: **verified** — page read 2026-12-06.
+- **Qdrant documentation, Usage statistics** —
+  https://qdrant.tech/documentation/ops-configuration/usage-statistics/
+  (the old /documentation/guides/usage-statistics/ URL redirects here) —
+  the self-hosted open-source image collects anonymized usage statistics
+  by default; turn them off with the `QDRANT__TELEMETRY_DISABLED`
+  environment variable, the `telemetry_disabled` config option or the
+  `--disable-telemetry` CLI option. Cited in: `air-gapped-deployment`
+  (SKILL.md, Call-home paths to close). Status: **verified** — page read
+  2026-12-06.
+- **Ollama, importing a model** (GGUF and Modelfile) —
+  https://github.com/ollama/ollama/blob/main/docs/import.mdx Cited in:
+  `air-gapped-deployment`. Status: **verified** — the link returned HTTP
+  200 on 2026-12-06.
+- **Ollama documentation** — https://github.com/ollama/ollama — the
+  server binds to 127.0.0.1:11434 by default, changed by `OLLAMA_HOST`.
+  Cited in: `vibecode-security`. Status: **verified** — the link returned
+  HTTP 200 and the default bind was checked against the Ollama docs on
+  2026-12-06.
+- **Claude Agent SDK documentation** — code.claude.com/docs/en/agent-sdk —
+  Python `claude-agent-sdk`, TypeScript `@anthropic-ai/claude-agent-sdk`,
+  the Claude Code harness as a library. Cited in: `agent-frameworks`.
+  Status: **as cited in the skill — not independently verified** — checked
+  against current docs on 2026-12-06; the page itself was not fetched.
+- **Claude Opus 5.5 migration guide, Claude Platform docs** —
+  https://platform.claude.com/docs/en/models/opus-5-5/migration-guide —
+  "Omit `temperature`, `top_p`, and `top_k`"; effort is the only request
+  parameter that controls thinking depth (levels `low` to `max`, default
+  `medium`), and every request runs with adaptive thinking; "If you were
+  using `temperature = 0` for determinism, note that it never guaranteed
+  identical outputs on prior models." The source for recording the
+  generation settings as sent and for replays not being deterministic.
+  Cited in: `product-ai-architecture` (SKILL.md, Make traces replayable).
+  Status: **verified** — read on 2026-12-06. Whether the Messages API has
+  a `seed` parameter was not checked; the skill does not claim it.
+- **Claude Managed Agents (beta), Claude Platform documentation** — hosted
+  loop and per-session sandbox, versioned agents, sessions, permission
+  policies, vaults, outcomes, scheduled deployments; beta, billed by
+  session runtime, not ZDR or HIPAA eligible; beta on the Claude API,
+  Amazon Bedrock, Claude Platform on AWS and Claude Models on Google
+  Cloud (Anthropic managed); not on Vertex AI or Microsoft Foundry; off
+  the Claude API some features and session behaviour differ.
+  https://platform.claude.com/docs/en/managed-agents/overview
+  Cited in: `agent-frameworks`
+  (references/frameworks/claude-managed-agents.md). Status: **verified**
+  — the overview's API support table and eligibility notes read on
+  2026-12-06.
+- **Vercel AI SDK documentation, agents** — ai-sdk.dev/docs/agents
+  (building agents, loop control): `ToolLoopAgent`, and the default stop
+  after 20 steps (`stopWhen: isStepCount(20)`). Cited in:
+  `agent-frameworks`. Status: **as cited in the skill — not independently
+  verified** — checked against current docs on 2026-12-06; the page itself
+  was not fetched.
+- **Claude Code MCP documentation ("Scale with MCP Tool Search") and the
+  Agent SDK tool-search page** — code.claude.com/docs/en/mcp and
+  code.claude.com/docs/en/agent-sdk/tool-search — `ENABLE_TOOL_SEARCH`
+  unset, true, auto, auto:N or false. Cited in: `mcp-code-mode`,
+  `agent-frameworks`. Status: **as cited in the skill — not independently
+  verified** — checked against current docs on 2026-12-06; the pages
+  themselves were not fetched.
+- **Claude API tool search tool and programmatic tool calling** —
+  `tool_search_tool_regex_20251119`, `tool_search_tool_bm25_20251119`,
+  `defer_loading`; programmatic tool calling cannot call tools provided
+  by the MCP connector (nor the computer-use and browser-use toolsets);
+  custom client tools (including ones wrapping MCP servers) can be called
+  programmatically once marked with `allowed_callers`; not ZDR-eligible.
+  Programmatic tool calling, Tool restrictions:
+  https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling
+  Cited in: `mcp-code-mode`. Status: **verified** for the programmatic
+  tool calling points — page read on 2026-12-06; the tool search names
+  are **as cited in the skill — not independently verified**, checked on
+  2026-12-06 with no link given.
+- **TRL GRPO documentation (Hugging Face)** — GRPO's advantage is
+  (r_i - mean(r)) / std(r) within the group. Cited in:
+  `prompt-compilation-and-post-training` (references/evidence.md).
+  Status: **as cited in the skill — not independently verified** — no
+  link given; checked against the TRL docs on 2026-12-06.
+- **FacebookAI/roberta-large-mnli model config (Hugging Face)** —
+  https://huggingface.co/FacebookAI/roberta-large-mnli/raw/main/config.json
+  — `id2label` is `{"0": "CONTRADICTION", "1": "NEUTRAL", "2":
+  "ENTAILMENT"}`, so the model names its entailment label, as rag-eval.py
+  requires for `--nli-model`. Cited in: `rag-quality` (SKILL.md, Evaluate
+  with committed numbers, NLI hook). Status: **verified** — config read
+  on 2026-12-06.
+- **PyMuPDF documentation** — `Page.get_text("dict")` returns blocks with
+  `bbox` (x0, y0, x1, y1) in points. Cited in:
+  `document-ingestion-and-ocr`. Status: **as cited in the skill — not
+  independently verified** — no link given; checked against the PyMuPDF
+  docs on 2026-12-06.
+- **Tesseract documentation, Command-Line Usage** — TSV output with
+  `left, top, width, height, conf` per word, conf 0 to 100 and -1 on
+  non-word rows. Cited in: `document-ingestion-and-ocr`. Status: **as
+  cited in the skill — not independently verified** — no link given;
+  checked against the Tesseract docs on 2026-12-06.
+- **OpenTelemetry Collector contrib** —
+  https://github.com/open-telemetry/opentelemetry-collector-contrib — the
+  tail_sampling processor (`status_code` and `probabilistic` policies,
+  `decision_wait`) and the redaction processor (`allowed_keys`,
+  fail-closed, `allow_all_keys`). The redaction processor source
+  (https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/redactionprocessor/processor.go)
+  applies `allowed_keys` to resource, scope, span and span-event
+  attributes on every span in its pipeline, not only GenAI spans. Cited
+  in: `otel-genai-tracing`. Status: **verified** — the link returned
+  HTTP 200 and the processor options were checked against the docs on
+  2026-12-06; the source file was read the same day.
+- **OpenTelemetry specification, Tracing SDK and Resource SDK** —
+  https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/trace/sdk.md
+  ("The default sampler is `ParentBased(root=AlwaysOn)`"; on `DROP`,
+  `IsRecording` is false and the span is not recorded) and
+  https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/resource/sdk.md
+  ("A Resource is an immutable representation of the observed entity",
+  associated with the TracerProvider when it is created). The source for
+  leaving the SDK sampler at its parent-based always-on default when a
+  tail sampler keeps errors, and for using a resource attribute for the
+  tenant only when one process serves one tenant. Cited in:
+  `otel-genai-tracing` (SKILL.md, Sampling; references/attributes.md).
+  Status: **verified** — both pages read on 2026-12-06.
+- **OpenTelemetry Python and JavaScript SDKs** — a SpanProcessor's
+  on_end (onEnd) receives a read-only ReadableSpan. Cited in:
+  `otel-genai-tracing`. Status: **as cited in the skill — not
+  independently verified** — no link given; checked against the SDK docs
+  on 2026-12-06.
+- **Resilience4j defaults** — the circuit-breaker defaults. Cited in:
+  `system-design-fundamentals`. Status: **as cited in the skill — not
+  independently verified** — taken from search results, not the library's
+  own docs page.
+- **AWS Architecture Blog, exponential backoff and jitter** — Cited in:
+  `system-design-fundamentals`. Status: **as cited in the skill — not
+  independently verified** — summarised from a secondary source, not
+  opened directly.
+- **curl documentation and source** — how curl reads its options and
+  URLs, which the pre-tool guard's host check follows.
+  https://raw.githubusercontent.com/curl/curl/master/docs/cmdline-opts/_OPTIONS.md
+  (a short option's value "with or without a space between it and its
+  value"; a long option ending in `=` takes the text on its right, added
+  in 8.16.0),
+  https://raw.githubusercontent.com/curl/curl/master/src/tool_getparam.c
+  (long options are looked up by exact name with bsearch; the `no-` and
+  `expand-` prefixes),
+  https://raw.githubusercontent.com/curl/curl/master/docs/cmdline-opts/proxy.md
+  ("Long: proxy", "Short: x"),
+  https://raw.githubusercontent.com/curl/curl/master/docs/cmdline-opts/config.md
+  (the default config file under `CURL_HOME`, `XDG_CONFIG_HOME` or
+  `HOME`, and on Windows `USERPROFILE` and `APPDATA`),
+  https://raw.githubusercontent.com/curl/curl/master/docs/cmdline-opts/_ENVIRONMENT.md
+  (`[url-protocol]_PROXY`, `ALL_PROXY`, `NO_PROXY`),
+  https://raw.githubusercontent.com/curl/curl/master/docs/URL-SYNTAX.md
+  ("curl allows one, two or three slashes after the colon"; on Windows a
+  `file://` URL "*might* be converted into a network access" over SMB),
+  https://raw.githubusercontent.com/curl/curl/master/docs/cmdline-opts/_GLOBBING.md
+  (lists within braces) and
+  https://raw.githubusercontent.com/curl/curl/master/lib/urlapi.c
+  (hosts are percent-decoded; `ipv4_normalize` reads numeric forms such
+  as `16843009`). Cited in: `agent-harness-safety`
+  (references/pre-tool-guard.md). Status: **verified** — each file opened
+  on 6 December 2026 and the lines above found there.
+- **GNU Wget manual, Wget source and glibc getopt** —
+  https://www.gnu.org/software/wget/manual/wget.html ("Since Wget uses
+  GNU getopt to process command-line arguments, every option has a long
+  form along with the short one"; `--config`, `-e`, `WGETRC`, the proxy
+  variables; wgetrc "commands are case-, underscore- and
+  minus-insensitive"),
+  https://raw.githubusercontent.com/mirror/wget/master/src/main.c (the
+  options `print_help` shows with a value) and
+  https://sourceware.org/glibc/manual/latest/html_node/Getopt-Long-Options.html
+  ("The option name may be abbreviated as long as the abbreviation is
+  unique"). The source for how the pre-tool guard reads wget options and
+  prefixes. Cited in: `agent-harness-safety`
+  (references/pre-tool-guard.md). Status: **verified** — each page opened
+  on 6 December 2026 and the lines above found there.
+- **Microsoft PowerShell and Windows commands documentation** — how
+  PowerShell and cmd read the text the pre-tool guard judges, and the
+  Windows downloaders it checks. PowerShell (pages open at version 7.6):
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_quoting_rules
+  (smart quotes are read "as normal quotation marks"),
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_special_characters
+  ("Escape sequences are only interpreted when contained in double-quoted
+  (`"`) strings"),
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_assignment_operators
+  (compound and chained assignment),
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/start-process
+  (the aliases `saps` and `start`; `-ArgumentList` elements joined
+  "separated by a single space"),
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/invoke-webrequest
+  and
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/invoke-restmethod
+  (the parameters that take a value, and their aliases),
+  https://learn.microsoft.com/en-us/powershell/scripting/learn/shell/using-aliases
+  (the "Compatibility aliases in Windows" table for `Copy-Item`,
+  `Move-Item`, `Remove-Item`, `Rename-Item` and `New-Item`) and
+  https://learn.microsoft.com/en-us/powershell/module/bitstransfer/start-bitstransfer
+  (`-Source` at position 0, `-Destination` at position 1, `-ProxyList`,
+  `-NotifyCmdLine`). Windows commands:
+  https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd
+  (`/c` "Carries out the command specified by <string> and then exits";
+  the characters that need quotes),
+  https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/rename
+  ("This command is the same as the ren command"),
+  https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/bitsadmin-transfer
+  (remote and local file name pairs after the job name) and
+  https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil
+  (`-URLCache`). Cited in: `agent-harness-safety`
+  (references/pre-tool-guard.md). Status: **verified** — each page opened
+  on 6 December 2026 and the lines above found there.
 
 ## Public repositories
 
@@ -613,11 +1141,13 @@ the method, not the numbers.
   questions for the lenient match and 75 for the strict match (0.920 vs
   0.867); citation b of 14 and c of 5 on 120 questions. Both comparisons
   ran on subsets of the 1782-question set, not the full set.
-  Cited in: `rag-quality`, `evals-and-testing`. Status: measured in the
+  Cited in: `rag-quality` (references/worked-example.md),
+  `evals-and-testing` (references/worked-example.md). Status: measured in the
   author's own project; the numbers are the example, not a target.
 - **SovereignFin-3M, AegisMed-4M, folio-ocr, section-team** — the author's
-  projects the skills are grounded in. Cited in: README, and across the
-  skills as worked examples. Status: the author's own work.
+  projects the skills are grounded in. Cited in: README, and in the skills'
+  references/worked-example.md files, labelled example from one project.
+  Status: the author's own work.
 
 - **Claude Code hooks reference** — Anthropic, code.claude.com/docs/en/hooks.md. The source for the `PreToolUse` stdin JSON shape (`hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`, `session_id`, `transcript_path`, `cwd`, `permission_mode`), the Bash `tool_input.command` and file-tool `tool_input.file_path` fields, the `"*"` matcher, the `onFailure: "block"` setting, and the exit-code rules (2 blocks with stderr as the reason, 0 with no output means no decision). Cited in: `agent-harness-safety`. Status: **verified** — read from the official docs 2026-12-04.
 - **Gemini CLI hooks reference** — Google, github.com/google-gemini/gemini-cli, `docs/hooks/reference.md` (main branch). The source for the `BeforeTool` stdin JSON shape (`session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, plus `tool_name` and `tool_input`), the `run_shell_command` and `read_file` tool names, and the exit-code rules (2 blocks with stderr as the reason). The `run_shell_command` `command` field and the file-tool `file_path` field were checked against the Gemini CLI tools reference. Cited in: `agent-harness-safety`. Status: **verified** — read from the official repo docs 2026-12-04.

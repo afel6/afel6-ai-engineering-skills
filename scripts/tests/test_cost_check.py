@@ -38,8 +38,9 @@ GOOD_ROWS = [
 ]
 
 
-def run_cost(files, args=None):
-    """Create logs from {relative path: content}, run the check, return (code, out)."""
+def run_cost(files, args=None, with_stderr=False):
+    """Create logs from {relative path: content}, run the check, return
+    (code, out), or (code, out, err) with with_stderr."""
     with tempfile.TemporaryDirectory() as root:
         for rel, content in files.items():
             path = os.path.join(root, rel)
@@ -48,6 +49,8 @@ def run_cost(files, args=None):
                 f.write(content if isinstance(content, str) else json.dumps(content))
         cmd = [sys.executable, SCRIPT] + (args or [])
         proc = subprocess.run(cmd, capture_output=True, text=True, cwd=root)
+        if with_stderr:
+            return proc.returncode, proc.stdout, proc.stderr
         return proc.returncode, proc.stdout
 
 
@@ -96,6 +99,140 @@ class TestRowVerification(unittest.TestCase):
         for key in ("id", "severity", "file", "line", "message", "evidence", "remediation"):
             self.assertIn(key, finding)
         self.assertEqual(code, 1)
+
+    def test_row_value_that_is_not_a_finite_number_is_warned_and_skipped(self):
+        # 10**400 is read as an int that float() cannot hold; Infinity
+        # and NaN are what json reads for those literals.
+        fields = ("input_tokens", "output_tokens", "cached_input_tokens",
+                  "cache_write_tokens", "cost")
+        for field in fields:
+            for value in (10 ** 400, float("inf"), float("nan")):
+                with self.subTest(field=field, value=str(value)[:8]):
+                    rows = [dict(GOOD_ROWS[0]), dict(GOOD_ROWS[0], **{field: value})]
+                    code, out, err = run_cost({"costs.json": rows}, args=["costs.json"],
+                                              with_stderr=True)
+                    self.assertEqual(err, "")
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("COST-05", findings_of(out))
+                    self.assertNotIn("COST-01", findings_of(out))
+                    self.assertIn("row 2 cannot be verified: token or cost value "
+                                  "is not a finite number", out)
+                    self.assertIn("Checked 1 rows (1 skipped)", out)
+
+    def test_json_reports_a_row_value_too_large_for_a_float_as_skipped(self):
+        rows = [dict(GOOD_ROWS[0]), dict(GOOD_ROWS[0], input_tokens=10 ** 400)]
+        code, out, err = run_cost({"costs.json": rows}, args=["costs.json", "--json"],
+                                  with_stderr=True)
+        self.assertEqual(err, "")
+        self.assertEqual(code, 0, out)
+        data = json.loads(out)
+        self.assertEqual((data["rows_checked"], data["rows_skipped"]), (1, 1))
+        finding = [f for f in data["findings"] if f["id"] == "COST-05"][0]
+        self.assertIn("not a finite number", finding["message"])
+
+    def test_row_that_is_not_an_object_is_warned_and_skipped(self):
+        rows = [dict(GOOD_ROWS[0]), None, 5]
+        code, out, err = run_cost({"costs.json": rows}, args=["costs.json"],
+                                  with_stderr=True)
+        self.assertEqual(err, "")
+        self.assertEqual(code, 0, out)
+        self.assertIn("row 2 cannot be verified: row is not a JSON object", out)
+        self.assertIn("Checked 1 rows (2 skipped)", out)
+
+    def test_model_that_is_not_a_string_is_priced_as_hosted(self):
+        # 2,000 in / 500 out at the default hosted rates is 3.5.
+        rows = [dict(GOOD_ROWS[0], model=5), dict(GOOD_ROWS[0], model=True)]
+        code, out, err = run_cost({"costs.json": rows}, args=["costs.json"],
+                                  with_stderr=True)
+        self.assertEqual(err, "")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Checked 2 rows (0 skipped)", out)
+
+    def test_recomputation_too_large_for_a_float_fails_the_row(self):
+        # Finite prices whose product with the tokens passes the float
+        # range: the recomputation is inf, which no stated cost matches.
+        prices = '{"input_per_1k": 1e308, "output_per_1k": 1e308}'
+        code, out = run_cost({"costs.json": [dict(GOOD_ROWS[0], cost=1)]},
+                             args=["costs.json", "--prices", prices])
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+
+
+class TestLocalModelPricing(unittest.TestCase):
+    # A local model is not free by construction: 2,000 in / 500 out at
+    # 0.08 / 0.48 per 1k costs 0.16 + 0.24 = 0.40.
+    LOCAL_ROW = {"task": "qa", "model": "ollama-llama3", "input_tokens": 2000,
+                 "output_tokens": 500, "cached_input_tokens": 0, "cost": 0.4}
+    LOCAL_PRICES = '{"local_input_per_1k": 0.08, "local_output_per_1k": 0.48}'
+
+    def test_local_row_is_priced_at_the_local_rates(self):
+        code, out = run_cost({"costs.json": [self.LOCAL_ROW]},
+                             args=["costs.json", "--prices", self.LOCAL_PRICES])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-01", findings_of(out))
+        self.assertIn("local 0.08 / 0.48 per 1k", out)
+        self.assertNotIn("assumed free", out)
+
+    def test_local_rates_default_to_zero(self):
+        row = dict(self.LOCAL_ROW, cost=0.0)
+        code, out = run_cost({"costs.json": [row]}, args=["costs.json"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("local 0.0 / 0.0 per 1k (assumed free)", out)
+
+    def test_free_models_fragment_is_priced_at_the_local_rates(self):
+        # No local/ollama in the name: only --free-models makes it local.
+        row = dict(self.LOCAL_ROW, model="gpu-box-7b")
+        code, out = run_cost({"costs.json": [row]},
+                             args=["costs.json", "--free-models", "gpu-box",
+                                   "--prices", self.LOCAL_PRICES])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COST-01", findings_of(out))
+
+    def test_help_states_the_free_models_sentence(self):
+        code, out = run_cost({}, args=["--help"])
+        self.assertEqual(code, 0, out)
+        self.assertIn(
+            "comma-separated model name fragments treated as local models "
+            "(names containing local/ollama always are); they are priced at "
+            "local_input_per_1k / local_output_per_1k, default 0; pass your "
+            "amortised GPU rate in --prices", " ".join(out.split()))
+
+    def test_price_that_is_not_a_number_is_a_one_line_error(self):
+        for value in ("null", "[1]", '{"a": 1}', '"abc"'):
+            with self.subTest(value=value):
+                prices = '{"local_input_per_1k": %s}' % value
+                code, out, err = run_cost({}, args=["--prices", prices],
+                                          with_stderr=True)
+                self.assertEqual(code, 2, out + err)
+                self.assertEqual(
+                    err, "bad prices: local_input_per_1k must be a number\n")
+        code, out, err = run_cost({"prices.json": {"input_per_1k": None}},
+                                  args=["--prices-file", "prices.json"],
+                                  with_stderr=True)
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(err, "bad prices: input_per_1k must be a number\n")
+
+    def test_price_too_large_for_a_float_is_a_one_line_error(self):
+        # 401 digits: json reads it as an int, float() overflows on it.
+        prices = '{"input_per_1k": 1%s}' % ("0" * 400)
+        for files, args in (({}, ["--prices", prices]),
+                            ({"prices.json": prices}, ["--prices-file", "prices.json"])):
+            with self.subTest(option=args[0]):
+                code, out, err = run_cost(files, args=args, with_stderr=True)
+                self.assertEqual(code, 2, out + err)
+                self.assertEqual(err, "bad prices: input_per_1k must be a number\n")
+
+    def test_price_that_is_not_finite_is_a_one_line_error(self):
+        # json reads 1e400 as inf; Infinity, -Infinity and NaN are its
+        # literals for the others; "inf" and "nan" are numeric strings.
+        for value in ("1e400", "Infinity", "-Infinity", "NaN", '"inf"', '"nan"'):
+            prices = '{"input_per_1k": %s, "output_per_1k": 3}' % value
+            for files, args in (({}, ["--prices", prices]),
+                                ({"prices.json": prices}, ["--prices-file", "prices.json"])):
+                with self.subTest(value=value, option=args[0]):
+                    code, out, err = run_cost(files, args=args, with_stderr=True)
+                    self.assertEqual(code, 2, out + err)
+                    self.assertEqual(err, "bad prices: input_per_1k must be a number\n")
 
 
 class TestCompletionSplit(unittest.TestCase):
@@ -152,23 +289,25 @@ class TestCompletionSplit(unittest.TestCase):
 
 
 class TestSelfTest(unittest.TestCase):
-    def test_self_test_asserts_1680(self):
-        # The worked example used to assert 1,950. That figure was
-        # wrong: it removed only the output cost of the 30% of calls
-        # moved to a free local model and kept charging their input.
-        # A moved call costs nothing at all, so the correct total is
-        # 3,500 -> 2,700 -> 1,890 -> 1,680 (630 input + 1,050 output).
+    def test_self_test_worked_example_totals(self):
+        # The worked example: cache reads cost 0.1x the input price and
+        # cache writes 1.25x. Each call has a 1,000-token shared prefix
+        # (half of its 2,000 input tokens); 800 of 1,000 calls read it
+        # and the 200 that miss each write it once. Cached input is
+        # 1,000 uncached + 80 reads + 250 writes = 1,330, plus 1,500
+        # output = 2,830. Routing 70% of calls to the hosted model
+        # leaves 931 input + 1,050 output = 1,981. Filtering cuts the
+        # input by 25% (698.25) and keeps 1,050 output = 1,748.25.
         code, out = run_cost({}, args=["--self-test"])
         self.assertEqual(code, 0, out)
-        self.assertIn("1680.0", out)
-        self.assertIn("after_filtering: computed 1680.0, expected 1680.0", out)
-        self.assertIn("Cost per completed task: 3.50 before -> 1.68 after", out)
-        self.assertNotIn("1950.0", out)
+        self.assertIn("after_filtering: computed 1748.25, expected 1748.25", out)
+        self.assertIn("Cost per completed task: 3.50 before -> 1.75 after", out)
+        self.assertNotIn("1680", out)
 
     def test_self_test_steps_are_all_present(self):
         code, out = run_cost({}, args=["--self-test"])
-        for step in ("baseline: computed 3500.0", "after_cache: computed 2700.0",
-                     "after_routing: computed 1890.0"):
+        for step in ("baseline: computed 3500.00", "after_cache: computed 2830.00",
+                     "after_routing: computed 1981.00"):
             self.assertIn(step, out)
 
 
@@ -480,6 +619,27 @@ class TestSavingsLogVerification(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("2 row(s) could not be verified", out)
         self.assertIn("after.json", out)
+
+    def test_row_value_too_large_for_a_float_withholds_the_verdict(self):
+        after = [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 2.5}
+            for _ in range(9)
+        ] + [
+            {"task": "summarise", "model": "hosted-big", "input_tokens": 2000,
+             "output_tokens": 500, "cached_input_tokens": 1000, "cost": 10 ** 400}
+        ]
+        code, out, err = run_cost(
+            {"before.json": self.BEFORE, "after.json": after},
+            args=["--before", "before.json", "--after", "after.json", "--method", "cache"],
+            with_stderr=True,
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-05", findings_of(out))
+        self.assertIn("COST-04", findings_of(out))
+        self.assertIn("incomplete coverage", out)
+        self.assertNotIn("Savings: before", out)
 
 
 class TestCompletedValidation(unittest.TestCase):

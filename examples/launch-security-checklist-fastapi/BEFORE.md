@@ -12,7 +12,7 @@ fixed or waived in writing.
 | # | Flaw in `app_before.py` | Checklist item it breaks |
 | --- | --- | --- |
 | 1 | The API key is hardcoded in the source (`OPENAI_API_KEY = "sk-live-..."`) | Keep one list of every key and where it lives; run secret scanning on the repo. A key in source code is caught by scanning, and it is also visible to anyone who reads the repo. |
-| 2 | The app binds to `0.0.0.0`, so it answers on every network interface | Keys and network exposure: a service that answers everywhere is reachable by everyone. (See the `vibe-code-safety` skill for the localhost rule.) |
+| 2 | The app binds to `0.0.0.0`, so it answers on every network interface | Keys and network exposure: a service that answers everywhere is reachable by everyone. (See the "Before you build" section of the `vibecode-security` skill for the localhost rule.) |
 | 3 | Signup accepts any password, including `123` | Set a minimum password length and enforce it at signup. |
 | 4 | No email confirmation; any address works instantly | Confirm every new email address before the account can be used. |
 | 5 | `/ask` has no authentication at all | Limit every API key to your own domain or app ID, and do not let unauthenticated callers spend your key. |

@@ -65,12 +65,39 @@ K6_SUMMARY = json.dumps({
     "metrics": {
         "http_req_duration": {"values": {
             "avg": 210.0, "p(50)": 180.0, "p(99)": 950.0, "p(99.9)": 2100.0}},
-        "http_req_failed": {"values": {"rate": 0.000375, "fails": 45}},
+        "http_req_failed": {"values": {
+            "rate": 0.000375, "passes": 45, "fails": 119955}},
         "http_reqs": {"values": {"count": 120000, "rate": 200.0}},
     },
     "state": {"testRunDurationMs": 600000},
     "thresholds": {"p99_ms_max": 1000, "max_error_rate": 0.01},
 })
+
+
+def k6_summary(failed, legacy=False):
+    """A k6 summary of 1,000 requests; failed holds the http_req_failed
+    Rate's values. k6 counts a Rate's true values as passes and its
+    false values as fails, and http_req_failed is true for a failed
+    request, so passes is the error count. legacy=True writes the
+    --summary-export shape: each metric's values sit on the metric
+    itself, a Rate's rate is named value, and there is no state."""
+    metrics = {
+        "http_req_duration": {
+            "avg": 210.0, "p(50)": 180.0, "p(99)": 950.0, "p(99.9)": 2100.0},
+        "http_req_failed": dict(failed),
+        "http_reqs": {"count": 1000, "rate": 100.0},
+    }
+    if legacy:
+        rate_values = metrics["http_req_failed"]
+        if "rate" in rate_values:
+            rate_values["value"] = rate_values.pop("rate")
+        body = {"metrics": metrics}
+    else:
+        body = {"metrics": {name: {"values": values}
+                            for name, values in metrics.items()},
+                "state": {"testRunDurationMs": 10000}}
+    body["thresholds"] = {"p99_ms_max": 1000, "max_error_rate": 0.01}
+    return json.dumps(body)
 
 
 class TestPassingRun(unittest.TestCase):
@@ -178,6 +205,38 @@ class TestThresholdBreaches(unittest.TestCase):
     def test_p99_exactly_at_max_passes(self):
         code, out, _ = run_check(result(p99_ms=1000))
         self.assertEqual(code, 0, out)
+
+
+class TestK6RateMetric(unittest.TestCase):
+    def test_failed_requests_are_the_rate_passes(self):
+        code, out, _ = run_check(
+            k6_summary({"rate": 0.05, "passes": 50, "fails": 950}))
+        self.assertEqual(code, 1, out)
+        self.assertIn("LOAD-04", out)
+        self.assertIn("errors: 50 of 1000 requests", out)
+
+    def test_error_rate_comes_from_passes_when_rate_is_absent(self):
+        # 5 failed of 1,000 is 0.005, inside the 0.01 maximum; reading
+        # the 995 successful requests as errors would fail the run.
+        code, out, _ = run_check(k6_summary({"passes": 5, "fails": 995}))
+        self.assertEqual(code, 0, out)
+        self.assertIn("error rate 0.0050", out)
+
+    def test_fails_alone_is_not_an_error_count(self):
+        code, out, _ = run_check(k6_summary({"fails": 995}))
+        self.assertEqual(code, 1, out)
+        self.assertIn("LOAD-04", out)
+        self.assertIn("error count missing", out)
+
+    def test_summary_export_shape_is_read(self):
+        code, out, _ = run_check(
+            k6_summary({"rate": 0.05, "passes": 50, "fails": 950},
+                       legacy=True))
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("LOAD-01", out)
+        self.assertNotIn("LOAD-02", out)
+        self.assertIn("error rate 0.0500", out)
+        self.assertIn("errors: 50 of 1000 requests", out)
 
 
 class TestWarnings(unittest.TestCase):

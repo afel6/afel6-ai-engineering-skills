@@ -1,5 +1,0 @@
-name: "loop-engineering"
-title: "Loop Engineering"
-description: "Improve a harness with a self-grading loop: write the scoring set first, let a small editor propose edits, score each one, and keep only the winner."
-category: "Work and knowledge"
-include_in_prompt: true

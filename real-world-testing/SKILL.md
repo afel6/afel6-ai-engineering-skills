@@ -1,128 +1,70 @@
+---
+name: real-world-testing
+description: "Use when writing a pre-release manual QA pass for a mobile app or mobile-web checkout: incoming calls, app kill, low battery, dropped network, retried payments that must charge once, real-device runs, a per-platform pass/fail record. Optional add-on: generated-UI polish, de-slop and WCAG contrast checks. Not for automated browser suites (ecc:e2e-testing) or LLM evals (evals-and-testing)."
+---
+
 # Real World Testing
 
-Use this skill whenever the user tests an app before shipping it, in any project and any domain. The interruption list below comes from Ryan Naghib, and his video about vibe coding an app. His example is a shopping app called Closetloop, and a checkout for a vintage denim chore jacket priced at 64 dollars. The demo worked, and real life broke it. Test the app against real life, not against the demo.
+Run a pre-release QA pass that breaks a mobile app or mobile-web checkout the way real life does, then record pass or fail per platform.
 
-## Test the interruptions real life throws at a checkout
+## Payment safety
 
-- Interrupt a payment with an incoming call, and confirm the payment state survives the call.
+- Run every payment retry and double-charge check in the payment provider's test mode, with its test cards and test API keys. Never use live keys or a real card.
+- Check "charged once" in the provider's test dashboard. Example: Stripe test mode accepts the test card 4242 4242 4242 4242 (any future expiry, any CVC) and works only with test API keys. Check your provider's docs for its own test cards.
 
-- Cover the Pay button with an incoming text, and confirm the user can still reach the button and pay.
+## Interruptions to test on a checkout
 
-- Fail Face ID with no passcode option, and confirm the user can still complete the purchase another way.
+Confirm the stated result for each:
 
-- Swipe back by accident during signup, and confirm the signup data is kept instead of reset.
+- Incoming call during payment: the payment state survives.
+- Incoming text covers the Pay button: the user can still reach it and pay.
+- Face ID fails with no passcode option: the user can finish the purchase another way.
+- Accidental swipe back during signup: the signup data is kept.
+- Leave the app to copy a two-factor code: the code is still valid on return.
+- Switch apps and let the system kill the app: progress is restored on return.
+- Screen Time lock: the user sees a clear message, not a dead screen.
+- Bluetooth headphones die during audio: the audio does not blast out of the speaker.
+- Alarm interrupts a recording: the recording is kept.
+- Low Power Mode starts mid-task: the task still finishes.
+- Phone dies at 1 percent during a save: the save is complete or cleanly rolled back on restart.
+- Return after three days: the page still loads.
+- Interrupt a checkout, then retry the payment (test mode): the provider's test dashboard shows exactly one charge for the order. Two charges with a success screen is a fail. Check the idempotency key or the charge list, not the success screen.
 
-- Leave the app to copy a two factor code, and confirm the code is still valid on return.
+## Test on a real phone
 
-- Switch to another app and let the system kill the app, and confirm the progress is restored on return.
-
-- Lock the app with Screen Time, and confirm the user sees a clear message instead of a dead screen.
-
-- Let the AirPods die during audio playback, and confirm the audio does not blast out loud in a quiet place.
-
-- Interrupt a recording with an alarm, and confirm the recording is kept instead of lost.
-
-- Activate Low Power Mode during a task, and confirm the task still finishes.
-
-- Let the phone die at 1 percent during a save, and confirm the save is either complete or cleanly rolled back on restart.
-
-- Return to the app three days later, and confirm the page still loads instead of showing a dead page.
-
-- Interrupt a checkout, then retry the payment, and confirm the payment provider's records show exactly one charge for the order. A retry that passes while two charges sit in the provider's records is a failure, not a pass — check the idempotency key or the provider's charge list, not just the success screen.
-
-## Test on a real phone, not only an emulator
-
-- This section applies only when the product ships on a phone. A web-only product skips it entirely and runs the web equivalents from the selection rules in the pre-release gate below.
+- Run the full flow on a real phone before shipping. Treat emulator-only results as untested.
+- Drive a real Android phone with an automated device-testing tool, so taps and flows run on real hardware.
+- Test on low battery, weak signal and low storage.
+- Connect real accessories (headphones, a watch) and disconnect them mid-use.
+- Restart the phone and confirm the app opens to a working state with no lost data.
+- This section applies only when the product ships as a phone app. Web-only products use the next section.
 
 ## Test a web app in a mobile browser
 
-- A web product used on phones still needs interruption coverage, even though it ships no phone app — a phone running a browser is a web platform, not a phone-app platform, so these cases run for web products too and are never skipped as phone checks.
-- Interrupt a save with an incoming call in the mobile browser, and confirm the save is either complete or cleanly rolled back on return, with no lost data.
-- Close the browser tab after payment submission — after the user has submitted the payment, not before — reopen it, and confirm the payment provider's records show exactly one charge for the order — the same one-charge rule as the phone checkout, checked in the provider's records, not on the success screen. Close it after submission on purpose: an interruption before submission can correctly yield zero charges, so a tab closed earlier proves nothing about the charge.
-- Drop the network on mobile data during a task, and confirm the task either completes when the connection returns or fails with a clear message and no lost or half-written data.
+A web product opened on a phone is a web platform. Run these cases for it; do not skip them as phone-app checks.
 
-- Run the full flow on a real phone before shipping, and treat emulator only results as untested.
+- Interrupt a save with an incoming call: the save is complete or cleanly rolled back, with no lost data.
+- Submit the payment (test mode), then close the tab, reopen it and check the provider's test dashboard: exactly one charge for the order. Close the tab after submission on purpose. Before submission zero charges can be correct, so an earlier close proves nothing.
+- Drop the network on mobile data during a task: the task completes when the connection returns, or fails with a clear message and no lost or half-written data.
 
-- Drive a real Android phone with an automated testing tool in the style of Google's Artemis open source tool, so taps and flows run on real hardware.
+## Run the pre-release gate
 
-- Test on low battery, weak signal and low storage, because those are the conditions real users meet.
+- Select the checks by supported platform and feature before you run, and write the selection beside the result.
+  - A web-only product skips the phone-app checks (Face ID, Screen Time, headphones) but still runs the mobile-browser section on phones.
+  - A product without payments skips every payment check. A product without accounts skips signup checks.
+  - Mark a check that does not apply "not applicable" with the reason. Never pass it by default.
+- Run the selected checks on their platforms (real phone for phone checks, browser for web checks) and record pass or fail for each.
+- Block the release when any check fails. Fix it, then run the list again, and confirm earlier passes still pass.
+- Ship only when every selected check passes. Record the device beside each result: phone model and system version, or browser and version.
 
-- Test with real accessories connected, such as headphones and a watch, and confirm the app behaves when they disconnect.
+## Generated-UI polish
 
-- Test after the phone restarts, and confirm the app opens to a working state with no lost data.
+Read references/ui-deslop.md when the QA pass also covers generated-UI polish.
 
-## Fix generated interface and code that feels cheap
+Scripted contrast and de-slop check (Needs Node.js, plus Playwright installed where the script can import it: `npm install --prefix "${CLAUDE_SKILL_DIR}" playwright`, then `npx playwright install chromium`. A plain `npm install playwright` in the project, as the script's own message suggests, is not found when the skill is installed outside the project, such as in ~/.claude/skills):
 
-- Replace every placeholder text with real copy before shipping, and search the build for placeholder words.
+```sh
+node "${CLAUDE_SKILL_DIR}/examples/real-world-testing/wcag-deslop-check.mjs" <page-url> [--json]
+```
 
-- Make spacing, type sizes and colours consistent across screens, and fix the screens that drift from the rest.
-
-- Rewrite generic copy in the voice of the product, and cut sentences that could belong to any app.
-
-- Add an error state for every action that can fail, and say what went wrong and what to do next.
-
-- Add an empty state for every list that can be empty, and say what the user can do there.
-
-- Add a loading state for every action that takes time, and never leave the user staring at a frozen screen.
-
-- Make every button do something visible, and remove or wire up every button that does nothing.
-
-## De-slop the interface: 20 checks that an AI built it
-
-The checklist below comes from Aidan Murphy's video about AI slop sites, built on "unslop" by Damir Sokolovsky. An AI-built site is recognisable by that combination, so check the interface against all twenty before shipping. His worked example is a fictional site, Squirrelify: the slop headline is "Supercharge Squirrel Watching With AI", and the fixed headline is "Know every squirrel in your yard by name" — specific, about one real thing, instead of hype about AI.
-
-- Kill the purple gradient.
-- Use no gradient text.
-- Lose the glow.
-- Delete the glossy blob.
-- Put no emoji in the navigation.
-- Drop the pill badge above the headline.
-- Say what the product actually does, in plain words.
-- Cut the hype words.
-- Stop centring everything.
-- Give the page one main button, not three.
-- Show no fake reviews.
-- Space everything on a 4-point grid.
-- Do not make every corner a pill.
-- Pick a font that is not Inter.
-- Ditch the stat banner.
-- Use no tiny all-caps labels.
-- Do not put an icon box in every card.
-- Make each card say something real.
-- Stop the bouncing animations.
-- Give the page one thing worth looking at — one bright moment.
-
-The twenty above are looks — an opinionated visual-quality rubric, not engineering requirements. The functional tests in this skill are the requirements; the twenty are taste, and taste is optional. AI-built interfaces also fail accessibility, and the same slop causes it — glowing blobs and low-contrast grey-on-grey text almost always fail WCAG contrast ratios.
-
-- Run a Lighthouse accessibility audit before shipping as a first pass, and fix the contrast failures it reports. The WCAG AA thresholds are 4.5:1 for normal text, 3:1 for large text, and 3:1 for non-text interface components and graphical objects — do not judge everything by 4.5:1.
-- Run the automated contrast and de-slop check in examples/real-world-testing/wcag-deslop-check.mjs against the page before shipping: it prints pass, fail or manual per check and exits non-zero on any failure, and the proof is the script output saved beside the run record, not a claim that the page was checked. The three taste checks stay manual — the script reports them as manual and never passes them by itself. The pure logic is unit-tested in wcag-deslop-check.test.mjs, which runs with no browser, and the fixtures fixture-slop.html and fixture-clean.html in the same directory prove the script fails a sloppy page and passes a clean one.
-- Check every grey-on-grey pair by hand: muted body text, placeholder text and secondary labels are where AI-generated interfaces fail contrast most.
-- Make sure every interactive element is reachable and usable by keyboard alone, and that focus is visible.
-- Lighthouse is a first pass, not proof of accessibility — automated checks cover only part of WCAG. Test with a screen reader and do a recorded manual review before you claim the interface is accessible.
-
-## Make copying detectable and provable
-
-- Keep dated records of the original work, so you can prove what came first.
-
-- Add small unique details to screens and copy that a copy would carry over.
-
-- Check suspected copies for those details before acting, and record what matches.
-
-- Collect screenshots and dates as evidence before contacting anyone about a copy.
-
-## Run the pre-release gate on the selected platforms
-
-- Select the checks by supported platform and feature before you run the list, and write the selection down beside the result. A web-only product skips the phone-app checks — no Face ID, no Screen Time, no AirPods — but a web product users open on phones still gets the incoming-call test, run in the mobile browser from the mobile-browser section above; a web product never used on phones skips it. A web-only product runs the web equivalents instead, such as a dropped connection during a save and a browser tab closed mid-checkout. A product without payments skips every payment check, including the interrupted-checkout charge check. A product without accounts skips the signup checks. A check that does not apply is marked not applicable with the reason, not passed by default.
-- Run the selected interruption list on the selected platforms — a real phone for the phone checks, a browser for the web checks — and record a pass or a fail for each check.
-
-- Block the release when any check fails, and fix the failure before running the list again.
-
-- Repeat the run after every fix, and confirm the fix did not break a check that passed before.
-
-- Ship only when every selected check passes on its platform, and record the device or browser beside the result — the phone model and system version for phone checks, the browser and version for web checks. A web-only product never has to pass a phone-app check, because the phone-app checks were never selected for it — the incoming-call test in a mobile browser is a web check, not a phone-app check.
-
-## Available connectors
-
-- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with your agent's custom-connector skill, or build a custom connector.
+It prints pass, fail or manual per check. Exit 0 = all automated checks passed, 1 = a check failed, 2 = page not loadable or Playwright missing. Exit 0 counts only when the per-check results were printed. No output at all means the check did not run: record it as not run, never as a pass. Save the output beside the run record.

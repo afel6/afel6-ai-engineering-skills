@@ -1,0 +1,12 @@
+# OpenAI Agents SDK
+
+- What it is: a lightweight Python-first toolkit, also available for JavaScript and TypeScript, described by OpenAI as a production-ready upgrade of Swarm, with a very small set of primitives: agents, meaning a model plus instructions plus tools, agents as tools and handoffs, and guardrails, plus built-in tracing, sessions, voice and realtime support and sandbox agents. An agent plus a runner manages turns, tools, guardrails, handoffs and sessions, and it uses the Responses API by default for OpenAI models.
+- Use it when you want the runtime to manage turns, tool execution, guardrails, handoffs or sessions, when the agent produces artifacts or works across multiple coordinated steps, or when you need a real workspace or resumable execution through sandbox agents.
+- Do not use it when you want to own the loop, tool dispatch and state yourself, or when your workflow is short-lived and mainly about returning the model's response: the docs say to use the Responses API directly instead. Do not use it as the default if OpenAI is not your primary model provider, since other providers arrive through adapters rather than the default path.
+- Trade-off: you get very little to learn, Python-native orchestration, and built-in tracing, guardrails and sessions. You pay with OpenAI-centred defaults, per-call token billing on every loop turn, and less control over the loop than calling the Responses API yourself.
+- Failure modes, from the docs:
+  - Exceeding the maximum turn count raises a max-turns error. You see a run ending with an exception, no final output, and high token and request counts.
+  - Input guardrails run in parallel by default, so the agent may have already consumed tokens and executed tools before being cancelled when the tripwire fires. You see side-effecting tool calls and cost despite a blocked request. Blocking mode avoids this, so set it when a guardrail protects a side effect.
+  - The default behaviour on an unknown tool name raises a model-behaviour error. You see a hard run failure instead of a recoverable retry, unless you set the tool-not-found behaviour to return the error to the model.
+  - A Responses websocket connection is limited to 60 minutes, and after a reconnect some flows cannot recover an uncached previous response id. You see resumed runs failing or restarting with full context rebuilt.
+- Check the docs for the current version and its dependency range before installing.

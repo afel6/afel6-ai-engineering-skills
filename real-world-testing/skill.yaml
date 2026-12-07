@@ -1,5 +1,5 @@
 name: "real-world-testing"
 title: "Real World Testing"
-description: "Test an app the way real life breaks it: interruptions, real phones, cheap generated interface and copy detection, with a pre-release run that must pass."
+description: "Use when writing a pre-release manual QA pass for a mobile app or mobile-web checkout: incoming calls, app kill, low battery, dropped network, retried payments that must charge once, real-device runs, a per-platform pass/fail record. Optional add-on: generated-UI polish, de-slop and WCAG contrast checks. Not for automated browser suites (ecc:e2e-testing) or LLM evals (evals-and-testing)."
 category: "Work and knowledge"
 include_in_prompt: true

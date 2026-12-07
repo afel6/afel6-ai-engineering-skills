@@ -10,12 +10,15 @@ not claim: it audits presence, not quality.
 """
 
 import importlib.util
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "harness-audit.py")
 SCRIPT = os.path.normpath(SCRIPT)
@@ -53,6 +56,10 @@ DENY_WRITE_PROD_SETTINGS = json.dumps({
     "hooks": {"deny-write-prod": [{"matcher": "Bash", "hooks": [
         {"type": "command", "command": ".claude/hooks/deny.sh"}]}]},
 })
+
+
+WIN_SPACE_COMMAND = (r'python "C:\Users\My Name\.claude\skills'
+                     r'\agent-harness-safety\scripts\pre-tool-guard.py"')
 
 
 def run_audit(files, args=None):
@@ -360,6 +367,29 @@ class TestHookEvidence(unittest.TestCase):
         self.assertIsNone(harness._command_hook_name("python3"))
         self.assertIsNone(harness._command_hook_name(""))
 
+    def test_command_hook_name_quoted_paths(self):
+        for command in (
+            'python "${CLAUDE_PROJECT_DIR}/.claude/hooks/pre-tool-guard.py"',
+            WIN_SPACE_COMMAND,
+            'python "$HOME/.claude/skills/agent-harness-safety/scripts/pre-tool-guard.py"',
+        ):
+            self.assertEqual(harness._command_hook_name(command),
+                             "pre-tool-guard", command)
+
+    def test_windows_path_with_space_hook_credited(self):
+        files = dict(COMPLETE)
+        files[".claude/settings.json"] = json.dumps({
+            "permissions": {"allow": ["Read"]},
+            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{
+                "type": "command", "onFailure": "block",
+                "command": WIN_SPACE_COMMAND}]}]},
+        })
+        files[".claude/hooks.log"] = json.dumps({
+            "hook_id": "pre-tool-guard", "hook_event_name": "PreToolUse",
+            "decision": "denied", "rule": "rm-recursive-force"}) + "\n"
+        code, out = run_audit(files)
+        self.assertEqual(findings_of(out).get("HAR-08"), "PRESENT", out)
+
     def test_empty_hooks_key_is_not_registration(self):
         # "hooks": {} registers nothing.
         files = dict(COMPLETE)
@@ -541,6 +571,106 @@ class TestOutput(unittest.TestCase):
     def test_footer_says_presence_not_quality(self):
         code, out = run_audit(COMPLETE)
         self.assertIn("PRESENCE, not quality", out)
+
+
+class TestGitConfigIsolation(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_fsmonitor_in_audited_repo_is_not_run(self):
+        with tempfile.TemporaryDirectory() as root, \
+                tempfile.TemporaryDirectory() as aux:
+            marker = os.path.join(aux, "ran").replace("\\", "/")
+            hook = os.path.join(aux, "hook.py").replace("\\", "/")
+            with open(hook, "w") as f:
+                f.write("open(%r, 'w').close()\n" % marker)
+            with open(os.path.join(root, "SYSTEM_PROMPT.md"), "w") as f:
+                f.write("# Prompt\n")
+            git = ["git", "-C", root]
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t",
+                                  "commit", "-qm", "init"], check=True)
+            # git runs the value through sh, so single quotes work on
+            # Windows Git and on Linux
+            command = "'%s' '%s'" % (sys.executable.replace("\\", "/"), hook)
+            subprocess.run(git + ["config", "core.fsmonitor", command], check=True)
+            harness.audit(root)
+            self.assertFalse(os.path.exists(marker))
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_index_refresh_does_not_run_post_index_change_hook(self):
+        with tempfile.TemporaryDirectory() as root, \
+                tempfile.TemporaryDirectory() as aux:
+            marker = os.path.join(aux, "ran").replace("\\", "/")
+            prompt = os.path.join(root, "SYSTEM_PROMPT.md")
+            with open(prompt, "w") as f:
+                f.write("# Prompt\n")
+            git = ["git", "-C", root]
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t",
+                                  "commit", "-qm", "init"], check=True)
+            hook = os.path.join(root, ".git", "hooks", "post-index-change")
+            with open(hook, "w", newline="\n") as f:
+                f.write("#!/bin/sh\n: > '%s'\n" % marker)
+            os.chmod(hook, 0o755)
+            # stale stat data, same content: status has to refresh the index
+            stat = os.stat(prompt)
+            os.utime(prompt, (stat.st_atime, stat.st_mtime - 100))
+            harness.audit(root)
+            self.assertFalse(os.path.exists(marker))
+
+
+class TestOsErrors(unittest.TestCase):
+    def test_read_text_missing_file_is_none(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(harness.read_text(os.path.join(root, "nope.md")))
+
+    def test_read_text_directory_is_none(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(harness.read_text(root))
+
+    def test_capped_read_missing_file_is_empty(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(harness._read_text_capped(os.path.join(root, "nope.log")), "")
+
+    def test_capped_read_directory_is_empty(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(harness._read_text_capped(root), "")
+
+    def test_read_permission_error_on_file_propagates(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "run.log")
+            with open(path, "w") as f:
+                f.write("x")
+            err = PermissionError(13, "Permission denied", "run.log")
+            for read in (harness.read_text, harness._read_text_capped):
+                with self.subTest(read=read.__name__), \
+                        mock.patch("builtins.open", side_effect=err):
+                    with self.assertRaises(PermissionError):
+                        read(path)
+
+    def test_read_json_missing_file_is_none(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(harness.read_json(os.path.join(root, "settings.json")))
+
+    def test_read_json_deeply_nested_is_invalid(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "settings.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("[" * 100000 + "]" * 100000)
+            self.assertIs(harness.read_json(path), False)
+
+    def test_main_reports_os_error_in_one_line(self):
+        with tempfile.TemporaryDirectory() as root:
+            err = PermissionError(13, "Permission denied", "CLAUDE.md")
+            buf = io.StringIO()
+            with mock.patch.object(harness, "audit", side_effect=err), \
+                    mock.patch("sys.stderr", buf):
+                code = harness.main([root])
+            self.assertEqual(code, 2)
+            self.assertEqual(len(buf.getvalue().strip().splitlines()), 1)
+            self.assertIn("Permission denied", buf.getvalue())
+            self.assertNotIn("Traceback", buf.getvalue())
 
 
 if __name__ == "__main__":

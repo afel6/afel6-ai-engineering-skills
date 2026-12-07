@@ -1,0 +1,5 @@
+name: "agent-harness-audit"
+title: "Agent Harness Audit"
+description: "Use when auditing how an AI coding agent is set up or built: Claude Code config (CLAUDE.md, rules, skills, commands, subagents, MCP, settings, hooks proven to fire) or your own harness's loop, tools, context, orchestration, safety and extensions, scored minimal/adequate/maximal, plus per-model harness profiles. Not for writing deny hooks (agent-harness-safety) or Claude API settings (claude-api)."
+category: "Work and knowledge"
+include_in_prompt: true

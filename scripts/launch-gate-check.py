@@ -93,9 +93,12 @@ ITEMS = {
     "privacy-policy": None,
     "data-collection-statement": None,
     "payment-fraud-checks": "payments",
-    "proof-of-authorship": None,
-    "dated-records": None,
-    "monitor-clones": None,
+    "login-rate-limit": None,
+    "dependency-audit": None,
+    "least-access": None,
+    "encryption-at-rest": None,
+    "backup-restore-test": None,
+    "security-headers": None,
 }
 
 STATUSES = ("passed", "waived", "inapplicable")

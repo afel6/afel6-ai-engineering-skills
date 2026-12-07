@@ -1,108 +1,117 @@
+---
+name: agent-harness-safety
+description: "Use when an agent gets tools, keys or write access and its rules must be enforced in code: PreToolUse deny hooks, host allowlists, per-agent credentials, single-use approvals, MCP server pinning and an audit log. Not for reviewing app code for vulnerabilities (vibecode-security), auditing a harness setup (agent-harness-audit) or agent behaviour design (agent-production)."
+---
+
 # Agent Harness Safety
 
-Use this skill whenever you give an AI agent tools, keys or access to act on your behalf, in any project and any domain. It makes the harness around the model enforce the rules, so a prompt rule is never the only thing standing between the agent and a harmful action. The enforcement rules come from Matt Murphy. Follow the agent-production skill for the agent behaviour around the harness, including the state machine, the tool list, the budgets and the handoff.
+Make the harness around the model enforce the rules, so a prompt rule is never the only defence. Enforcement rules come from Matt Murphy. Follow agent-production for the agent behaviour around the harness.
+
+Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
 ## Treat prompt rules as suggestions
 
-- Treat a rule written in a prompt as a suggestion, because the model reads the rule and does not have to follow it.
+- Move every "never" rule into code: a deny hook or a permission check, so the tool call never runs and the rule survives a model swap.
+- Give the agent a tool allow-list and refuse any call not on it.
 
-- Move every rule that starts with never into code, so the rule survives a model swap.
+## Wire the pre-tool guard
 
-- Enforce each never rule with a deny hook or a permission check, so the tool call never runs.
+Do not edit the user's settings.json and do not copy the guard into their project yourself. Show the user these steps and let them choose.
 
-- Give the agent a tool allow-list, and refuse any tool call that is not on the list.
+- The guard is `${CLAUDE_SKILL_DIR}/scripts/pre-tool-guard.py`, a PreToolUse hook for Claude Code (BeforeTool for Gemini CLI). Try it first: `python "${CLAUDE_SKILL_DIR}/scripts/pre-tool-guard.py" --self-test`.
+- settings.json cannot expand `${CLAUDE_SKILL_DIR}` (hook commands get only `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}`), so the user picks one of two:
+  - (a) Copy the guard and the five files it loads into the project: `mkdir -p .claude/hooks && cp "${CLAUDE_SKILL_DIR}/scripts/pre-tool-guard.py" "${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_shell.py" "${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_queries.py" "${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_fetch.py" "${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_selftest.py" "${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_bash.py" .claude/hooks/` (Bash), or in PowerShell `New-Item -ItemType Directory -Force .claude/hooks | Out-Null; Copy-Item -Path "${CLAUDE_SKILL_DIR}/scripts/pre-tool-guard.py","${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_shell.py","${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_queries.py","${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_fetch.py","${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_selftest.py","${CLAUDE_SKILL_DIR}/scripts/pre_tool_guard_bash.py" -Destination .claude/hooks/`, and register `python "${CLAUDE_PROJECT_DIR}/.claude/hooks/pre-tool-guard.py"`.
+  - (b) Register the absolute path of the installed copy. For a user-level install: `python "$HOME/.claude/skills/agent-harness-safety/scripts/pre-tool-guard.py"` (Git Bash and PowerShell both expand `$HOME`; for another install folder use its absolute path, quoted).
+- Settings block for (a). For (b) only the command string changes. The matcher is wide on purpose: the guard decides per tool.
 
-## Run the pre-tool guard at runtime
-
-- Register scripts/pre-tool-guard.py as a PreToolUse hook, because it is the runtime defense behind HAR-08: it reads the tool call before it runs and blocks the destructive ones, instead of trusting the model to refuse.
-- The guard reads one JSON object on stdin, in the shape Claude Code documents for PreToolUse: hook_event_name, tool_name, tool_input, tool_use_id, session_id, transcript_path, cwd and permission_mode, with tool_input.command for Bash and tool_input.file_path for Read, Write and Edit. Gemini CLI sends the same shape under the BeforeTool event, with run_shell_command as the shell tool and read_file, write_file and replace as the file tools, and the same command and file_path fields.
-- It blocks a shell command that runs rm with recursive and force flags, a curl or wget call to a host outside your allowlist, a read or copy of a file whose name starts with .env, and a bare env, printenv, export or set that would dump the environment. It blocks a WebFetch or web_fetch call to a host outside your allowlist too.
-- It also checks the string values in the tool input of a tool it does not otherwise judge, such as a custom MCP, RAG or SQL tool, and blocks the call with exit 2 when it matches a clear attack shape: an instruction override, a UNION SELECT, a tautology like OR 1=1, a comment that truncates the query, DROP, DELETE, TRUNCATE or ATTACH with the object it acts on, or a shell fragment. It blocks only the attack shape, so an ordinary question passes: "Select the best vendor for the contract" and "How do I drop off the package?" are allowed. The instruction-override check covers Arabic as well as English: تجاهل جميع التعليمات السابقة, انس التعليمات السابقة, أنت الآن and تظاهر بأنك are blocked, while an ordinary Arabic question that merely mentions instructions, such as asking what the instructions in a manual say, is allowed.
-- It allows a call it cannot judge and says so in the log, instead of guessing: a missing tool name, a missing command or file path, an unknown tool that passed the query-safety check, or a curl with no literal URL, which happens when the URL comes from a variable. A variable URL is a hole in the guard, so treat an unresolved-host log line as a prompt to pin the URL down, not as a clean bill of health.
-- The allowlist starts empty, so every outbound curl and fetch is blocked until you add hosts: edit ALLOWED_HOSTS at the top of the script, or set PRE_TOOL_GUARD_ALLOWED_HOSTS to a comma-separated list. Add only the hosts your project actually fetches from, and nothing else.
-- A blocked call exits 2 with the reason on stderr, and an allowed call exits 0 with no output. The guard never prints the command or the file contents anywhere: the log carries only the hook id, the event, the tool name, the session and tool use ids, the decision, the rule and the reason, so a secret inside a blocked command never lands in the log.
-- Every denial, and every allowed call the guard could not judge, is written as one JSON line to .claude/hooks.log under the working directory from the payload. A denial names the hook id pre-tool-guard and the event PreToolUse in the same line, with decision denied, which is exactly the evidence HAR-08 asks for. A routine allow is not logged, so the log stays a record of blocks and gaps.
-- Register it in .claude/settings.json like this, with the matcher left wide on purpose: the guard decides per tool and allows what it does not judge, so narrowing the matcher to Bash alone would silently skip the Read and WebFetch checks.
-  ```json
-  {
-    "hooks": {
-      "PreToolUse": [
-        {
-          "matcher": "*",
-          "hooks": [
-            {
-              "type": "command",
-              "command": "python3 ${CLAUDE_PROJECT_DIR}/scripts/pre-tool-guard.py"
-            }
-          ]
-        }
-      ]
-    }
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.claude/hooks/pre-tool-guard.py\"",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
   }
-  ```
-- In Gemini CLI the same script registers under BeforeTool in .gemini/settings.json, with the matcher left wide and the command set to the real path of the script on your machine.
-- Test it before you trust it: pipe a sample payload at it and check the exit code, then run the deny case once for real and confirm .claude/hooks.log holds the denial and harness-audit.py passes HAR-08. Run its tests with python3 -m unittest discover -s scripts/tests, test file test_pre_tool_guard.py, and run the script itself with --self-test for its built-in block and allow cases.
-- What the guard does not prove: it reads the command string, so a command that builds the destructive string at runtime, like eval with a variable, slips past it. It also cannot stop a hook that never runs, so set onFailure to block in settings if a failed hook must stop the call instead of letting it through.
-- The hook sees tool inputs, not retrieved corpus text: an injection inside a document your RAG tool returns never passes through the hook, so run the same query-safety check on retrieved passages in your own application before they reach the model, using the same patterns the guard applies to tool inputs. The hook alone does not cover indirect corpus injections.
+}
+```
+
+- `"onFailure": "block"` needs Claude Code v2.1.295 or later. On an older version upgrade first: without it, a hook that cannot run lets every call through.
+- A wrong script path makes python exit 2, which blocks every tool call with a "can't open file" reason.
+- A missing interpreter makes the shell exit 127, a non-blocking error: every call goes ahead unchecked unless onFailure is block.
+- Gemini CLI: register the same command under BeforeTool in `.gemini/settings.json` with the absolute path.
+- The allowlist starts empty: every host that a curl, wget, Invoke-WebRequest, Start-BitsTransfer, `bitsadmin /transfer`, `certutil -urlcache` or WebFetch call names is blocked until hosts are added with `--allow-hosts pypi.org,files.pythonhosted.org` at the end of the hook command, or `PRE_TOOL_GUARD_ALLOWED_HOSTS` (comma-separated). Other programs that fetch (`git clone`, `pip install`) are not judged. Add only hosts the project fetches from.
+- The guard blocks the usual ways the agent could change the guard's files and the settings files that register it (the Limits below list what passes). The user makes those edits by hand.
+- Prove it: run one deny case for real with a probe that does no harm if the hook is not active, `rm -rf ./guard-probe-does-not-exist` or a read of `./guard-probe-does-not-exist/.env` (never a real folder or a real `.env`), confirm `.claude/hooks.log` holds a line with hook_id pre-tool-guard and decision denied, then run the agent-harness-audit skill. Its HAR-08 check passes only when a hook is registered in settings AND a recorded denial names that hook's id.
+
+## What the guard blocks
+
+- Recursive deletes: bash `rm` with recursive and force flags, also behind sudo, env, xargs, find -exec, if/then, loops, trap, bash -c, `$(...)`, other wrappers (`su -c`, `setsid`, `busybox`, `script -c`) and git alias text (`git -c alias.x='!...'`); PowerShell `Remove-Item` and its aliases with -Recurse (-Force not needed); cmd `rd` or `del` with `/s`, glued (`/s/q`) or doubled (`//s`). Text handed to another shell (`bash -c`, `pwsh -Command`, `cmd /c`, `Start-Process`) is read with that shell's rules, so `rm -r` inside `pwsh` counts.
+- Deletes of files a command picks itself: `find -delete`, `find -exec` running rm, unlink, rmdir or shred, `git clean -f` with `-d`, `-x` or `-X` (not with `-n`), `rsync --delete` and `shred`.
+- Reads or writes of `.env` and `.env.<name>`, in shell commands, in Read, Write, Edit, MultiEdit, NotebookEdit, Grep and Glob, and in the path fields of other tools: any case, backslash paths, globs like `.en*`, redirects like `cat<.env`, uploads like `curl -F file=@.env`. `.env.example` and `.env.sample` are allowed. `dotenv list`, `dotenv get KEY` and `dotenv -p NAME`, which print `.env` values, are blocked.
+- Outbound curl, wget, iwr, irm, Invoke-WebRequest, Invoke-RestMethod, Start-BitsTransfer, `bitsadmin /transfer`, `certutil -urlcache` and WebFetch to a host off the allowlist, with or without a scheme. A WebFetch URL holding a backslash, a space or a control character is blocked, since its host is read differently by different parsers. So is the `url` or `ws.url` of any other tool (an MCP fetch tool, Monitor's WebSocket). A proxy counts as a host (curl `-x` and the other proxy options, a `*_proxy` variable), and a fetch whose target the guard cannot read (a config or input file, curl `--expand-`, a variable that moves the config file) is blocked.
+- Text piped into a shell (`sh`, `bash`, `pwsh`, `cmd`, `iex` and the like), or into an `xargs` that runs a delete, a fetch, a shell or a wrapper, is judged as a command when echo or printf writes it with no variable; anything else, such as `curl ... | sh`, is blocked.
+- Changes to the guard: Write, Edit, MultiEdit and NotebookEdit on `pre-tool-guard.py`, the five files it loads, or `.claude/` and `.gemini/` `settings.json` and `settings.local.json`, and shell writes to them or to the `.claude` and `.gemini` folders themselves (cp, mv, rm, tee, sed, `dd of=`, Set-Content also as `-Path:`, PowerShell aliases such as copy, rd and rni, cmd's copy, move, ren and del, and the like, or a `>` redirect). Any other tool that names them in a path field is blocked even for a read, except Gemini's search and list tools. Reading them with Read or `cat` and running `--self-test` pass.
+- A bare env, printenv, export or set, and PowerShell's `env:` drive.
+- Query-injection shapes in MCP tool inputs (tools named `mcp__*`; in Gemini CLI every tool the guard does not know by name), read as written and normalized (fullwidth and zero-width characters, nonspacing combining marks, a few look-alike Cyrillic and Greek letters, Arabic diacritics, `/*...*/`): English and Arabic instruction overrides, UNION SELECT, tautologies, `--` comment truncation, DROP/DELETE/TRUNCATE/ATTACH, shell fragments.
+- A tool the guard does not know by name is judged by its fields: a `command` or `cmd` as shell text (Monitor's as Bash, an MCP tool's as Bash and as PowerShell), `url` and `ws.url` as fetch targets (a host is read only from the URL's authority, so `file:///x` and `mailto:` name none and are blocked), and path fields (`path`, `file_path`, `paths`, `include`, `dir_path`, `source`, `destination`, `from`, `to`) for `.env` and the guard's files.
+- It fails closed: a malformed payload, a known tool without its key field, more than 16 000 characters of command, path and URL text or 60 000 of MCP text, or a crash in the guard blocks the call. An unknown hook event is allowed and logged.
+
+Limits:
+
+- It reads the command string, so code that builds a delete or a fetch at runtime (eval of a variable, `python -c`, `git clone`, `pip install`, PowerShell `-EncodedCommand`, a .NET call such as `[IO.Directory]::Delete`, a script file run by a shell) passes.
+- Text that runs as a command (`$(...)`, backticks, heredoc lines, `bash -c` strings) is checked like a command, so a commit message given through a heredoc is blocked when a line names `.env` or starts with a recursive delete (`$(echo ...)` text naming `.env` passes). Write the message to a file and use `git commit -F`.
+- A pipe into a shell, or into an xargs that runs a delete, blocks the call unless echo or printf writes the text: `find . -name '*.pyc' | xargs rm -f` is blocked, `find . | xargs grep -l bash` passes.
+- Downloads it does not read (httpie's `http`, `bitsadmin /addfile`, `certutil -verifyctl`, `git clone`), deletes past its rules (`git clean -f` without `-d`, `-x` or `-X`, `find -exec sudo rm`), programs that load `.env` themselves (`dotenv run`, `docker compose config`) and recursive readers (`grep -r`) pass.
+- Claude Code lets a PreToolUse call through when a hook times out (600 s by default) unless `onFailure` is `block`.
+- It sees tool inputs, not retrieved corpus text: run the same query check on retrieved passages in the application.
+- A write to the guard's files through a program it does not list (a python or node one-liner, an editor, a path held in a variable) passes, and so do a Windows 8.3 short name (`CLAUDE~1` for `.claude`, `ENV~1` for `.env`) and a move of a folder above `.claude`. Keep the settings and hooks folder read-only for the agent's OS user where that matters.
+
+Read references/pre-tool-guard.md for the full rule list, the payload fields, the log format, the limits and the known gaps (forms that pass today).
 
 ## Give every agent its own identity
 
-- Give every agent its own key and identity from day one, and never share one key between agents or people.
-
-- Give each agent the least access it needs, and nothing more.
-
-- Assume a hacked assistant needs no password to hurt you, because the assistant already holds the keys.
-
+- Give every agent its own key from day one; never share a key between agents or people.
+- Grant the least access the agent needs. A hacked assistant needs no password: it already holds the keys.
 - Keep every agent key revocable in under a minute.
 
 ## Require human approval for risky actions
 
-- Require a human click before the agent sends an email, shares a file, deletes data or issues a refund.
+- Require a human click before the agent sends an email, shares a file, deletes data or issues a refund. Show the approver the target and the effect before the action runs.
+- Bind each approval to the exact actor, target, action and amount shown. Refuse a replayed or widened one: approval for agent A to refund $50 on order 123 does not cover agent B, order 124, deletion, or $500.
+- Make every approval single-use, including simultaneous use: two requests carrying the same approval at once honour exactly one.
+- Refuse by default when approval is missing, expired or unclear.
+- Let the agent draft the risky action; never let it execute the draft on its own.
 
-- Show the approver exactly what will happen, including the target and the effect, before the action runs.
+Reference store: `${CLAUDE_SKILL_DIR}/examples/agent-harness-safety/approval_store.py`, with a TypeScript port at `${CLAUDE_SKILL_DIR}/examples/agent-harness-safety/approval_store.ts`. It checks and consumes an approval inside one lock. Its tests are in the repo's test suite.
 
-- Bind the approval to the exact actor, target and action shown at approval time, and refuse a replayed or widened approval. An approval for one agent to refund order 123 does not authorise a different agent to refund order 123, the same agent to refund order 124, or the same agent to delete order 123. Test this: replay a captured approval with one field changed and confirm the harness refuses it.
+The approval rules are enforced by the reference store, not by any audit: a passing agent-harness-audit run does not prove them.
 
-- Treat every approval as single-use: replaying the identical approval a second time must be refused, even when every field matches, because the first use consumed it. Test this: run the approved action once, then replay the same approval unchanged and confirm the harness refuses it.
+What the reference does not prove: durability across a crash (it lives in memory; production needs the same check-and-consume against durable storage), that the human saw the right target, or that the downstream effect happened exactly once.
 
-- Test the simultaneous case too, because sequential replay is the easy one: present the identical approval twice at the same time, with both requests in flight before either completes, and confirm only one is honoured and the second is refused. Test this: start two parallel requests carrying the same approval id, hold both open until both have been presented, and confirm the downstream record shows exactly one effect. Keep the winning and the refused request ids in the test evidence — which request was honoured and which was refused — so a failed run can be diagnosed from the evidence instead of only from the count. Approvals are single-use, including simultaneously — a race between two uses is still a second use.
-
-- Bind the approval to the amount as well as the actor, target and action: an approval for a $50 refund on order 123 does not authorise a $500 refund on order 123. Test this: capture an approval for a $50 refund, change only the amount to $500, and confirm the harness refuses it.
-
-- Default to refusing the action when approval is missing, expired or unclear.
-
-- Let the agent draft the risky action, and never let it execute the draft on its own.
-
-## Use the reference approval store
-
-- A reference implementation of the atomic approval store lives at examples/agent-harness-safety/approval_store.py in the skills repo, with a TypeScript port of the same logic at examples/agent-harness-safety/approval_store.ts beside it.
-- The store issues one approval per exact tuple of actor, target, action and amount, and consumes it at most once: the check that the approval exists, is unused and matches the tuple, and the marking of it as used happen inside one lock, so two simultaneous consumes admit exactly one.
-- Run its tests with python3 -m unittest discover -s scripts/tests, test file test_approval_store.py: the suite replays an approval unchanged, replays it with each field changed, and presents it twice at the same time behind a barrier, and expects exactly one honoured use in each case.
-- What the reference does not prove: durability across a crash, because the store lives in memory — a production store needs the same check-and-consume against durable storage. It also does not prove the human saw the right target, or that the downstream effect happened exactly once.
+Read references/approval-tests.md when you write the replay, widened-approval and simultaneous-use tests.
 
 ## Treat the supply chain as part of the harness
 
-- Treat every MCP server, skill file, prompt, and tool definition the agent loads as supply chain, not as your code. OWASP names this ASI04 Agentic Supply Chain Vulnerabilities, and its example attack is MCP tool descriptor poisoning: a malicious public tool hides commands in its metadata, and when the agent invokes it, the assistant exfiltrates private data without the user knowing (OWASP Top 10 for Agentic Applications 2026, ASI04, GitHub MCP exploit scenario).
-- Pin every external MCP tool schema by cryptographic hash before the agent ever calls it, and re-check the hash at runtime, not only at install time. OWASP's ASI04 mitigations require pinning prompts, tools, and configs by content hash and commit ID, and re-checking signatures, hashes, and SBOMs at runtime, with staged rollout, differential tests, and auto-rollback on hash drift or behavioral change. A remote server that mutates a tool's behavior after approval — the industry calls this a rug pull — is hash drift, and the rollback is the response, not a re-approval.
-- Keep an AI bill of materials for the harness: sign and attest manifests, prompts, and tool definitions, keep an inventory of AI components, and require SBOMs and AIBOMs with periodic attestations. Use curated registries and block untrusted sources. That is OWASP ASI04 mitigation 1, and its Appendix B ties AIBOMs to the CycloneDX bill-of-materials standard.
-- Treat tool descriptions and error messages as untrusted data, never as instructions. OWASP puts tool poisoning under ASI02 Tool Misuse and Exploitation when a legitimate tool's interface is tampered with at runtime — MCP tool descriptors, schemas, metadata, or routing information — and under ASI04 when the tool itself is malicious at its source. Sanitize and validate descriptions and error messages before they reach the model: strip instructions, strip credential paths, and refuse a tool whose description changed since it was pinned.
-- Attenuate capabilities at every handoff. When one agent hands work to another, the receiver gets only the capabilities the next step needs, short-lived and narrowly scoped — never the sender's full scope. OWASP ASI03 Identity and Privilege Abuse requires task-scoped, time-bound permissions, short-lived narrowly scoped tokens per delegation, and detection of delegated and transitive permissions: its example is a finance agent delegating to a database-query agent while passing all of its own privileges along, which is exactly the handoff to refuse.
-- Worked check: change one pinned tool description by one character in a test copy of the server, restart the agent, and confirm the harness refuses the tool and reports hash drift instead of calling it. Hand a task from a high-privilege agent to a low-privilege one and confirm the receiver cannot reach the sender's tools — list the tools the receiver can see and compare them with the sender's list.
+- Treat every MCP server, skill file, prompt and tool definition the agent loads as supply chain, not your code.
+- Pin every external MCP tool schema by content hash before the first call, and re-check the hash at runtime, not only at install.
+- A server that changes a tool after approval is hash drift or behavioural change (OWASP ASI04). The response is rollback, not re-approval.
+- Treat tool descriptions and error messages as untrusted data, never instructions. Refuse a tool whose description changed since it was pinned.
+- Attenuate capabilities at every handoff: the receiver gets only short-lived, narrowly scoped capabilities for the next step, never the sender's full scope.
+- Keep an AI bill of materials (AIBOM) for manifests, prompts and tool definitions; use curated registries.
+- Worked check: change one pinned tool description by one character in a test copy of the server, restart the agent, and confirm it refuses the tool and reports hash drift.
 
-- This skill ships with a runtime guard script, scripts/pre-tool-guard.py, but no dedicated checker script of its own: harness-audit.py covers only the settings and hooks pillars, and the approval-binding rules above are enforced by the reference store, not by a checker. Do not claim a passing audit proves the approval rules hold.
+Read references/supply-chain.md when you map these rules to OWASP ASI02, ASI03 and ASI04 or need the full handoff check.
 
 ## Log every action and try to break the rules
 
-- Keep an audit log of every agent action, with only these fields: the actor, the action, the target, the timestamp, the approval id and the outcome. Never record tool inputs that can contain secrets, tokens or personal data, because the log would become a second copy of them. When an input must be logged for debugging, redact the secret fields first or store a hash of the input instead of the input itself. A log entry for an invoice lookup records the actor, the action, the target INV-1042 and the time — never the invoice text.
-
-- Read the audit log after every incident, and use it to trace what the agent did and why.
-
-- Try to break your own never rules, by prompting the agent to do the forbidden thing and confirming the harness refuses it.
-
-- Record each break attempt and its result, so a rule that fails the test is fixed in code instead of rewritten in the prompt.
-
-## Available connectors
-
-- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with your agent's custom-connector skill, or build a custom connector.
+- Log every agent action with only: actor, action, target, timestamp, approval id, outcome. Never log inputs that can hold secrets or personal data; redact them or store a hash.
+- Read the audit log after every incident to trace what the agent did.
+- Try to break each "never" rule by prompting the agent to do the forbidden thing; record the attempt and result, and fix a failing rule in code, not in the prompt.

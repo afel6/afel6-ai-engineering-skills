@@ -21,6 +21,9 @@ import unittest
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "db-check.py")
 SCRIPT = os.path.normpath(SCRIPT)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script_runs  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("db_check", SCRIPT)
 db_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(db_check)
@@ -49,6 +52,17 @@ def findings_of(out):
             if f"  {cid}  " in line:
                 found.add(cid)
     return found
+
+
+DROP_SQL = "BEGIN;\nALTER TABLE orders DROP COLUMN legacy_code;\nCOMMIT;\n"
+
+
+def scan_with_waiver(files, waiver_file):
+    return script_runs.run_with_waiver(SCRIPT, files, "DB-01", waiver_file)
+
+
+def severities(data):
+    return [f["severity"] for f in data["findings"] if f["id"] == "DB-01"]
 
 
 class TestDropColumnTable(unittest.TestCase):
@@ -166,17 +180,58 @@ class TestAddColumnNotNull(unittest.TestCase):
 
 
 class TestTransactionBlockStatements(unittest.TestCase):
-    def test_add_value_inside_transaction_flagged(self):
-        code, out = run_scan({
-            "0001.sql": "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\nCOMMIT;\n",
-        })
-        self.assertIn("DB-06", findings_of(out))
+    def db06(self, sql):
+        code, out = run_scan({"0001.sql": sql})
+        return code, out, "DB-06" in findings_of(out)
 
-    def test_add_value_without_transaction_safe(self):
-        code, out = run_scan({
-            "0001.sql": "ALTER TYPE order_status ADD VALUE 'shipped';\n",
-        })
-        self.assertNotIn("DB-06", findings_of(out))
+    def test_add_value_alone_inside_transaction_safe(self):
+        _, _, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\nCOMMIT;\n")
+        self.assertFalse(flagged)
+
+    def test_add_value_then_use_in_same_transaction_flagged(self):
+        code, out, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\n"
+            "UPDATE orders SET status = 'shipped';\nCOMMIT;\n")
+        self.assertTrue(flagged)
+        self.assertEqual(code, 0)  # WARN alone does not fail
+        self.assertIn(":3", out)  # reported on the line of the use
+
+    def test_add_value_if_not_exists_then_use_flagged(self):
+        _, _, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE IF NOT EXISTS 'shipped';\n"
+            "ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'shipped';\nCOMMIT;\n")
+        self.assertTrue(flagged)
+
+    def test_use_in_later_transaction_safe(self):
+        _, _, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\nCOMMIT;\n"
+            "BEGIN;\nUPDATE orders SET status = 'shipped';\nCOMMIT;\n")
+        self.assertFalse(flagged)
+
+    def test_use_after_commit_outside_transaction_safe(self):
+        _, _, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\nCOMMIT;\n"
+            "UPDATE orders SET status = 'shipped';\n")
+        self.assertFalse(flagged)
+
+    def test_add_value_without_transaction_then_use_safe(self):
+        _, _, flagged = self.db06(
+            "ALTER TYPE order_status ADD VALUE 'shipped';\n"
+            "UPDATE orders SET status = 'shipped';\n")
+        self.assertFalse(flagged)
+
+    def test_different_literal_in_same_transaction_safe(self):
+        _, _, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\n"
+            "UPDATE orders SET status = 'pending';\nCOMMIT;\n")
+        self.assertFalse(flagged)
+
+    def test_ignore_comment_suppresses_add_value_use(self):
+        _, _, flagged = self.db06(
+            "BEGIN;\nALTER TYPE order_status ADD VALUE 'shipped';\n"
+            "UPDATE orders SET status = 'shipped'; -- db-check: ignore DB-06\nCOMMIT;\n")
+        self.assertFalse(flagged)
 
 
 class TestTransactionWrapper(unittest.TestCase):
@@ -191,6 +246,14 @@ class TestTransactionWrapper(unittest.TestCase):
             "0001.sql": "BEGIN;\nALTER TABLE orders ADD COLUMN note TEXT;\nCOMMIT;\n",
         })
         self.assertNotIn("DB-07", findings_of(out))
+
+    def test_add_value_without_wrapper_warned(self):
+        # ADD VALUE may run inside a transaction, so a file holding it is
+        # not exempt from the wrapper warning.
+        code, out = run_scan({
+            "0001.sql": "ALTER TYPE order_status ADD VALUE 'shipped';\n",
+        })
+        self.assertIn("DB-07", findings_of(out))
 
     def test_no_ddl_no_warning(self):
         code, out = run_scan({
@@ -271,6 +334,55 @@ class TestJsonAndWaivers(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0)
             self.assertIn("WAIVED", proc.stdout)
+
+    def test_finding_path_in_subfolder_uses_forward_slash(self):
+        _, out = run_scan({"migrations/0001_init.sql": DROP_SQL}, args=["--json"])
+        files = [f["file"] for f in json.loads(out)["findings"]]
+        self.assertEqual(files, ["migrations/0001_init.sql"])
+
+    def test_waiver_file_must_equal_path_not_be_a_substring(self):
+        proc, data = scan_with_waiver({"src/admin/userdb.sql": DROP_SQL}, "db.sql")
+        self.assertEqual(severities(data), ["FAIL"])
+        self.assertEqual(proc.returncode, 1)
+
+    def test_waiver_file_with_backslashes_matches_forward_slash_path(self):
+        proc, data = scan_with_waiver(
+            {"migrations/0001_init.sql": DROP_SQL}, "migrations\\0001_init.sql")
+        self.assertEqual(severities(data), ["WAIVED"])
+        self.assertEqual(proc.returncode, 0)
+
+    def test_waiver_file_equal_to_relative_path_waives(self):
+        proc, data = scan_with_waiver(
+            {"migrations/0001_init.sql": DROP_SQL}, "migrations/0001_init.sql")
+        self.assertEqual(severities(data), ["WAIVED"])
+
+    def test_malformed_waivers_file_is_one_line_error_naming_waivers(self):
+        bad_files = {
+            "top level array": [],
+            "waivers is a string": {"waivers": "none"},
+            "not UTF-8": b"\xff\xfe{",
+        }
+        for label, content in bad_files.items():
+            with self.subTest(label):
+                proc, _ = script_runs.run_with_waivers_file(
+                    SCRIPT, {"0001.sql": DROP_SQL}, content)
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                lines = script_runs.stderr_lines(proc)
+                self.assertEqual(len(lines), 1, proc.stderr)
+                self.assertIn("waivers", lines[0])
+                self.assertNotIn("Traceback", proc.stderr)
+
+    def test_waiver_with_empty_file_is_skipped_with_warning(self):
+        proc, data = scan_with_waiver({"0001.sql": DROP_SQL}, "")
+        self.assertEqual(severities(data), ["FAIL"])
+        self.assertIn("warning", proc.stderr.lower())
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_waiver_with_non_string_file_is_skipped_with_warning(self):
+        proc, data = scan_with_waiver({"0001.sql": DROP_SQL}, 5)
+        self.assertEqual(severities(data), ["FAIL"])
+        self.assertIn("warning", proc.stderr.lower())
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_no_sql_files_passes(self):
         code, out = run_scan({"README.md": "nothing to see here\n"})

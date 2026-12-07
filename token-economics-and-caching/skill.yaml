@@ -1,5 +1,5 @@
 name: "token-economics-and-caching"
 title: "Token Economics and Caching"
-description: "The math of production AI: cost per invocation, prompt caching, context window budgets, fallback routing, and tracking that proves a saving is real."
+description: "Use when estimating or cutting what an LLM feature costs to run: cost per completed task, prompt-cache write vs read break-even, per-call token budgets, cheap-model-first fallback routing, proving a saving from logs. Not for writing Claude caching code (claude-api) or cloud infrastructure bills."
 category: "Work and knowledge"
 include_in_prompt: true

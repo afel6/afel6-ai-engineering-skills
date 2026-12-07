@@ -20,6 +20,7 @@ mid-write.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -297,7 +298,6 @@ class RunnerPathTest(unittest.TestCase):
         """--path runs the four checks against a module at another
         location, so the runner checks a user's own store, not just
         the repo's static example."""
-        import shutil
         with tempfile.TemporaryDirectory() as root:
             copy = os.path.join(root, "my_store.py")
             shutil.copy(REF, copy)
@@ -338,6 +338,24 @@ class RunnerPathTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         data = json.loads(out)
         self.assertEqual(data["reference"], REF)
+
+
+class InstalledLayoutTest(unittest.TestCase):
+    def test_runs_with_no_arguments_from_installed_skill_folder(self):
+        # Installed, the script sits in <skill>/scripts and the
+        # reference in <skill>/examples/deterministic-agent-harness.
+        with tempfile.TemporaryDirectory() as skill, \
+                tempfile.TemporaryDirectory() as elsewhere:
+            scripts_dir = os.path.join(skill, "scripts")
+            example_dir = os.path.join(skill, "examples", "deterministic-agent-harness")
+            os.makedirs(scripts_dir)
+            os.makedirs(example_dir)
+            shutil.copy(SCRIPT, scripts_dir)
+            shutil.copy(REF, example_dir)
+            proc = subprocess.run(
+                [sys.executable, os.path.join(scripts_dir, "patch-harness-check.py")],
+                capture_output=True, text=True, cwd=elsewhere, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

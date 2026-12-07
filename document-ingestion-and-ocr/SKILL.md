@@ -1,10 +1,23 @@
+---
+name: document-ingestion-and-ocr
+description: "Use when ingesting PDFs or scanned pages into a search or RAG index and the text must be trusted: layout-parse failures, multi-column OCR reading order, table extraction by cell boxes, figure-caption linking, OCR confidence floors. Not for creating or editing PDFs (pdf), or for voice-agent latency."
+---
+
 # Document Ingestion and OCR
 
-Use this skill whenever the user ingests a PDF or a scanned document into a system, runs OCR over it, extracts tables or figures from it, or serves the result through a voice or streaming agent. It covers the four ways ingestion silently corrupts a document — layout parsing failures, multi-column OCR corruption, broken table extraction, and unlinked figures — and the two numbers that decide whether a voice agent feels responsive: time to first token and barge-in handling. The worked checks below draw on the author's folio-ocr project, an offline English and Arabic OCR tool, and on the general rule that an ingested document is guilty until its layout checks pass.
+This skill checks that an ingested PDF or scanned page can be trusted before its text enters an index: layout parsing, multi-column reading order, tables by cell boxes, figure-caption links and OCR confidence. An ingested document is guilty until its layout checks pass.
+
+## Get a layout.json with boxes
+
+- Give the checker one JSON object: `doc_id`, and `pages[]`. Each page has `page`, `blocks[]` (`id`, `text`, `x0`, `y0`, `x1`, `y1`, `type` of text, table, figure, caption, header or footer, optional `confidence` 0-1, optional `column`), `tables[]` (`id`, box, `cells[]` with `row`, `col`, optional `row_span` and `col_span`, box, `text`), `figures[]` (`id`, box, optional `caption_id`) and `captions[]` (`id`, `text`, box). Boxes are `x0`, `y0`, `x1`, `y1` in points with y growing downward. Blocks are read in list order as the reading order.
+- Write a small adapter from your parser's output, because no parser emits this shape directly.
+- For a born-digital PDF, read PyMuPDF `page.get_text("dict")`: its blocks carry a `bbox` of (x0, y0, x1, y1) in points with y downward. It gives no OCR confidence, column numbers, figure-caption pairs or table cells, so add those yourself; without column numbers the checker runs no reading-order check on that page, so log the page as unchecked.
+- For a scanned page, run `tesseract page.png out tsv`, which writes one row per word with left, top, width, height and conf. Set x0=left, y0=top, x1=left+width, y1=top+height; convert pixels to points (points = pixels x 72 / DPI) so the 40-point caption distance means what it says; divide conf by 100 to get 0-1. Rows with conf -1 are page, block, paragraph and line rows, not words: use them to group words into blocks, never as a confidence.
+- Take tables and figures from your table extractor and parser. If you leave `tables[]` or `figures[]` empty, the checker has nothing to check for them: say so in the ingestion log.
 
 ## Catch layout parsing failures first
 
-- Run the layout check on every ingested document before the text enters any index: run `python3 scripts/doc-layout-check.py layout.json` from the repo root and read the DOC-01 to DOC-07 findings in the output, which name the page, the blocks and the reason.
+- Run the layout check on every ingested document before the text enters any index: run `python "${CLAUDE_SKILL_DIR}/scripts/doc-layout-check.py" layout.json` and read the DOC-01 to DOC-07 findings in the output, which name the page, the blocks and the reason. Add `--json` for machine output; `--self-test` runs the checker on one clean and one broken built-in layout. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 - Treat two text blocks printed on top of each other as a failed parse, never as a real layout: the checker flags them as DOC-01 when their overlap covers more than 10 percent of the smaller block, and you fix the parser for that page or drop the page instead of indexing both texts.
 - Treat a block with no usable bounding box as a failed parse, because no later check can trust geometry it cannot see: the checker flags it as DOC-06, and you give every block x0, y0, x1 and y1 with x1 greater than x0 and y1 greater than y0 before you trust anything else on the page.
 - Treat a document with no pages, or a page with no blocks, as a failed gate, not a pass: the checker flags it as DOC-06, because there is nothing to check and a pass would be a lie.
@@ -32,8 +45,8 @@ Use this skill whenever the user ingests a PDF or a scanned document into a syst
 
 - Link every figure to its caption before the document enters the index, because an uncaptioned figure cannot be cited, and a figure cited to the wrong caption is worse than no figure at all.
 - Check that each figure has a caption on the same page whose text starts with "Figure", "Fig." or the Arabic "شكل" and whose box lies within the pre-registered caption distance of the figure's box: the checker flags a figure with no such caption as DOC-04, with a default distance of 40 points that you set for your documents before the run and record beside the result.
-- Link by caption id when the distance rule cannot decide, for example when two figures sit close together: record the caption id on the figure, and the checker accepts the link even when the caption sits further than the distance threshold, whatever its text says.
-- Check that the caption describes the figure it is linked to, by reading the caption text against the figure: the checker can only test that a caption exists and sits nearby, and a caption that describes the wrong figure passes the check, so a human reads a sample of linked pairs on every new document type.
+- Link by caption id when the distance rule cannot decide, for example when two figures sit close together, and record the caption id on the figure: the checker accepts a figure linked by `caption_id` whatever the caption's distance or text, so it checks nothing about that pair.
+- Have a human read every id-linked pair, plus a sample of distance-linked pairs on every new document type, because the checker only tests that a caption exists and sits nearby.
 - Record a figure with no caption as uncaptioned in the ingestion log, instead of dropping it silently: a dropped figure is a gap nobody can see, and a logged one is a gap the team can close.
 
 ## Run the layout check
@@ -45,26 +58,9 @@ Use this skill whenever the user ingests a PDF or a scanned document into a syst
 - Read the DOC-07 summary in the output for the counts the verdict rests on: blocks, pages, tables, figures, and blocks below the confidence floor.
 - Remember what a passing run does not prove: the extracted text can still be wrong, the reading order can still be wrong in ways the checker cannot see, and a caption can still describe the wrong figure. A passing run means only that the implemented checks passed.
 
-## Measure voice and streaming delivery
-
-- Measure time to first token on every voice or streaming agent, because a slow first token feels like silence to the user even when the full answer is fast: record the time from the end of the user's utterance to the first audible output for voice, or to the first streamed token for text, and report the p50 and p95 beside the run id they came from.
-- Measure time to first token on the deployment target, not on a developer machine, and on the same network conditions the users have, because a local measurement hides the latency the users actually feel.
-- Pre-register the time to first token thresholds before the run, and record them beside the result: no threshold in this skill is a default, because an acceptable first token depends on the product, so write the p50 and p95 limits down before you measure and judge the run against them.
-- Measure barge-in handling whenever the agent speaks while the user can interrupt, because a voice agent that cannot be interrupted talks over its user: record the barge-in detection latency from the moment the user starts speaking over the agent to the moment the agent stops, and report its p50 and p95 beside the run id.
-- Measure the false barge-in rate alongside the detection latency, because an agent that stops for every background noise is as broken as one that never stops: count the interruptions the agent treated as barge-in that were not the user speaking, divide by all detected interruptions, and report the rate beside the latency.
-- Measure the recovery time after a barge-in, from the moment the agent stops to the moment it answers the interruption, because a fast stop followed by a long silence still feels unresponsive: record it beside the detection latency on the same runs.
-- Test barge-in with real interruptions, not with scripted pauses: speak over the agent mid-sentence, at different volumes and with different background noise, and confirm the agent stops, hears the interruption, and answers it instead of resuming the old sentence.
-- Keep the voice measurements separate from the document measurements: time to first token and barge-in say nothing about layout quality, and a clean layout says nothing about whether the agent feels responsive.
-
 ## Check before you ship
 
 - Confirm the layout check passes on the ingested documents, and the DOC-07 summary counts are beside the release.
 - Confirm every figure is linked to its caption or logged as uncaptioned, and every table's rows agree in effective column count once spans are counted.
 - Confirm a multi-column sample was read in column order by a human, not only by the checker.
-- Confirm the time to first token p50 and p95 and the barge-in detection latency, false barge-in rate and recovery time were measured on the deployment target, with pre-registered thresholds, for any voice or streaming agent in the release.
 - Confirm the limits are stated in the release notes, including which pages, tables or figures were dropped or left unchecked.
-
-## Available connectors
-
-- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with your agent's custom-connector skill, or build a custom connector.

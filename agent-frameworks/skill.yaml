@@ -1,5 +1,5 @@
 name: "agent-frameworks"
 title: "Agent Frameworks"
-description: "Choose the agent framework that fits the job: LangGraph, LangChain agents, CrewAI, AutoGen and AG2, OpenAI Agents SDK, Google ADK, LlamaIndex Workflows, Haystack, Semantic Kernel, Pydantic AI, Mastra, hand-rolled routing, and model-native tool calling, with the trade-off, the failure mode, and a worked check for each."
+description: "Use when choosing how to build an agent: LangGraph/LangChain, CrewAI, AutoGen/AG2, Microsoft Agent Framework, OpenAI Agents SDK, Google ADK, LlamaIndex, Haystack, Pydantic AI, Mastra, Vercel AI SDK, Claude Agent SDK, Claude Managed Agents, or plain code with model-native tool calling. Not for making a built agent safe (agent-harness-safety) or production-ready (agent-production)."
 category: "Work and knowledge"
 include_in_prompt: true

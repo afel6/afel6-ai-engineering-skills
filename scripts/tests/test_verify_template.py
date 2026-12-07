@@ -12,6 +12,8 @@ repo root:
 import importlib.util
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,8 +31,10 @@ EXAMPLES_DIR = os.path.join(os.path.dirname(__file__), "..", "..",
                             "examples", "ship-and-signal")
 EXAMPLES_DIR = os.path.normpath(EXAMPLES_DIR)
 
-PASS = ["python3", "-c", "print('ok')"]
-FAIL = ["python3", "-c", "import sys; sys.exit(1)"]
+# Claims run the interpreter running the tests: "python3" is not a command
+# on every machine (native Windows has none by default).
+PASS = [sys.executable, "-c", "print('ok')"]
+FAIL = [sys.executable, "-c", "import sys; sys.exit(1)"]
 
 
 def claims(*items):
@@ -140,7 +144,7 @@ class TestRunClaim(unittest.TestCase):
         # a claim whose command is a passing test run.
         result = verify.run_claim(
             {"id": "C-01", "statement": "tests pass",
-             "command": ["python3", "-c",
+             "command": [sys.executable, "-c",
                          "import sys; sys.stderr.write('OK\\n')"],
              "contains": "OK"}, 60, ".")
         self.assertTrue(result["passed"])
@@ -148,13 +152,13 @@ class TestRunClaim(unittest.TestCase):
     def test_string_command_is_split(self):
         result = verify.run_claim(
             {"id": "C-01", "statement": "ok",
-             "command": "python3 -c \"print('ok')\""}, 60, ".")
+             "command": shlex.quote(sys.executable) + " -c \"print('ok')\""}, 60, ".")
         self.assertTrue(result["passed"])
 
     def test_timeout_fails(self):
         result = verify.run_claim(
             {"id": "C-01", "statement": "slow",
-             "command": ["python3", "-c", "import time; time.sleep(2)"]},
+             "command": [sys.executable, "-c", "import time; time.sleep(2)"]},
             0.2, ".")
         self.assertFalse(result["passed"])
         self.assertIn("timed out", result["reason"])
@@ -216,19 +220,33 @@ class TestMainExitCodes(unittest.TestCase):
 
 
 class TestExampleFiles(unittest.TestCase):
-    def test_shipped_example_claims_all_pass(self):
-        proc = subprocess.run(
-            [sys.executable, "verify-template.py", "example-claims.json"],
-            capture_output=True, text=True, cwd=EXAMPLES_DIR)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("3 of 3 claims passed", proc.stdout)
-
     def test_template_has_no_hard_coded_project_claims(self):
         with open(TEMPLATE, encoding="utf-8") as f:
             source = f.read()
         self.assertNotIn("SovereignFin", source)
         self.assertNotIn("72 of 72", source)
         self.assertNotIn("Recall", source)
+
+
+class TestShippedClaims(unittest.TestCase):
+    def test_shipped_claims_pass_and_leave_no_pycache(self):
+        with tempfile.TemporaryDirectory() as root:
+            copy = os.path.join(root, "ship-and-signal")
+            shutil.copytree(EXAMPLES_DIR, copy,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            claims_path = os.path.join(copy, "example-claims.json")
+            with open(claims_path, encoding="utf-8") as f:
+                text = f.read()
+            # Run the claims with the interpreter running the tests, so
+            # the compile claim runs wherever "python3" is not a command.
+            with open(claims_path, "w", encoding="utf-8") as f:
+                f.write(text.replace('"python3"', json.dumps(sys.executable)))
+            proc = subprocess.run(
+                [sys.executable, "verify-template.py", "example-claims.json"],
+                capture_output=True, text=True, cwd=copy, timeout=120)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("3 of 3 claims passed", proc.stdout)
+            self.assertFalse(os.path.exists(os.path.join(copy, "__pycache__")))
 
 
 if __name__ == "__main__":

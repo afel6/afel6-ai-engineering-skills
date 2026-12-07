@@ -1,5 +1,5 @@
 name: "vibecode-security"
 title: "Vibecode Security"
-description: "Audit an AI-built app before shipping: the 20 ways in, the 20 pen-test attacks, the 10 lawsuit risks, the 8 senior-dev rules, auth, database checks and a one-line leak test."
+description: "Use when auditing a web app an AI assistant built (Next.js, Vite, Supabase, Prisma) before it ships, or setting one up: secrets out of client code, tokens in localStorage, missing RLS/IDOR, raw SQL, prompt injection, local AI servers on 0.0.0.0, dependency cooldown, cross-account leak tests on staging. Not for one diff (ecc:security-review) or the launch record (launch-security-checklist)."
 category: "Work and knowledge"
 include_in_prompt: true

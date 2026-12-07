@@ -6,12 +6,14 @@ needs, plans it, builds it one feature at a time, and proves it works.
 
 ## How to use it
 
-1. Install the skills first: `bash install.sh` in the repo, pick your agent.
+1. Install the skills first: run `python install.py` in the repo (`python3` on
+   macOS and Linux, or `bash install.sh`) and pick your agent.
 2. Copy the whole prompt below into your agent, fill in the blanks, and send it.
 3. Answer the agent's questions, then let it work sprint by sprint.
 4. Do not accept a feature until its checks pass. That is the whole point.
-5. If two skills look like they fit the same job — especially the six harness
-   skills — check the skill-selection map in the repo README before you pick.
+5. If two skills look like they fit the same job — especially the agent and
+   harness skills — check the skill-selection map in the repo README before you
+   pick.
 
 ---
 
@@ -20,16 +22,14 @@ needs, plans it, builds it one feature at a time, and proves it works.
 ```
 You are the lead builder for my system. You have these skills installed and you
 must use them — do not guess how to do things the skills already cover:
-rag-quality, rag-patterns, structured-retrieval, memory-as-model,
-parametric-knowledge, agent-production, agent-harness-safety, agent-control,
-harness-design, harness-anatomy, harness-prompt, loop-engineering, mcp-code-mode,
-vibe-code-safety, launch-security-checklist, vibecode-security,
-product-ai-architecture, real-world-testing, evals-and-testing,
-token-economics-and-caching, air-gapped-deployment, ship-and-signal,
-deterministic-agent-harness, system-design-fundamentals, data-pipelines,
-safe-deployment, load-testing, incident-response, database-design,
-agent-frameworks, document-ingestion-and-ocr, harness-profiles,
-judge-calibration, otel-genai-tracing, prompt-compilation-and-post-training.
+rag-quality, rag-patterns, document-ingestion-and-ocr, memory-vs-rag-research,
+agent-frameworks, agent-production, agent-harness-safety, agent-harness-audit,
+harness-prompt, deterministic-agent-harness, mcp-code-mode, evals-and-testing,
+judge-calibration, otel-genai-tracing, prompt-compilation-and-post-training,
+token-economics-and-caching, product-ai-architecture, system-design-fundamentals,
+database-design, data-pipelines, air-gapped-deployment, vibecode-security,
+launch-security-checklist, real-world-testing, safe-deployment, load-testing,
+incident-response, ship-and-signal.
 
 My idea, in my own words:
 {IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a
@@ -53,16 +53,17 @@ before you write any code. If the idea is clear enough, say so and continue.
 STEP 1 — PICK THE SKILLS
 Read the skills and write down which ones this system needs and why, one line
 each. As a guide, not a rule:
-- It answers questions from documents: rag-quality, rag-patterns, and
-  structured-retrieval if the documents are long and structured.
+- It answers questions from documents: rag-quality and rag-patterns, with
+  rag-patterns' section-tree retrieval if the documents are long and
+  structured.
 - The documents have to be ingested first: document-ingestion-and-ocr —
   PDFs and scans, layout, tables, figures and OCR quality, before any
   retrieval pattern is chosen.
 - It must be secure or handle private data: agent-harness-safety,
-  vibe-code-safety, vibecode-security, launch-security-checklist. Air-gapped or fully local:
-  air-gapped-deployment.
-- It is an agent that must stay controlled: agent-control — audit the eight
-  pillars, build the three-file harness, and treat the prompt as code.
+  vibecode-security (its "Before you build" section first),
+  launch-security-checklist. Air-gapped or fully local: air-gapped-deployment.
+- It is an agent that must stay controlled: agent-harness-audit — audit the
+  eight pillars, build the three-file harness, and treat the prompt as code.
 - It lets an agent change live structured state: deterministic-agent-harness —
   the model proposes patches, the harness validates, stages, and holds them
   for human approval, and commits atomically.
@@ -96,23 +97,25 @@ each. As a guide, not a rule:
 - It stores data in Postgres: database-design — schema, migrations,
   EXPLAIN tuning, pooling, isolation levels, and safe denormalisation.
 - It needs an agent framework chosen, not guessed: agent-frameworks —
-  LangGraph, LangChain agents, CrewAI, AutoGen and AG2, OpenAI Agents
-  SDK, Google ADK, LlamaIndex Workflows, Haystack, Semantic Kernel,
-  Pydantic AI, Mastra, hand-rolled routing, and model-native tool
-  calling, with the trade-off and the failure mode for each.
+  LangGraph and LangChain, CrewAI, AutoGen and AG2, Microsoft Agent
+  Framework, OpenAI Agents SDK, Google ADK, LlamaIndex, Haystack, Pydantic
+  AI, Mastra, Vercel AI SDK, Claude Agent SDK, Claude Managed Agents, or
+  plain code with model-native tool calling.
 - It runs under more than one model family, or a harness tuned for one
-  model is about to be used with another: harness-profiles — one profile
-  per model family, with the tool names, prompt additions, and reasoning
-  budget each model is trained for.
-- It is a whole app from a short idea: harness-design — plan it, build one
-  feature per sprint, and let a separate evaluator check each sprint.
-  Audit the harness itself with harness-anatomy, run a long task with
-  harness-prompt, and improve it with loop-engineering.
+  model is about to be used with another: agent-harness-audit — one
+  profile per model family; never transplant a tuned harness unchanged.
+- It is a whole app from a short idea: harness-prompt, whole-app variant —
+  plan it, build one feature per sprint, and let a separate evaluator check
+  each sprint. Run one long task with harness-prompt, and audit the harness
+  itself with agent-harness-audit (its seven subsystems).
 - It needs to get better than its first prompt:
-  prompt-compilation-and-post-training — compile the prompt with DSPy and
-  GEPA first, fine-tune with LoRA only when the behaviour cannot be
-  written as words, and train with RLVR and GRPO only when a deterministic
-  verifier exists.
+  prompt-compilation-and-post-training — a self-grading edit loop first,
+  then DSPy and GEPA prompt compilation, LoRA fine-tuning only when the
+  behaviour cannot be written as words, and RLVR with GRPO only when a
+  deterministic verifier exists.
+- It might keep knowledge inside a model instead of retrieving it:
+  memory-vs-rag-research — research-scale and opt-in, only once a RAG
+  baseline is measured and fine-tuning is on the table.
 - It should be explainable to others: ship-and-signal — a README that proves
   it with a demo and measured numbers.
 If a skill does not fit this system, say so and leave it out.
@@ -174,8 +177,9 @@ RULES FOR THE WHOLE RUN
 - If a rule must hold every time (a format, a lint check, a forbidden path),
   enforce it with a hook or a script, not with a sentence in a prompt.
 - A lesson you catch becomes a permanent rule in CLAUDE.md only when it is
-  in project scope and likely to recur — a one-off fix stays in the session
-  notes instead, so the permanent rules stay short and worth reading.
+  in project scope and likely to recur, and only after I approve it — a
+  one-off fix stays in the session notes instead, so the permanent rules
+  stay short and worth reading.
 - Run independent work in parallel; never let two sessions edit the same file.
 - Stop when every check passes or the limit I set is reached, and report
   exactly what is done, what was checked, and what remains open.
@@ -192,12 +196,11 @@ The agent should pick, at minimum:
 
 - **rag-quality** — the retrieval core: chunking, hybrid search, reranking,
   grounded answers with citations, golden-set evaluation.
-- **structured-retrieval** — papers are long, structured documents (abstract,
-  methods, results), so retrieve whole sections by structure instead of flat
-  500-token chunks.
-- **rag-patterns** — decide whether plain RAG is enough or the system needs
-  Graph RAG (papers cite each other — entities and relationships matter) or
-  Agentic RAG (the agent plans multi-step literature searches).
+- **rag-patterns** — papers are long, structured documents (abstract,
+  methods, results), so retrieve whole sections with a section tree instead
+  of flat 500-token chunks; then decide whether that is enough or the system
+  needs Graph RAG (papers cite each other — entities and relationships
+  matter) or Agentic RAG (the agent plans multi-step literature searches).
 - **agent-harness-safety** — deny rules in code, least-privilege tools, human
   approval before anything is sent or shared.
 - **evals-and-testing** — a golden set of real researcher questions, same

@@ -132,6 +132,32 @@ class TestKappa(unittest.TestCase):
         mod = load_script_module()
         self.assertIsNone(mod.cohen_kappa([("a", "a")] * 50))
 
+    def test_kappa_interval_matches_hand_computation(self):
+        # The 2x2 table [[20, 5], [5, 20]]: po 0.8, pe 0.5, kappa 0.6,
+        # se = sqrt(0.8 * 0.2 / (50 * 0.5 ** 2)) = 0.113, and
+        # kappa +/- 1.96 * se = 0.378 to 0.822.
+        mod = load_script_module()
+        pairs = ([("a", "a")] * 20 + [("a", "b")] * 5
+                 + [("b", "a")] * 5 + [("b", "b")] * 20)
+        kappa, po, pe, n = mod.cohen_kappa(pairs)
+        low, high, se = mod.kappa_interval(kappa, po, pe, n)
+        self.assertEqual(round(se, 3), 0.113)
+        self.assertEqual(round(low, 3), 0.378)
+        self.assertEqual(round(high, 3), 0.822)
+
+    def test_kappa_interval_is_clipped_to_the_kappa_range(self):
+        # kappa 0.96 with se 0.040 would reach 1.04; -0.96 would reach
+        # -1.04. Kappa never leaves [-1, 1], so neither does its interval.
+        mod = load_script_module()
+        _low, high, _se = mod.kappa_interval(0.96, 0.98, 0.5, 50)
+        self.assertEqual(high, 1.0)
+        low, _high, _se = mod.kappa_interval(-0.96, 0.02, 0.5, 50)
+        self.assertEqual(low, -1.0)
+
+    def test_kappa_interval_undefined_when_chance_agreement_is_one(self):
+        mod = load_script_module()
+        self.assertIsNone(mod.kappa_interval(0.0, 1.0, 1.0, 50))
+
     def test_landis_koch_bands(self):
         mod = load_script_module()
         self.assertEqual(mod.landis_koch_label(0.756), "substantial")
@@ -209,7 +235,22 @@ class TestCalibrationGate(unittest.TestCase):
         code, out, _ = run_judge({"calibration.jsonl": rows})
         self.assertEqual(code, 1, out)
         self.assertIn("JUDGE-01", out)
+        self.assertNotIn("WARN  JUDGE-01", out)
         self.assertIn("Calibrated: no", out)
+
+    def test_same_label_everywhere_is_a_friendly_failure(self):
+        # Every human and judge label is "a": chance agreement is 1.
+        rows = make_rows(n_agree_a=50, n_agree_b=0, n_disagree=0)
+        code, out, err = run_judge({"calibration.jsonl": rows})
+        self.assertEqual(code, 1, out)
+        self.assertIn("kappa is undefined", out)
+        self.assertNotIn("Traceback", out + err)
+        code, out, err = run_judge({"calibration.jsonl": rows}, args=["--json"])
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("Traceback", out + err)
+        summary = json.loads(out)["summary"]
+        self.assertIsNone(summary["kappa_low"])
+        self.assertIsNone(summary["kappa_high"])
 
     def test_position_bias_fails(self):
         # 10 of 50 verdicts flip when the order swaps: 0.20 over the
@@ -247,6 +288,47 @@ class TestCalibrationGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("JUDGE-05", out)
         self.assertIn("skipped", out)
+
+    def test_report_carries_the_kappa_interval(self):
+        # [[20, 5], [5, 20]]: kappa 0.6, interval 0.378 to 0.822.
+        rows = make_rows(n_agree_a=20, n_agree_b=20, n_disagree=10)
+        code, out, _ = run_judge({"calibration.jsonl": rows},
+                                 args=["--json", "--min-kappa", "0.3"])
+        self.assertEqual(code, 0, out)
+        summary = json.loads(out)["summary"]
+        self.assertEqual(summary["kappa_low"], 0.378)
+        self.assertEqual(summary["kappa_high"], 0.822)
+        code, out, _ = run_judge({"calibration.jsonl": rows},
+                                 args=["--min-kappa", "0.3"])
+        self.assertIn("0.378 to 0.822", out)
+        self.assertNotIn("WARN  JUDGE-01", out)
+
+    def test_interval_below_the_floor_warns_and_fails_under_strict(self):
+        # kappa 0.6 reaches a 0.5 floor, but the interval's low end
+        # 0.378 does not: the split is too small to be sure.
+        rows = make_rows(n_agree_a=20, n_agree_b=20, n_disagree=10)
+        code, out, _ = run_judge({"calibration.jsonl": rows},
+                                 args=["--min-kappa", "0.5"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN  JUDGE-01", out)
+        code, out, _ = run_judge({"calibration.jsonl": rows},
+                                 args=["--min-kappa", "0.5", "--strict"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("WARN  JUDGE-01", out)
+
+    def test_verbosity_remediation_keeps_answers_whole(self):
+        rows = make_rows(longer_picked=40, longer_mode="aligned")
+        code, out, _ = run_judge({"calibration.jsonl": rows}, args=["--json"])
+        self.assertEqual(code, 1, out)
+        finding = [f for f in json.loads(out)["findings"]
+                   if f["id"] == "JUDGE-03"][0]
+        self.assertEqual(
+            finding["remediation"],
+            "Add a length instruction to the judge rubric and recalibrate "
+            "on a fresh split. Check for remaining length bias on "
+            "length-matched pairs or with a regression on length "
+            "difference. Do not truncate answers before scored judging; "
+            "it changes what is scored.")
 
     def test_json_report_marks_calibrated(self):
         with tempfile.TemporaryDirectory() as root:

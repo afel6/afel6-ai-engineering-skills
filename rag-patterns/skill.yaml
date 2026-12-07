@@ -1,5 +1,5 @@
 name: "rag-patterns"
 title: "RAG Patterns"
-description: "Choose the simplest RAG pattern that fixes a measured failure, from Semantic up to Agentic and Multimodal."
+description: "Use when choosing or changing a RAG retrieval design: keyword/BM25, semantic, hybrid, GraphRAG, corrective, Self-RAG, agentic, cache-augmented, multimodal, or section-tree retrieval for long structured documents, starting simple and moving up only on a measured failure. Not for evaluating or gating a running pipeline (rag-quality) or vector-database tuning (qdrant:*)."
 category: "Work and knowledge"
 include_in_prompt: true

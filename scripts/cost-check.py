@@ -64,7 +64,7 @@ Checks:
     COST-01  FAIL  a row's stated cost does not match the recomputation;
                    a mismatch in either savings log blocks the savings
                    verdict entirely — no verdict is issued
-    COST-02  FAIL  the worked-example self-test does not come out at 1,680
+    COST-02  FAIL  the worked-example self-test does not come out at 1,748.25
     COST-03  WARN  a single task's total cost exceeds --budget
     COST-04  FAIL  cost per completed task rose — no saving, whatever the
                    cache share did; or a claimed saving method (--method)
@@ -76,7 +76,8 @@ Checks:
                    so it cannot be attributed
     COST-05  WARN  a row cannot be verified (missing fields, negative
                    tokens, cached tokens above input tokens, invalid
-                   'completed' value) — in a single-log audit the row
+                   'completed' value, a token or cost value that is not
+                   a finite number, a row that is not an object) — in a single-log audit the row
                    is skipped and reported; in a savings comparison
                    the skipped row blocks the verdict (see COST-04)
     COST-06  FAIL  a claimed caching saving whose write surcharge
@@ -94,11 +95,15 @@ is real, or the prices are right. Verify the prices against the bill.
 
 import argparse
 import json
+import math
 import os
 import sys
 
 DEFAULT_PRICES = {"input_per_1k": 1.0, "output_per_1k": 3.0, "cached_input_per_1k": 0.0,
-                  "cache_write_per_1k": 1.25}
+                  "cache_write_per_1k": 1.25,
+                  # A local model costs its amortised GPU time; 0 until
+                  # the caller passes that rate in --prices.
+                  "local_input_per_1k": 0.0, "local_output_per_1k": 0.0}
 
 CHECKS = {
     "COST-01": ("FAIL", "row cost does not match recomputation"),
@@ -120,11 +125,26 @@ SELF_TEST = {
     "output_per_1k": 3.0,
     "cache_share": 0.5,      # half the input tokens cached...
     "cache_calls": 0.8,      # ...on 80 percent of calls
+    "cache_read_multiplier": 0.1,    # a cache read costs 0.1x the input price
+    "cache_write_multiplier": 1.25,  # a cache write costs 1.25x the input price
     "routing_share": 0.30,   # 30 percent of output moves to a free local model
     "filter_cut": 0.25,      # filtering cuts input tokens by a quarter
-    "expected": {"baseline": 3500.0, "after_cache": 2700.0,
-                 "after_routing": 1890.0, "after_filtering": 1680.0},
+    "expected": {"baseline": 3500.0, "after_cache": 2830.0,
+                 "after_routing": 1981.0, "after_filtering": 1748.25},
 }
+
+NOT_FINITE_VALUE = "token or cost value is not a finite number"
+
+
+def price_number(key, value):
+    """The price as a finite float, or ValueError naming its key."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise ValueError(f"{key} must be a number")
+    return number
 
 
 def load_prices(args):
@@ -134,13 +154,21 @@ def load_prices(args):
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("prices file must hold a JSON object")
-        prices.update({k: float(v) for k, v in data.items()})
+        prices.update({k: price_number(k, v) for k, v in data.items()})
     if args.prices:
         data = json.loads(args.prices)
         if not isinstance(data, dict):
             raise ValueError("--prices must be a JSON object")
-        prices.update({k: float(v) for k, v in data.items()})
+        prices.update({k: price_number(k, v) for k, v in data.items()})
     return prices
+
+
+def local_rate_text(prices):
+    """The local-model rate for the prices header line."""
+    local_in = prices.get("local_input_per_1k", 0.0)
+    local_out = prices.get("local_output_per_1k", 0.0)
+    free = " (assumed free)" if local_in == 0 and local_out == 0 else ""
+    return f"local {local_in} / {local_out} per 1k{free}"
 
 
 def load_log(path):
@@ -158,7 +186,7 @@ def load_log(path):
 
 
 def is_free_model(model, free_models):
-    low = (model or "").lower()
+    low = str(model or "").lower()
     if "local" in low or "ollama" in low:
         return True
     return any(frag.lower() in low for frag in free_models)
@@ -166,6 +194,8 @@ def is_free_model(model, free_models):
 
 def recompute(row, prices, free_models):
     """Expected cost for one row. Returns (expected, problems)."""
+    if not isinstance(row, dict):
+        return None, ["row is not a JSON object"]
     problems = []
     for field in ("task", "model", "input_tokens", "output_tokens", "cost"):
         if field not in row:
@@ -190,6 +220,10 @@ def recompute(row, prices, free_models):
         stated = float(row["cost"])
     except (TypeError, ValueError):
         return None, ["non-numeric token or cost value"]
+    except OverflowError:
+        return None, [NOT_FINITE_VALUE]
+    if not all(math.isfinite(v) for v in (inp, out, cached, written, stated)):
+        return None, [NOT_FINITE_VALUE]
     if inp < 0 or out < 0 or cached < 0 or written < 0:
         problems.append("negative token count")
     if cached > inp:
@@ -201,7 +235,8 @@ def recompute(row, prices, free_models):
     if problems:
         return None, problems
     if is_free_model(row.get("model"), free_models):
-        return 0.0, []
+        return (inp * prices.get("local_input_per_1k", 0.0)
+                + out * prices.get("local_output_per_1k", 0.0)) / 1000.0, []
     # Cached reads and cache writes are both priced out of the input
     # tokens: a token is billed once, at exactly one of the plain,
     # cached-read, or cache-write rates. The write rate is a premium
@@ -269,7 +304,8 @@ def cache_economics(rows, prices, free_models):
 
 
 def close_enough(expected, stated):
-    return abs(expected - stated) <= max(0.01, abs(expected) * 0.001)
+    # A recomputation past the float range is inf: no stated cost matches it.
+    return math.isfinite(expected) and abs(expected - stated) <= max(0.01, abs(expected) * 0.001)
 
 
 def check_rows(rows, source, prices, free_models, verbose):
@@ -329,23 +365,28 @@ def self_test():
     total_in = inv * s["input_per_call"]
     total_out = inv * s["output_per_call"]
     baseline = (total_in * s["input_per_1k"] + total_out * s["output_per_1k"]) / 1000.0
-    cached_tokens = total_in * s["cache_share"] * s["cache_calls"]
-    after_cache = ((total_in - cached_tokens) * s["input_per_1k"]
-                   + total_out * s["output_per_1k"]) / 1000.0
-    # Routing moves 30% of calls to a free local model. A moved call
-    # costs nothing at all — its input is free too, not just its
-    # output. The old self-test removed only 30% of the output cost
-    # and kept charging input for the moved calls, which is how the
-    # worked example landed on 1,950 instead of 1,680. Price complete
-    # calls: the hosted share is 70% of the input cost and 70% of the
-    # output cost. Filtering then cuts the remaining hosted input by a
-    # quarter (the moved calls cost nothing either way, so filtering
-    # them changes nothing).
+    # Caching: every call carries a shared prefix (cache_share of its
+    # input). The cache_calls share of calls reads the prefix at the
+    # cache-read multiplier; each call that misses writes it once at
+    # the cache-write multiplier. The rest of the input is uncached.
+    prefix_tokens = total_in * s["cache_share"]
+    read_tokens = prefix_tokens * s["cache_calls"]
+    write_tokens = prefix_tokens - read_tokens
+    uncached_tokens = total_in - prefix_tokens
+    input_rate = s["input_per_1k"] / 1000.0
+    input_cost = (uncached_tokens * input_rate
+                  + read_tokens * input_rate * s["cache_read_multiplier"]
+                  + write_tokens * input_rate * s["cache_write_multiplier"])
+    output_cost = total_out * s["output_per_1k"] / 1000.0
+    after_cache = input_cost + output_cost
+    # Routing moves routing_share of calls to a free local model. A
+    # moved call costs nothing at all, input included, so the hosted
+    # share (70%) of both the input cost and the output cost remains.
+    # Filtering then cuts the remaining hosted input cost by filter_cut.
     hosted = 1.0 - s["routing_share"]
-    after_routing = ((total_in - cached_tokens) * hosted * s["input_per_1k"]
-                     + total_out * hosted * s["output_per_1k"]) / 1000.0
-    after_filtering = ((total_in - cached_tokens) * hosted * (1 - s["filter_cut"]) * s["input_per_1k"]
-                       + total_out * hosted * s["output_per_1k"]) / 1000.0
+    after_routing = (input_cost + output_cost) * hosted
+    after_filtering = (input_cost * hosted * (1 - s["filter_cut"])
+                       + output_cost * hosted)
     steps = [
         ("baseline", baseline),
         ("after_cache", after_cache),
@@ -361,11 +402,11 @@ def self_test():
         findings.append({
             "id": "COST-02", "severity": "PASS" if ok else "FAIL",
             "file": "token-economics-and-caching/SKILL.md", "line": 0,
-            "message": f"worked example {name}: computed {value:.1f}, expected {expected:.1f}",
-            "evidence": f"1,000 invocations, 2,000 in / 500 out tokens, 1 per 1k in, 3 per 1k out",
+            "message": f"worked example {name}: computed {value:.2f}, expected {expected:.2f}",
+            "evidence": "1,000 invocations, 2,000 in / 500 out tokens, 1 per 1k in, 3 per 1k out, cache reads 0.1x and cache writes 1.25x the input price",
             "remediation": "" if ok else "fix the arithmetic in the skill's worked example",
         })
-    total_ok = abs(after_filtering - 1680.0) < 0.01
+    total_ok = abs(after_filtering - s["expected"]["after_filtering"]) < 0.01
     detail["total_ok"] = total_ok
     return findings, detail
 
@@ -693,13 +734,13 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", default=".", help="cost log JSON file, or a directory of them (default: current directory)")
     parser.add_argument("--prices", default=None, help='JSON prices, e.g. {"input_per_1k": 1, "output_per_1k": 3}')
     parser.add_argument("--prices-file", default=None, help="JSON file with prices")
-    parser.add_argument("--free-models", default="", help="comma-separated model name fragments priced at 0 (local/ollama models are always free)")
+    parser.add_argument("--free-models", default="", help="comma-separated model name fragments treated as local models (names containing local/ollama always are); they are priced at local_input_per_1k / local_output_per_1k, default 0; pass your amortised GPU rate in --prices")
     parser.add_argument("--budget", type=float, default=None, help="warn when one task's total cost exceeds this")
     parser.add_argument("--before", default=None, help="before log for a savings comparison")
     parser.add_argument("--after", default=None, help="after log for a savings comparison")
     parser.add_argument("--method", choices=["cache", "routing", "filtering"], default=None,
                         help="the saving method being claimed; the script refuses the claim if its inputs did not change")
-    parser.add_argument("--self-test", action="store_true", help="recompute the skill's worked example and assert 1,680")
+    parser.add_argument("--self-test", action="store_true", help="recompute the skill's worked example and assert 1,748.25")
     parser.add_argument("--verbose", action="store_true", help="print the recomputation for each row")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
@@ -722,9 +763,8 @@ def main(argv=None):
             print("worked-example self-test — token-economics-and-caching/SKILL.md\n")
             for f in findings:
                 print(f"{f['severity']}  {f['id']}  {f['message']}")
-            print(f"\nFinal total: {detail['after_filtering']['computed']:.1f} units "
-                  f"(expected 1,680 — the old 1,950 figure was wrong: it kept "
-                  f"charging input for calls moved to the free local model).")
+            print(f"\nFinal total: {detail['after_filtering']['computed']:.2f} units "
+                  f"(expected {SELF_TEST['expected']['after_filtering']:.2f}).")
             print(f"Cost per completed task: {detail['baseline']['computed'] / 1000:.2f} "
                   f"before -> {detail['after_filtering']['computed'] / 1000:.2f} after "
                   f"(all 1,000 invocations complete).")
@@ -869,7 +909,8 @@ def main(argv=None):
     print(f"cost check — prices: input {prices['input_per_1k']} / 1k, "
           f"output {prices['output_per_1k']} / 1k, "
           f"cached {prices.get('cached_input_per_1k', 0.0)} / 1k, "
-          f"cache-write {prices.get('cache_write_per_1k', 0.0)} / 1k\n")
+          f"cache-write {prices.get('cache_write_per_1k', 0.0)} / 1k, "
+          f"{local_rate_text(prices)}\n")
     for f in findings:
         loc = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
         print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")

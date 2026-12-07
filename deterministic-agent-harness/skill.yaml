@@ -1,5 +1,5 @@
 name: "deterministic-agent-harness"
 title: "Deterministic Agent Harness"
-description: "Let a model change live structured state safely: RFC 6902 patches with predicates and arithmetic, Zod validation with self-correction, reversible staging, human approval, immutable version history, live steps and telemetry, and the evals that prove it."
+description: "Use when a model must change live structured state (a catalogue, config or records) where a bad write costs money: propose-only tools, JSON Patch with predicate paths and arithmetic, validation on a clone, staged diff, human approve/reject/modify, atomic commit and immutable history. Not for free-form agents, document editing or approval rules in general (agent-harness-safety)."
 category: "Work and knowledge"
 include_in_prompt: true
