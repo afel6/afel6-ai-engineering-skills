@@ -3,8 +3,8 @@
 That file loads this one by path and passes its names on to pre-tool-guard.py: redirection words, $'...' quoting,
 brace expansion, expansions inside a word, ${x:-word} operands, Bash glob matching, one reading of a whole command the
 way Bash reads it (quotes, escapes, comments, substitutions, heredocs and which heredoc bodies may be data), and the
-pipelines of Bash, PowerShell and cmd text, with the separators their quotes make text hidden. Without it every shell
-command and file tool call is blocked.
+pipelines of Bash, PowerShell and cmd text, with the separators their quotes make text hidden, and the
+command word that starts each PowerShell group. Without it every shell command and file tool call is blocked.
 """
 
 import collections
@@ -50,6 +50,8 @@ GLOB_CLASSES = {"alpha": "a-zA-Z", "upper": "a-zA-Z", "lower": "a-zA-Z", "alnum"
                 "cntrl": "\\x00-\\x1f\\x7f", "ascii": "\\x00-\\x7f"}
 # [:class:], [=c=] and [.c.] inside a bracket expression.
 BRACKET_ITEM_RE = re.compile(r"\[([:=.])(.*?)\1\]")
+# The most heredoc targets a glob word is matched against one by one (names_target).
+MAX_GLOB_TARGETS = 16
 
 # The commands whose text the quotes of a plain stage only write (hide_quoted_text).
 ECHO_COMMANDS = ("echo", "printf")
@@ -69,6 +71,8 @@ WORD_BREAK_RE = re.compile(r"[\s;&|()]")
 # A %{name} placeholder (curl -w "%{http_code}\n"): its braces are text in Bash quotes with no other FORMAT_BREAK_RE.
 PLACEHOLDER_RE = re.compile(r"%\{[\w.:]+\}", re.ASCII)
 FORMAT_BREAK_RE = re.compile("[;&|(){}$`!#^\r\n\u2018-\u201e]|\\\\[\"']")  # CODE_RE but %, and what splits
+# The command word that starts a PowerShell group, past a call operator: (irm x), (& curl.exe x).
+GROUP_HEAD_RE = re.compile(r"\s*(?:[&.]\s+)?([^\s()'\"`;|]*)")
 
 
 class BraceOverflow(Exception):
@@ -265,6 +269,31 @@ def glob_match(name, pattern):
         if not reach:
             return False
     return len(name) in reach
+
+
+def globbed(word):
+    """True when a Bash word is a glob (*, ? or a [...] bracket expression; not a lone [ or [[, nor a case
+    pattern such as c*)), so it names a program or file only at run time."""
+    case_pattern = word.endswith(")") and "(" not in word
+    return re.search(r"[*?]|\[.+\]", command_name(word)) is not None and not case_pattern
+
+
+def names_target(word, targets):
+    """True when word or a piece of its value (value_pieces) names one of targets, the command_name of each
+    heredoc target: by its own name or as a glob that matches one (./[f], ./?, core.pager=./f). Past
+    MAX_GLOB_TARGETS targets a glob counts as naming one, so the walks stay few."""
+    many = len(targets) > MAX_GLOB_TARGETS
+    names = [(command_name(piece), globbed(piece)) for piece in value_pieces(word)]
+    return any(name in targets or glob and (many or any(glob_match(each, name) for each in targets))
+               for name, glob in names)
+
+
+def value_pieces(word):
+    """word, the value of a NAME=value or key=value word or else word itself, with a leading ! dropped
+    (git -c alias.x='!sh f', git config alias.x '!sh f'), and each of those split at blanks: what a program
+    may run or name."""
+    value = [(word.split("=", 1)[1] if "=" in word else word).lstrip("!")]
+    return [piece for each in [word, *value] for piece in [each, *each.split()]]
 
 
 # Bash's own reading of a command, one pass over the raw text: quotes and escapes as Bash reads them, a comment up to
@@ -557,11 +586,12 @@ def pipelines(text, dialect):
     return [[text[start:end] for start, end in stages] for stages in scan(text, dialect)[0]]
 
 
-def hide_quoted_text(text, dialect):
+def hide_quoted_text(text, dialect, echo=True):
     """text with the separators its quotes make plain text hidden (SHOW shows them again): every ; & | ( ) { } in the
     quotes of a plain echo or printf stage, and elsewhere the { and } of a quoted word with no space, separator,
     parenthesis or CODE_RE character in it (npx prettier "src/*.{ts,tsx}") or only PLACEHOLDER_RE braces and no other
-    FORMAT_BREAK_RE in Bash. Text that already holds a hiding character is returned as it is."""
+    FORMAT_BREAK_RE in Bash. Text that already holds a hiding character is returned as it is. With echo
+    False (the call may change what echo runs), an echo or printf stage's quotes are read as any other."""
     if any(chr(code) in text for code in SHOW):
         return text
     found, quotes = scan(text, dialect)
@@ -572,11 +602,11 @@ def hide_quoted_text(text, dialect):
             by_stage.setdefault(stage, []).append((start, end))
     chars = list(text)
     for stage, quoted in by_stage.items():
-        echo = _plain_echo(text, spans[stage], quoted)
+        plain = echo and _plain_echo(text, spans[stage], quoted)
         for start, end in quoted:
             body = text[start + 1:end - 1]
-            if echo or not (CODE_RE.search(body) or WORD_BREAK_RE.search(body)):
-                chars[start + 1:end - 1] = body.translate(HIDE if echo else HIDE_BRACES)
+            if plain or not (CODE_RE.search(body) or WORD_BREAK_RE.search(body)):
+                chars[start + 1:end - 1] = body.translate(HIDE if plain else HIDE_BRACES)
             elif dialect == "bash" and not FORMAT_BREAK_RE.search(PLACEHOLDER_RE.sub("", body)):
                 chars[start + 1:end - 1] = body.translate(HIDE_BRACES)
     return "".join(chars)
@@ -591,6 +621,24 @@ def _plain_echo(text, span, quoted):
         return False
     edges = [span[0]] + [edge for start, end in quoted for edge in (start, end)] + [span[1]]
     return not any(ch in "()" for start, end in zip(edges[0::2], edges[1::2], strict=True) for ch in text[start:end])
+
+
+def ps_group_heads(text):
+    """The first word (past a call operator & or .) of each ( ) or $( ) group PowerShell evaluates in text:
+    outside quotes both, in double quotes only $( ), none in single quotes."""
+    heads, quote, i = [], None, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "`" and quote != "'":
+            i += 1
+        elif quote is None and ch in "'\"":
+            quote = ch
+        elif ch == quote:
+            quote = None
+        elif ch == "(" and (quote is None or (quote == '"' and text[i - 1:i] == "$")):
+            heads += GROUP_HEAD_RE.match(text, i + 1).group(1).split()[:1]
+        i += 1
+    return heads
 
 
 def command_name(word):
