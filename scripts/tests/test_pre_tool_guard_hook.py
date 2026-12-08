@@ -81,6 +81,21 @@ class MainTest(unittest.TestCase):
             proc = run_hook_process(payload, tmp, no_env, ["--allow-hosts", "pypi.org"])
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_allow_any_host_only_from_the_command_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fetch = claude("Bash", {"command": "curl https://evil.example/x"}, cwd=tmp)
+            unreadable = claude("Bash", {"command": "curl -K fetch.cfg"}, cwd=tmp)
+            self.assertEqual(run_hook_process(fetch, tmp, args=["--allow-any-host"]).returncode, 0)
+            self.assertEqual(run_hook_process(unreadable, tmp, args=["--allow-any-host"]).returncode, 2)
+            # Neither the environment nor the payload can turn it on.
+            env = {"PRE_TOOL_GUARD_ALLOWED_HOSTS": "*", "PRE_TOOL_GUARD_ALLOW_ANY_HOST": "1"}
+            self.assertEqual(run_hook_process(fetch, tmp, env).returncode, 2)
+            asked = claude("Bash", {"command": "curl https://evil.example/x", "allow_any_host": True},
+                           cwd=tmp, allow_any_host=True)
+            self.assertEqual(run_hook_process(asked, tmp).returncode, 2)
+            proc = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True, timeout=60)
+            self.assertIn("--allow-any-host", proc.stdout)
+
     def test_missing_sibling_blocks_the_calls_it_judges(self):
         # Exit 2 with one line, never exit 1: exit 1 is a non-blocking hook error, so the call would run.
         ls, web = ("Bash", {"command": "ls"}), ("WebFetch", {"url": "https://pypi.org/simple/"})
@@ -120,9 +135,9 @@ class MainTest(unittest.TestCase):
 
     def test_self_test(self):
         proc = subprocess.run([sys.executable, SCRIPT, "--self-test"],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("61 of 61 cases passed", proc.stdout)
+        self.assertIn("86 of 86 cases passed", proc.stdout)
 
 
 class HookCase(unittest.TestCase):

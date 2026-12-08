@@ -116,6 +116,16 @@ def query_chars(tool_input):
     return sum(len(text) for text in _iter_query_strings(tool_input))
 
 
+def query_denial(tool_name, tool_input, max_chars, too_large_reason):
+    """(rule, reason) for the guard when an MCP tool's strings are past max_chars or match a query-injection shape,
+    or None."""
+    if query_chars(tool_input) > max_chars:
+        return "input-too-large", too_large_reason % (max_chars, "query")
+    hit = check_query_input(tool_input)
+    return None if hit is None else ("query-injection", "tool %s input matches a query-injection pattern (%s) and is "
+                                                        "blocked by the pre-tool guard" % (tool_name, hit))
+
+
 def check_query_input(tool_input):
     """Return the label of the first query-injection pattern that
     matches any string in tool_input, as written or normalized, or None."""

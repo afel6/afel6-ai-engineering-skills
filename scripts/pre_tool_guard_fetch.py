@@ -1,11 +1,12 @@
-"""curl and wget option tables for pre-tool-guard.py, kept beside it.
+"""curl, wget and dotenv option tables for pre-tool-guard.py, kept beside it.
 
 The guard loads this file by path when it judges a fetch (curl, wget,
-iwr, irm, WebFetch) or a command that sets a variable (read and printf
-included), and reads from it the hosts the call reaches, read the way curl
-reads a URL. Without it each of those calls is blocked. Option tables
-follow curl's src/tool_getparam.c and --help all, wget's help text and the
-Invoke-WebRequest reference.
+iwr, irm, WebFetch), a command that sets a variable (read and printf
+included), dotenv, or the Grep tool's glob, and reads from it the hosts the
+call reaches, read the way curl reads a URL, whether dotenv prints .env
+values, and the --glob words the Grep tool hands rg. Without it each of
+those calls is blocked. Option tables follow curl's src/tool_getparam.c and
+--help all, wget's help text and the Invoke-WebRequest reference.
 """
 
 import re
@@ -98,10 +99,15 @@ SCHEME_SLASHES_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*:)/{1,3}(?=[^/])")
 FILE_URL_RE = re.compile(r"file:", re.IGNORECASE)
 # A WebFetch URL or url field: its scheme, unless a port follows the colon
 # (allowed.example:443 is a host). The WHATWG URL Standard's special schemes
-# skip any slashes before the host; file: and other schemes have a host only
-# in an authority right after "//" (file:///x and mailto:a@x name none).
+# skip any slashes before the host; other schemes have a host only in an
+# authority right after "//" (mailto:a@x names none). A file: URL names none:
+# it is a file on this machine (file://localhost/x is file:///x) or a share.
 URL_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):(?![0-9])")
 SPECIAL_SCHEMES = ("ftp", "http", "https", "ws", "wss")
+# A URL with one of these parses differently in Python and in a browser.
+URL_UNSAFE_RE = re.compile(r"[\\\s\x00-\x1f\x7f]")
+UNREADABLE_HOST_REASON = ("%s to a host the pre-tool guard cannot read (it does not parse, or mixes "
+                          "literal text with a variable) is blocked")
 # Windows downloaders judged like iwr (learn.microsoft.com): Start-BitsTransfer's
 # Source (position 0; Destination is position 1) and -ProxyList, the remote name
 # of each <remote> <local> pair after bitsadmin /transfer's job name and options,
@@ -132,6 +138,26 @@ PS_OPERATOR_RE = re.compile(r"(?:[-+*/%]|\?\?)?=")
 # Builtins that store what they read in a variable they name: read NAME,
 # mapfile NAME, readarray NAME, printf -v NAME.
 READ_BUILTINS = ("read", "mapfile", "readarray")
+# Programs named dotenv that print .env values: python-dotenv's list and get
+# commands, after its group options -f/--file, -q/--quote and -e/--export (each
+# takes a value), and dotenv-cli's -p NAME before -- (its -e, -v and -c take a value).
+DOTENV_PRINTERS = ("list", "get")
+DOTENV_VALUE_OPTIONS = frozenset(("-f", "--file", "-q", "--quote", "-e", "--export", "-v", "-c"))
+DOTENV_REASON = ("a program that prints .env values (dotenv list, dotenv get, dotenv -p) is blocked "
+                 "by the pre-tool guard")
+# The guard's reasons for a fetch it cannot judge, a config variable beside one and a variable a read builtin stores.
+FETCH_UNJUDGED_REASON = ("%s reads its URLs from a file or routes the call through a value the "
+                         "pre-tool guard cannot read, so it is blocked")
+CONFIG_ENV_REASON = ("a variable that points curl or wget at another config file (CURL_HOME, WGETRC, "
+                     "XDG_CONFIG_HOME, or HOME beside a fetch) is blocked: the pre-tool guard cannot read it")
+READ_ROUTE_REASON = ("read, mapfile, readarray or printf -v storing into a proxy or config variable "
+                     "(http_proxy, CURL_HOME, ...) is blocked: the pre-tool guard cannot read the value")
+# How the Grep tool (Claude Code's binary, read 2026-12-07) splits its glob into rg --glob words: at runs of
+# JavaScript's \s, which is not Python's (it holds U+FEFF, and not U+001C-U+001F or U+0085), then a word holding {
+# and } at the commas outside braces and bracket expressions, any other word at every comma; empty words dropped.
+# On Windows only \, is an escape there, elsewhere any \x: both are read.
+JS_SPACE_RE = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
+GLOB_COMMA_RES = (re.compile(r"\\,|\[[!^]?\]?[^\]]*\]|[{},]"), re.compile(r"\\.|\[[!^]?\]?[^\]]*\]|[{},]"))
 
 
 def _url_host(url):
@@ -152,16 +178,53 @@ def _decoded(host):
 def host_of(url):
     """The lowercased, percent-decoded host a WebFetch URL or url field names,
     read only from its authority, or None. One to three slashes after a special
-    scheme (http, https, ws, wss, ftp) are read as two; any other scheme has a
-    host only right after "//", so a file: path segment is never one. A word
-    with no scheme is read as host[:port][/path]."""
+    scheme (http, https, ws, wss, ftp) are read as two; a file: URL has none;
+    any other scheme has a host only right after "//". A word with no scheme
+    is read as host[:port][/path]."""
     scheme = URL_SCHEME_RE.match(url)
     rest = url[scheme.end():] if scheme else "//"
     special = scheme is not None and scheme.group(1).lower() in SPECIAL_SCHEMES
+    if scheme is not None and scheme.group(1).lower() == "file":
+        return None
     if not (special and rest.startswith("/")) and (not rest.startswith("//") or rest.startswith("///")):
         return None
     host = _url_host(url)
     return _decoded(host) if host else None
+
+
+def url_denial(url, allowed_hosts):
+    """(reason, log reason) for a WebFetch URL or url field that is blocked, or
+    None: a character parsers read differently, no host, or a host off the allowlist."""
+    if URL_UNSAFE_RE.search(url):
+        return "the fetch URL holds a backslash, space or control character, so its host cannot be judged", None
+    host = host_of(url)
+    if host is None:
+        return "the fetch URL has no host the guard can check, so the call is blocked", None
+    if host not in allowed_hosts:
+        return ("fetching from %s is blocked: the host is not on the allowlist" % host,
+                "fetching from a host that is not on the allowlist is blocked")
+    return None
+
+
+def off_allowlist(what, hosts, allowed_hosts):
+    """(reason, log reason) naming the first host off the allowlist, or None. A
+    host of None is one the guard cannot read (it does not parse, or mixes
+    literal text with a variable). The log reason never names the host, which
+    may be a misread option value such as a password."""
+    denied = [host for host in hosts if host not in allowed_hosts]
+    if not denied:
+        return None
+    if denied[0] is None:
+        return UNREADABLE_HOST_REASON % what, None
+    return ("%s to %s is blocked: the host is not on the allowlist" % (what, denied[0]),
+            "%s to a host that is not on the allowlist is blocked" % what)
+
+
+def merged(results):
+    """One (hosts, unresolved) from several, or None when any is None."""
+    if any(result is None for result in results):
+        return None
+    return [host for result in results for host in result[0]], any(result[1] for result in results)
 
 
 def _takes_value(name, option):
@@ -308,7 +371,7 @@ DOWNLOADERS = {"start-bitstransfer": _bits_sources, "bitsadmin": _bitsadmin_remo
 
 def fetch_hosts(name, args):
     """Hosts a fetch reaches: every argument that is not an option, an
-    option's value, a redirection target or a file descriptor, plus any
+    option's value, a redirection target, a file descriptor or only slashes, plus any
     http(s) URL and routing value (for a Windows downloader, the words
     DOWNLOADERS picks and any http(s) URL, or nothing for a verb that does not
     download). Returns (hosts, unresolved): a host from a variable; or None
@@ -330,7 +393,7 @@ def fetch_hosts(name, args):
         elif arg.startswith("-"):
             skip = _takes_value(name, arg)
             candidates += _option_host(name, arg)
-        else:
+        elif arg.strip("/"):  # a word of slashes only (a \ that ends a line, read as a path) names no host
             candidates.append(arg)
     return _hosts(candidates)
 
@@ -430,3 +493,54 @@ def reads_route(name, args):
         return False
     names = [_target(target) for target in targets if target]
     return any(each in CONFIG_ENV or (each != "no_proxy" and PROXY_ENV_RE.fullmatch(each)) for each in names if each)
+
+
+def prints_env(args):
+    """True when dotenv, run with args, prints .env values: its first word that
+    is neither an option nor an option's value is list or get, or a -p option
+    comes before it and before --. A value is skipped unless it starts with -."""
+    skip = False
+    for arg in args:
+        if skip and not arg.startswith("-"):
+            skip = False
+        elif arg == "--":
+            return False
+        elif arg.startswith("-p"):
+            return True
+        elif arg.startswith("-"):
+            skip = arg in DOTENV_VALUE_OPTIONS
+        else:
+            return arg in DOTENV_PRINTERS
+    return False
+
+
+def _comma_pieces(word):
+    """word split at commas as the Grep tool splits it (GLOB_COMMA_RES), under both escape rules."""
+    if "{" not in word or "}" not in word:
+        return word.split(",")
+    pieces = []
+    for regex in GLOB_COMMA_RES:
+        depth, start = 0, 0
+        for match in regex.finditer(word):
+            if match.group() in ("{", "}"):
+                depth = depth + 1 if match.group() == "{" else max(0, depth - 1)
+            elif match.group() == "," and not depth:
+                pieces.append(word[start:match.start()])
+                start = match.end()
+        pieces.append(word[start:])
+    return pieces
+
+
+def grep_glob_pieces(glob):
+    """The --glob words the Grep tool hands rg for glob (JS_SPACE_RE, _comma_pieces). A glob with a character
+    outside printable ASCII is also split at every space Python knows and judged whole, so a character that one
+    reader splits at and another does not only adds words to judge."""
+    exotic = not (glob.isascii() and glob.isprintable())
+    words = JS_SPACE_RE.split(glob) + (glob.split() if exotic else [])
+    pieces = [piece for word in words for piece in _comma_pieces(word) if piece] + ([glob] if exotic else [])
+    return list(dict.fromkeys(pieces))
+
+
+def grep_globs(glob):
+    """The words of grep_glob_pieces that can make rg search a file: a word that starts with ! only excludes."""
+    return [piece for piece in grep_glob_pieces(glob) if not piece.startswith("!")]

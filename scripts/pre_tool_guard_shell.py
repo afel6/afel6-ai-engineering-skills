@@ -1,14 +1,11 @@
 """How pre-tool-guard.py reads a command string, kept beside it.
 
-The guard loads this file by path for every shell command and file path
-it judges. It splits Bash, PowerShell and cmd text into the simple
-commands and words each shell would run, in every reading a spelling
-allows, and finds the pipelines in it; Bash text is also read once the
-way Bash itself reads it (pre_tool_guard_bash.py, which it loads). It
-also tells whether a word or path names a .env file (is_env_word) or one
-of the guard's own files (is_guard_file, writes_guard_file), and whether
-a command deletes files it picks itself (bulk_delete).
-Without it every call that carries command or path text is blocked.
+The guard loads this file by path for every shell command and file path it judges. It splits Bash, PowerShell and
+cmd text into the simple commands and words each shell would run, in every reading a spelling allows, and into
+pipelines; the quote scanner and Bash's own reading of Bash text are in pre_tool_guard_bash.py, which it loads. It also
+tells whether a word or path names a .env file (is_env_word) or one of the guard's own files (is_guard_file,
+writes_guard_file), and whether a command deletes files it picks itself (bulk_delete). Without it every call that
+carries command or path text is blocked.
 """
 
 import importlib.util
@@ -18,18 +15,11 @@ import re
 import sys
 from urllib.parse import unquote
 
-
-def _load_bash():
-    """pre_tool_guard_bash.py beside this file (Bash's own syntax), loaded by path."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pre_tool_guard_bash.py")
-    spec = importlib.util.spec_from_file_location("pre_tool_guard_bash", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-bash = _load_bash()
-# Bash's own syntax, used here and by the guard.
+# pre_tool_guard_bash.py beside this file (Bash's own syntax), loaded by path; its names are used here and by the guard.
+_BASH = importlib.util.spec_from_file_location("pre_tool_guard_bash", os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "pre_tool_guard_bash.py"))
+bash = importlib.util.module_from_spec(_BASH)
+_BASH.loader.exec_module(bash)
 REDIRECT_TOKEN, REDIRECT_RE, COMPLETE_REDIRECT_RE = bash.REDIRECT_TOKEN, bash.REDIRECT_RE, bash.COMPLETE_REDIRECT_RE
 BRACE_RE, MAX_BRACE_WORDS, BraceOverflow, UnclosedQuote = (bash.BRACE_RE, bash.MAX_BRACE_WORDS,
                                                            bash.BraceOverflow, bash.UnclosedQuote)
@@ -38,32 +28,30 @@ brace_words, brace_outline, bash_reading, join_words = (bash.brace_words, bash.b
 decode_quoting, decode_escapes = bash.decode_quoting, bash.decode_escapes
 EXPANSION, mark_expansions, parameter_operands, glob_match = (bash.EXPANSION, bash.mark_expansions,
                                                               bash.parameter_operands, bash.glob_match)
+# How quotes and escapes split text into pipelines, in each dialect.
+pipelines, hide_quoted_text, SHOW, command_name = bash.pipelines, bash.hide_quoted_text, bash.SHOW, bash.command_name
 
 
 # A backslash or backtick before a newline continues the line.
 CONTINUATION_RE = re.compile(r"[\\`]\r?\n")
-# Statement separators, and the same plus the bodies of $(...), `...`,
-# (...) and {...}. Both splits are judged: the second finds a command
-# inside a substitution, the first keeps a flag that follows one. The &
-# of a redirection (2>&1, &>file) separates nothing.
+# Statement separators, and the same plus the bodies of $(...), `...`, (...) and {...}. Both splits are judged: the
+# second finds a command inside a substitution, the first keeps a flag that follows one. The & of a redirection (2>&1,
+# &>file) separates nothing.
 TOP_SEPARATOR_RE = re.compile(r"(?:[;|\r\n]|(?<![<>])&(?!>))+")
 NESTED_SEPARATOR_RE = re.compile(r"(?:[;|\r\n(){}`]|(?<![<>])&(?!>))+")
 # A word is a redirection, or a run of quoted and unquoted text.
 WORD_RE = re.compile(REDIRECT_TOKEN + r"""|(?:"[^"]*"|'[^']*'|[^\s<>"'])+""")
-# What a simple command starts with before the word it runs: NAME=,
-# NAME+=, NAME[i]= and NAME[i]+= assignments, PowerShell's assignment
-# operators after $name, and shell keywords ({ rm -rf x; } runs rm).
+# What a simple command starts with before the word it runs: NAME=, NAME+=, NAME[i]= and NAME[i]+= assignments,
+# PowerShell's assignment operators after $name, and shell keywords ({ rm -rf x; } runs rm).
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
 ASSIGN_OPERATOR_RE = re.compile(r"(?:[-+*/%]|\?\?)?=")
 SHELL_KEYWORDS = frozenset(("if", "then", "elif", "else", "do", "while", "until", "!", "coproc", "{"))
 # cmd switches, also glued (/s/q) or doubled by Git Bash (//s).
 CMD_SWITCH_RE = re.compile(r"(?:/+[a-z?])+")
-# A segment that starts with one of these may name ".env" as text
-# (echo .env >> .gitignore reads no file), unless the command pipes
-# that text on or redirects into the file. echo's options, and piped text
-# a variable ($X, %X%) or a printf conversion (%s) fills in; with cmd on
-# either side of the pipe, a ! too (cmd's delayed !X!).
-ECHO_COMMANDS = ("echo", "printf")
+# A segment that starts with one of these may name ".env" as text (echo .env >> .gitignore reads no file), unless the
+# command pipes that text on or redirects into the file. echo's options, and piped text a variable ($X, %X%) or a
+# printf conversion (%s) fills in; with cmd on either side of the pipe, a ! too (cmd's delayed !X!).
+ECHO_COMMANDS = bash.ECHO_COMMANDS
 ECHO_OPTION_RE = re.compile(r"-[neE]+|--")
 FILLED_TEXT_RE = re.compile(r"[$%]")
 # GNU xargs options that take the next word as their value (xargs --help).
@@ -73,9 +61,8 @@ XARGS_LONG_VALUE_OPTIONS = ("--arg-file", "--delimiter", "--max-lines", "--max-a
 QUOTE_RE = re.compile(r"[\"']")
 # rd, rmdir, del or erase with its switches glued to the name (rd/s/q).
 CMD_GLUED_RE = re.compile(r"(rd|rmdir|del|erase)((?:/+[a-z?])+)", re.IGNORECASE)
-# PowerShell reads an en dash, em dash or horizontal bar as a parameter
-# dash, curly quotes as quotes, and a backtick before a character as that
-# character. Bash reads curly quotes as letters.
+# PowerShell reads an en dash, em dash or horizontal bar as a parameter dash, curly quotes as quotes, and a backtick
+# before a character as that character. Bash reads curly quotes as letters.
 PS_DASHES = str.maketrans("–—―", "---")
 PS_QUOTES = str.maketrans("‘’‚‛“”„", "''''\"\"\"")
 BACKTICK_ESCAPE_RE = re.compile(r"`(.)")
@@ -84,47 +71,64 @@ BACKTICK_ESCAPE_RE = re.compile(r"`(.)")
 PS_ESCAPE_RE = re.compile(r"`(u\{[0-9a-fA-F]{1,6}\}|[0abefnrtv])")
 # A word that names a URL (scheme:/...), percent-decoded before the .env check.
 URL_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:/")
-# cmd reads a caret as an escape, takes the command after /c or /k (glued:
-# /crd), and splits words at commas and semicolons too.
+# cmd reads a caret as an escape, takes the command after /c or /k (glued: /crd), splits words at commas and semicolons.
 CARET_RE = re.compile(r"\^(.?)", re.S)
 CMD_RUN_RE = re.compile(r"\s*(?:/+(?![ck])[a-z?](?::\w*)?\s*)*/+[ck]", re.IGNORECASE)
 WORD_DELIMITERS = {"powershell": "[,]", "cmd": "[,;]"}
-# What quotes and escapes text, per dialect, when a pipe is looked for.
-QUOTE_CHARS = {"bash": "'\"", "powershell": "'\"", "cmd": '"'}
-ESCAPE_CHARS = {"bash": "\\", "powershell": "`", "cmd": "^"}
 # Quoted text, where a shell expands no brace group.
 QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
+# Who reads a heredoc body Bash runs nothing in (data_blanked): cat and tee with their output in a file only write
+# it; python and node run it as code, so its words that name a .env file (split at CODE_WORD_SPLIT_RE) stay judged.
+DATA_READERS = {"cat": "file", "tee": "file", "python": "code", "python3": "code", "py": "code", "node": "code"}
+STDOUT_REDIRECTS = frozenset((">", ">>", "1>", "1>>", "&>", "&>>"))
+# A word that sends their output on to a stream, not a file: a copy or read-write open of standard output (>&2, 1>&2,
+# 1<>), or a device path other than /dev/null (_device_path: /dev/stdout, ../../dev/stdout, /proc/self/fd/1).
+STREAM_WORD_RE = re.compile(r"1?(?:>&|<>)")
+CODE_WORD_SPLIT_RE = re.compile(r"[\s'\"`(),;{}<>|&]+")
 
-# The guard, the files it loads and the settings that register it:
-# writing them could switch the guard off, so file tools and shell writes may not.
+# The guard, the files it loads and the settings that register it, which file tools and shell writes may not change.
 GUARD_SCRIPTS = ("pre-tool-guard.py", "pre_tool_guard_shell.py", "pre_tool_guard_queries.py",
                  "pre_tool_guard_fetch.py", "pre_tool_guard_selftest.py", "pre_tool_guard_bash.py")
 SETTINGS_DIRS = (".claude", ".gemini")
 SETTINGS_FILES = ("settings.json", "settings.local.json")
-# Commands that write the files they name: Bash's, PowerShell's cmdlets with
-# their aliases (Get-Alias in pwsh 7.6 and Windows PowerShell 5.1), and cmd's
-# built-ins copy, move, ren, rename, del, erase, rd and rmdir.
-SHELL_WRITE_COMMANDS = frozenset((
-    "cp", "mv", "rm", "rmdir", "tee", "sed", "dd", "truncate", "ln", "install", "rename",
-    "copy-item", "copy", "cpi", "move-item", "move", "mi", "remove-item", "ri", "del", "erase", "rd",
-    "set-content", "sc", "add-content", "ac", "out-file", "new-item", "ni", "rename-item", "rni", "ren",
-))
-# Deletes of files the command picks itself (find(1), git-clean(1), rsync(1)):
-# find's deleting actions and what its -exec or -execdir may run (-ok asks first),
-# git's global options that take the next word, and rsync's --del... options.
+# PowerShell cmdlets (with their aliases, Get-Alias in pwsh 7.6 and Windows PowerShell 5.1) that take the file they
+# write from the pipeline: -Path or -LiteralPath binds by property name (Get-Command), so gi x | sc -Value y writes x.
+PIPELINE_PATH_WRITERS = frozenset((
+    "copy-item", "copy", "cpi", "cp", "move-item", "move", "mi", "mv", "remove-item", "ri", "rm", "del", "erase",
+    "rd", "rmdir", "set-content", "sc", "add-content", "ac", "clear-content", "clc", "out-file", "new-item", "ni",
+    "rename-item", "rni", "ren", "clear-item", "cli", "set-item", "si", "expand-archive", "compress-archive",
+    "set-itemproperty", "sp", "set-acl", "start-bitstransfer"))
+# Commands that write the files they name: Bash's, those cmdlets, others that write a path given them, cmd's built-ins
+# copy, move, ren, rename, del, erase, rd and rmdir, and the fetchers, which write what they fetch.
+SHELL_WRITE_COMMANDS = PIPELINE_PATH_WRITERS | frozenset((
+    "tee", "sed", "dd", "truncate", "ln", "install", "rename", "tee-object", "export-csv", "epcsv",
+    "export-clixml", "start-transcript", "curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod",
+    "bitsadmin", "certutil"))
+# Deletes of files the command picks itself (find(1), git-clean(1), rsync(1)): find's deleting actions and what its
+# -exec or -execdir may run (-ok asks first), and git's global options that take the next word. rsync deletes with a
+# word that starts with --del but not --delay (bulk_delete).
 DELETE_VERBS = frozenset(("find", "git", "rsync", "shred"))
 FIND_DELETERS = frozenset(("rm", "unlink", "rmdir", "shred"))
 GIT_VALUE_OPTIONS = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
                                "--shallow-file", "--attr-source"))
 # git -c alias.NAME=!TEXT: git runs TEXT as a shell command (git-config(1)).
 GIT_ALIAS_RE = re.compile(r"alias\.[^=]*=!(.*)", re.IGNORECASE | re.S)
-# Programs named dotenv that print .env values: python-dotenv's list and get
-# commands, after its group options -f/--file, -q/--quote and -e/--export (each
-# takes a value), and dotenv-cli's -p NAME before -- (its -e, -v and -c take a value).
-DOTENV_PRINTERS = ("list", "get")
-DOTENV_VALUE_OPTIONS = frozenset(("-f", "--file", "-q", "--quote", "-e", "--export", "-v", "-c"))
-DOTENV_REASON = ("a program that prints .env values (dotenv list, dotenv get, dotenv -p) is blocked "
-                 "by the pre-tool guard")
+# grep, egrep, fgrep and rg by bare name, with their options that take no value (grep's alike in GNU, BSD and busybox):
+# past only these the first operand is the pattern (guard's _grep_pattern; GREP_HEAD_RE: a stage up to it or a last -e),
+# judged when it may stand for other words (a glob, braces, an expansion) or GREP_UNSURE_RE finds grep may not be grep,
+# a word list may drop a word or PowerShell (Gemini's shell) may end a quote elsewhere (a curly quote, \").
+GREP_FLAGS = {**dict.fromkeys(("grep", "egrep", "fgrep"), frozenset("acEFGHhIiLlnoPqRrsvwxz0123456789")),
+              "rg": frozenset("bcFHhiILlNnoPpqSsUuVvwxz0.")}
+GREP_ENV = {**dict.fromkeys(GREP_FLAGS, "GREP_OPTIONS"), "rg": "RIPGREP_CONFIG_PATH"}  # in the guard's environment too
+GREP_HEAD_RE = re.compile(r"\s*(?:%s)\s+" % "|".join(r"{0}(?:\s+-[{1}]+)*(?:\s+-[{1}]*e)?".format(
+    name, re.escape("".join(sorted(flags)))) for name, flags in GREP_FLAGS.items()))
+UNSURE_PATTERN_RE = re.compile(r"[*?\[{`]|\$[\w{(@*#?!$-]")
+# A function definition: ( ), blanks, continuations and comment lines (one reaching a ( ends the scan), then a body.
+FUNCTION_DEF = r"\(\s*\)(?:[\s\\]|#[^\n(]*\n)*(?:[{(\[]|#[^\n(]*\(|(?:if|for|while|until|case|select)\b)"
+FUNCTION_DEF_RE = re.compile(FUNCTION_DEF)
+GREP_UNSURE_RE = re.compile(r"''|\"\"|" + FUNCTION_DEF + r"|\b(?:alias|"
+                            r"function|eval|source|hash|enable)\b|(?:^|[;&|({\n])\s*\.\s|\bPATH\b|\bBASH_|"
+                            r"[\ue000-\ue006\u2018-\u201e]|" r'\\"|(?i:ripgrep_config_path|grep_options)')
 
 # .env templates hold no secrets and pass.
 ENV_TEMPLATES = (".env.example", ".env.sample")
@@ -134,34 +138,41 @@ GLOB_CHARS = "*?["
 # Where a word splits into parts that may each name a file (--env-file=.env,
 # .env::$DATA, k@.env): =, : and @ outside a bracket expression ([[:alpha:]]).
 PART_SPLIT_RE = re.compile(r"[=:@](?![^\[]*\])")
+# PowerShell's provider-qualified path: FileSystem::x is x.
+PROVIDER_RE = re.compile(r"^(?:microsoft\.powershell\.core[\\/])?filesystem::", re.IGNORECASE)
+# A guard-name glob that also matches one of these matches any file of its kind (*.py, *), so it names no guard file.
+NEUTRAL_NAMES = ("x", "x.py", "x.json")
+# The command word that starts a PowerShell group, past a call operator: (irm x), (& curl.exe x).
+GROUP_HEAD_RE = re.compile(r"\s*(?:[&.]\s+)?([^\s()'\"`;|]*)")
+# PowerShell commands that run a group's output as code (iex (irm ...), pwsh -c (irm ...)).
+PS_CODE_RUNNERS = frozenset(("iex", "invoke-expression", "pwsh", "powershell", "&", "."))
+# A short option group whose last letter takes a value glued to it (-o.claude/x).
+SHORT_GROUP_RE = re.compile(r"-[A-Za-z]+(?=[^A-Za-z])")
 # Cut from the end of a name: dots and spaces (Windows drops them) and closing
 # punctuation. A ] that may close a bracket expression (.en[uv]) is also kept.
 NAME_END = " .),];}"
 CLOSERS = "),];}"
 
 
-def words_of(segment):
-    """Split one segment into words: quotes dropped ('a b' is one word),
-    a redirection apart (cat<.env) unless quoted ('>' keeps its quotes),
-    unquoted {a,b} groups expanded (past
-    MAX_BRACE_WORDS words BraceOverflow), switches glued to rd split off."""
+def words_of(segment, outline=False):
+    """Split one segment into words: quotes dropped ('a b' is one word), a redirection apart (cat<.env) unless
+    quoted ('>' keeps its quotes), unquoted {a,b} groups expanded (past MAX_BRACE_WORDS words BraceOverflow, or with
+    outline the brace_outline words), switches glued to rd split off."""
     words = []
     for raw in WORD_RE.findall(segment):
         word = QUOTE_RE.sub("", raw)
-        # A quoted '>' is an argument: it keeps its quotes, so it is no redirection.
         word = raw if word != raw and REDIRECT_RE.fullmatch(word) else word
         expanded = brace_words(word) if BRACE_RE.search(QUOTED_RE.sub("", raw)) else [word]
-        if expanded is None:
+        if expanded is None and not outline:
             raise BraceOverflow()
-        for each in filter(None, expanded):
+        for each in filter(None, expanded or brace_outline(word)):
             glued = CMD_GLUED_RE.fullmatch(each)
             words += glued.groups() if glued else [each]
     return words
 
 
 def dialect_text(command, dialect):
-    """command as its dialect reads quotes: PowerShell's curly quotes as
-    quotes, and cmd's text from the command after /c or /k on."""
+    """command as its dialect reads quotes: PowerShell's curly quotes as quotes, and cmd's text after /c or /k."""
     if dialect == "powershell":
         return command.translate(PS_QUOTES)
     run = CMD_RUN_RE.match(command) if dialect == "cmd" else None
@@ -177,9 +188,8 @@ def _ps_char(match):
 
 
 def word_spellings(word):
-    """word and the words it may also stand for: its ${x:-WORD} operands, an
-    assignment's value split at whitespace (x=" .env"; cat $x), and a URL
-    percent-decoded (file:///p/.e%6Ev)."""
+    """word and the words it may also stand for: its ${x:-WORD} operands, an assignment's value split at whitespace
+    (x=" .env"; cat $x), and a URL percent-decoded (file:///p/.e%6Ev)."""
     operand = parameter_operands(word)
     found = [word] + ([operand] if operand is not None else [])
     found += [piece for each in found if ASSIGNMENT_RE.match(each) for piece in each.split("=", 1)[1].split()]
@@ -187,10 +197,9 @@ def word_spellings(word):
 
 
 def _readings(command, dialect):
-    """command as each reading sees it. Continuations are read joined and
-    not, $'...' and $"..." both as Bash quoting and as plain text, \\ as a
-    path separator (PowerShell, cmd) and as Bash's escape, ` as PowerShell's
-    escape; in cmd ^ as an escape, and the word delimiters of the dialect."""
+    """command as each reading sees it. Continuations are read joined and not, $'...' and $"..." both as Bash quoting
+    and as plain text, \\ as a path separator (PowerShell, cmd) and as Bash's escape, ` as PowerShell's escape; in cmd ^
+    as an escape, and the word delimiters of the dialect."""
     plain = dialect_text(command.replace("\r\n", "\n").replace(">|", ">").translate(PS_DASHES), dialect)
     plain = CARET_RE.sub(r"\1", plain) if dialect == "cmd" else plain
     texts = set()
@@ -205,49 +214,97 @@ def _readings(command, dialect):
 
 
 def _reading_parts(command, dialect):
-    """The word lists of every reading's segments and pipeline stages."""
+    """The word lists of every reading's segments and pipeline stages. In Bash only Bash's own reading (bash_reading)
+    raises BraceOverflow: a word these readings misread (a \\" in double quotes) gives its brace_outline."""
     for text in sorted(_readings(command, dialect)):
         parts = [part for regex in (TOP_SEPARATOR_RE, NESTED_SEPARATOR_RE) for part in regex.split(text)]
         for part in parts + [stage for stages in pipelines(text, dialect) for stage in stages]:
-            yield words_of(part)
+            yield words_of(part.translate(SHOW), dialect == "bash")
 
 
 def segments(command, dialect, strict=False):
-    """Every simple command in a command string, as word lists, in every
-    reading. Quotes hide no separator, and a split at the unquoted ones
-    only keeps a quoted command line whole (bash -c 'cat f | sh'). Bash
-    text is also read as Bash reads it (bash_reading); with strict, a quote
-    still open at its end raises UnclosedQuote."""
+    """Every simple command in a command string, as word lists, in every reading: split at every separator, quoted
+    ones too unless _quoted_text_hidden hides them, and at the unquoted ones only (bash -c 'cat f | sh' stays whole),
+    and as Bash reads it (bash_reading); with strict, an unclosed quote raises UnclosedQuote."""
     reading = bash_reading(command) if dialect == "bash" else None
     if strict and reading is not None and not reading.closed:
         raise UnclosedQuote()
     seen, found = set(), []
-    for words in list(_reading_parts(command, dialect)) + [list(each) for each in (reading.stages if reading else ())]:
+    stages = [list(each) for each in (reading.stages if reading else ())]
+    for words in list(_reading_parts(_quoted_text_hidden(command, dialect), dialect)) + stages:
         if words and tuple(words) not in seen:
             seen.add(tuple(words))
             found.append(words)
     return found
 
 
+def _quoted_text_hidden(command, dialect):
+    """hide_quoted_text, and in Bash, unless GREP_UNSURE_RE finds grep may not be grep, every ; & | ( ) { } in a grep
+    stage's quoted pattern (GREP_HEAD_RE): '...' or "..." with no $ * ? [ {, and no backtick in either."""
+    hidden = hide_quoted_text(command, dialect)
+    if dialect != "bash" or GREP_UNSURE_RE.search(command):
+        return hidden
+    scanned, quotes = bash.scan(hidden, "bash")
+    spans, chars = [span for each in scanned for span in each], list(hidden)
+    for start, end, stage, quote in quotes:
+        if GREP_HEAD_RE.fullmatch(hidden, spans[stage][0], start) and "`" not in hidden[start:end] and (
+                quote == "'" or not UNSURE_PATTERN_RE.search(hidden, start, end)):
+            chars[start + 1:end - 1] = hidden[start + 1:end - 1].translate(bash.HIDE)
+    return "".join(chars)
+
+
 def all_pipelines(command, dialect):
-    """pipelines() of command as its dialect reads it, and in Bash also the
-    pipes Bash's own reading finds, a process substitution and a here-string
-    read as one (sh <(echo x) and sh <<< 'x' as echo x | sh)."""
+    """pipelines() of command in its dialect, in Bash also bash_reading's (sh <(echo x), sh <<< x as echo x | sh)."""
     found = pipelines(dialect_text(command, dialect), dialect)
     return found + [list(each) for each in bash_reading(command).pipelines] if dialect == "bash" else found
 
 
-def command_start(words, dialect):
-    """Index of the word a simple command runs: past assignments, shell
-    keywords, redirections with their targets and, outside Bash (where $x
-    is a word to expand and run), PowerShell's $name = ..."""
+def data_blanked(command, keep=False):
+    """Bash text with each heredoc body that is only data blanked, line breaks kept (\\r\\n read as \\n): one
+    bash_reading finds Bash runs nothing in, read by DATA_READERS. A code body keeps its words naming a .env file, or
+    with keep (the call may run a body) all of it. A named dev or proc folder, or keep, keeps cat and tee bodies."""
+    reading, text = bash_reading(command), command.replace("\r\n", "\n")
+    if not reading.data or "\0" in command:
+        return command
+    devices = keep or any(_device_path(word, "/x") for stage in reading.stages for word in stage)
+    for start, end, words in reversed(reading.data):
+        if (kind := _data_reader(words, devices)) is not None:
+            kept = [word for word in CODE_WORD_SPLIT_RE.split(text[start:end]) if kind == "code" and is_env_word(word)]
+            body = "\n" + text[start:end] if keep else "\n" * text.count("\n", start, end)
+            text = text[:start] + " ".join(kept) + body + text[end:]
+    return text
+
+
+def _data_reader(words, devices=False):
+    """The DATA_READERS kind of the command a stage runs (command_start, no keyword skipped) or None; cat and tee only
+    with output redirected (STDOUT_REDIRECTS), no word sending it on (STREAM_WORD_RE, _device_path) and no devices."""
+    i = command_start(words, "bash", keywords=False)
+    kind = DATA_READERS.get(command_name(words[i])) if i < len(words) else None
+    stream = devices or any(STREAM_WORD_RE.match(word) or _device_path(word) for word in words)
+    return kind if kind == "code" or (STDOUT_REDIRECTS.intersection(words) and not stream) else None
+
+
+def _device_path(word, suffix=""):
+    """True when word, a word it may stand for (word_spellings: D=/dev, ${D:-/dev}) or a run of path characters in
+    either (CDPATH=/x:/dev, eval "cd /dev"), other than /dev/null, may name a device once suffix is added: . and ..
+    folded, its first part past leading / or .. parts (a path may start in /) is dev or proc in any case or a glob."""
+    for path in [run for each in word_spellings(word) for run in [each] + re.findall(r"[\w./~!^-]+", each)]:
+        parts = re.sub(r"^(?:\.\.(?:/|$))+", "", posixpath.normpath(path + suffix).lstrip("/")).split("/")
+        if path != "/dev/null" and parts[1:] and any(glob_match(name, parts[0].lower()) for name in ("dev", "proc")):
+            return True
+    return False
+
+
+def command_start(words, dialect, keywords=True):
+    """Index of the word a simple command runs: past assignments, redirections with their targets and, with keywords,
+    shell keywords, a lone assignment operator and outside Bash ($x is a word to run there) PowerShell's $name = ..."""
     i = 0
     while i < len(words):
         word = words[i]
         if REDIRECT_RE.fullmatch(word):
             i += 1 if COMPLETE_REDIRECT_RE.fullmatch(word) else 2
-        elif (ASSIGNMENT_RE.match(word) or ASSIGN_OPERATOR_RE.fullmatch(word) or word.lower() in SHELL_KEYWORDS
-              or (dialect != "bash" and word.startswith("$"))):
+        elif ASSIGNMENT_RE.match(word) or keywords and (ASSIGN_OPERATOR_RE.fullmatch(word) or (
+                word.lower() in SHELL_KEYWORDS) or (dialect != "bash" and word.startswith("$"))):
             i += 1
         else:
             break
@@ -255,8 +312,7 @@ def command_start(words, dialect):
 
 
 def xargs_command_index(words, i):
-    """Index in words of the command xargs runs, read from i (past xargs):
-    its options and their values skipped."""
+    """Index in words of the command xargs runs, read from i (past xargs): its options and their values skipped."""
     while i < len(words) and words[i].startswith("-") and words[i] != "-":
         word, i = words[i], i + 1
         if word == "--":
@@ -272,54 +328,22 @@ def xargs_command_index(words, i):
     return i
 
 
-def _escaped(text, i, quote, dialect):
-    """True when text[i] escapes the next character: Bash \\ and PowerShell `
-    outside single quotes (Bash's $'...' included), cmd ^ outside quotes."""
-    if text[i] != ESCAPE_CHARS[dialect] and not (quote == "$'" and text[i] == "\\"):
-        return False
-    return quote is None or quote == "$'" or (quote == '"' and dialect != "cmd")
-
-
-def _separator(text, i, dialect):
-    """Length of the chain separator at text[i] that ends a pipeline (;, newline,
-    &&, ||, and in Bash and cmd a lone & that is not part of a redirect), or 0."""
-    pair = text[i:i + 2]
-    if pair in ("&&", "||"):
-        return 2
-    lone_amp = dialect != "powershell" and text[i - 1:i] not in ("<", ">") and pair != "&>"
-    return 1 if text[i] in ";\n" or (text[i] == "&" and lone_amp) else 0
-
-
-def pipelines(text, dialect):
-    """Each pipeline in text as its stage texts, split at the |, |& and chain
-    separators that no quote or escape of the dialect hides."""
-    found, stages, start, quote, i = [], [], 0, None, 0
+def ps_group_heads(text):
+    """The first word (past a call operator & or .) of each ( ) or $( ) group PowerShell evaluates in text: outside
+    quotes both, in double quotes only $( ), none in single quotes."""
+    heads, quote, i = [], None, 0
     while i < len(text):
-        if _escaped(text, i, quote, dialect):
-            i += 2
-        elif quote is not None:
-            quote = None if text[i] == quote[-1] else quote
+        ch = text[i]
+        if ch == "`" and quote != "'":
             i += 1
-        elif text[i] in QUOTE_CHARS[dialect]:
-            quote = "$'" if text[i - 1:i + 1] == "$'" and dialect == "bash" else text[i]
-            i += 1
-        elif text[i] == "|" and text[i:i + 2] != "||":
-            stages, start = stages + [text[start:i]], i + (2 if text[i:i + 2] == "|&" else 1)
-            i = start
-        elif _separator(text, i, dialect):
-            found, stages = found + [stages + [text[start:i]]], []
-            i += _separator(text, i, dialect)
-            start = i
-        else:
-            i += 1
-    return found + [stages + [text[start:]]]
-
-
-def command_name(word):
-    """Lowercased basename without parentheses or .exe: /bin/rm, ("curl.exe")
-    and curl.exe name rm and curl."""
-    name = word.lower().rsplit("/", 1)[-1].strip("()")
-    return name[:-4] if name.endswith(".exe") else name
+        elif quote is None and ch in "'\"":
+            quote = ch
+        elif ch == quote:
+            quote = None
+        elif ch == "(" and (quote is None or (quote == '"' and text[i - 1:i] == "$")):
+            heads += GROUP_HEAD_RE.match(text, i + 1).group(1).split()[:1]
+        i += 1
+    return heads
 
 
 def _rm_flags(arg):
@@ -350,10 +374,9 @@ def delete_flags(words):
 
 
 def echo_texts(stage, dialect, reader=None):
-    """The texts a plain echo or printf stage writes, as written and with its
-    escapes decoded (printf, echo -e, echo \\0NNN), or None when the stage is
-    anything else or its text holds a variable or a printf conversion. reader:
-    the dialect of the shell the text is piped into."""
+    """The texts a plain echo or printf stage writes, as written and with its escapes decoded (printf, echo -e, echo
+    \\0NNN), or None when the stage is anything else or its text holds a variable or a printf conversion. reader: the
+    dialect of the shell the text is piped into."""
     stage = decode_quoting(stage)
     words = words_of(CARET_RE.sub(r"\1", stage) if dialect == "cmd" else stage)
     if not words or command_name(words[0]) not in ECHO_COMMANDS:
@@ -369,22 +392,18 @@ def echo_texts(stage, dialect, reader=None):
 
 
 def normal_path(path):
-    """path as Windows and POSIX resolve it: / separators, the drive (C:)
-    dropped, an NTFS stream (::$DATA) and trailing dots and spaces cut from
-    each part, . and .. folded."""
-    parts = re.sub(r"^[A-Za-z]:", "", path.replace("\\", "/")).split("/")
+    """path as Windows and POSIX resolve it: PowerShell's provider prefix (FileSystem::) and the drive (C:) dropped, /
+    separators, an NTFS stream (::$DATA) and trailing dots and spaces cut from each part, . and .. folded."""
+    parts = re.sub(r"^[A-Za-z]:", "", PROVIDER_RE.sub("", path).replace("\\", "/")).split("/")
     return posixpath.normpath("/".join(part.split(":", 1)[0].rstrip(" .") or part for part in parts))
 
 
 def is_env_word(word, dot_gate=True):
-    """True when a word names a .env file: its basename, or a part of
-    it after =, : or @ (--env-file=.env, .env::$DATA, k@.env), is .env or
-    .env.<name> in any case, trailing dots dropped as Windows does, or
-    a glob that can match one, as written or with . and .. folded
-    (.env\\.). The same holds for the words word_spellings gives. With
-    dot_gate (Bash, the Glob tool) a glob counts only when it starts with a dot or names env, as Bash globs skip
-    dotfiles; cmd, PowerShell and the Grep tool's globs have no such rule.
-    Templates (.env.example) pass."""
+    """True when a word names a .env file: its basename, or a part of it after =, : or @ (--env-file=.env, .env::$DATA,
+    k@.env), is .env or .env.<name> in any case, trailing dots dropped as Windows does, or a glob that can match one, as
+    written or with . and .. folded (.env\\.). The same holds for the words word_spellings gives. With dot_gate (Bash,
+    the Glob tool) a glob counts only when it starts with a dot or names env, as Bash globs skip dotfiles; cmd,
+    PowerShell and the Grep tool's globs have no such rule. Templates (.env.example) pass."""
     return any(_names_env(each, dot_gate) for each in word_spellings(word))
 
 
@@ -398,9 +417,7 @@ def _names_env(word, dot_gate):
 
 
 def lone_star(word):
-    """True when word is made only of * characters, optionally followed by any
-    of ) ] } , ; (*, **, *), **]). In cmd and PowerShell a lone * is also
-    multiplication and Select-Object's every property."""
+    """True when word is only * characters, then any of ) ] } , ; (*, **]): cmd and PowerShell multiply with it."""
     return not word.rstrip(CLOSERS).strip("*")
 
 
@@ -429,34 +446,47 @@ def _env_name_matches(name, dot_gate):
 
 
 def is_guard_file(path):
-    """True when path names one of the guard's files or a settings file."""
+    """True when path names one of the guard's files or a settings file, by
+    name or by a glob that only such a name matches (_match_level)."""
     for each in (path, normal_path(path)):
         parts = each.replace("\\", "/").lower().rstrip(" ./").split("/")
-        if parts[-1] in GUARD_SCRIPTS or (
-                len(parts) > 1 and parts[-2] in SETTINGS_DIRS and parts[-1] in SETTINGS_FILES):
+        levels = (_match_level(parts[-2], SETTINGS_DIRS), _match_level(parts[-1], SETTINGS_FILES)) if len(
+            parts) > 1 else (0,)
+        if _match_level(parts[-1], GUARD_SCRIPTS) == 2 or (min(levels) and max(levels) == 2):
             return True
     return False
 
 
 def is_guard_dir(path):
-    """True when path is a folder that holds settings files (.claude, .gemini)."""
-    return normal_path(path).lower().rsplit("/", 1)[-1] in SETTINGS_DIRS
+    """True when path is a folder that holds settings files (.claude, .gemini), by name or glob."""
+    return _match_level(normal_path(path).lower().rsplit("/", 1)[-1], SETTINGS_DIRS) == 2
+
+
+def _match_level(part, names):
+    """2 when part is one of names or a glob that matches one and no NEUTRAL_NAMES name (pre*.py, .cl*), 1 for a glob
+    that matches one and a neutral name too (*.py, *), else 0."""
+    if part in names:
+        return 2
+    if not any(ch in part for ch in GLOB_CHARS) or not any(glob_match(name, part) for name in names):
+        return 0
+    return 1 if any(glob_match(name, part) for name in NEUTRAL_NAMES) else 2
 
 
 def option_values(word):
-    """word and, in an option word, the value after its first = or :
-    (--target-directory=x, -Path:x, --command=TEXT)."""
+    """word and, in an option word, the value after its first = or : (--target-directory=x, -Path:x, --command=TEXT)."""
     return [word] + [word.split(sep, 1)[1] for sep in "=:" if word.startswith("-") and sep in word]
 
 
 def path_values(word):
-    """option_values, and the value after = in any other word (dd of=x)."""
-    return option_values(word) + ([word.split("=", 1)[1]] if "=" in word and not word.startswith("-") else [])
+    """option_values, the value after = in any other word (dd of=x), and the
+    text after a short option group's letters (curl -so.claude/settings.json)."""
+    glued = SHORT_GROUP_RE.match(word)
+    return option_values(word) + ([word.split("=", 1)[1]] if "=" in word and not word.startswith("-") else []) + (
+        [word[glued.end():]] if glued else [])
 
 
 def writes_guard_file(words, positions):
-    """True when a segment redirects output into, or runs a write
-    command on, one of the guard's files or a settings file."""
+    """True when a segment redirects into, or runs a write command on, one of the guard's files or a settings file."""
     writer = any(command_name(words[i]) in SHELL_WRITE_COMMANDS for i in positions)
     previous = ""
     for word in words:
@@ -465,6 +495,43 @@ def writes_guard_file(words, positions):
                for path in path_values(word)):
             return True
         previous = word
+    return False
+
+
+def pipes_a_guard_path(stages, dialect, names_at):
+    """True when a pipeline stage names a guard file or folder and a later stage writes the paths the pipe hands it:
+    in PowerShell a cmdlet whose -Path binds from the pipeline (gi x | Set-Content), elsewhere an xargs that runs a
+    write command. names_at: the guard's reading of which words run."""
+    last = max((i for i, stage in enumerate(stages) if i and _writes_piped_paths(stage, dialect, names_at)), default=0)
+    return any(is_guard_file(path) or is_guard_dir(path) for stage in stages[:last]
+               for words in segments(stage, dialect) for word in words for path in path_values(word))
+
+
+def _writes_piped_paths(stage, dialect, names_at):
+    """True when a pipeline stage writes the paths the pipe hands it (pipes_a_guard_path)."""
+    if dialect == "powershell":
+        return any(names & PIPELINE_PATH_WRITERS for words in segments(stage, dialect) for _, names in names_at(words))
+    words = words_of(stage)
+    at = next((i for i, names in names_at(words) if "xargs" in names), None)
+    run = [] if at is None else words[xargs_command_index(words, at + 1):]
+    return any(names & SHELL_WRITE_COMMANDS for _, names in names_at(run))
+
+
+def runs_download(command, dialect, names_at, fetchers):
+    """True when a fetch (one of fetchers) has its output run as code: in Bash a $(...) or backtick substitution where
+    a command runs (eval "$(curl ...)", sh -c "$(curl ...)"), in PowerShell a group handed to iex, pwsh, & or .
+    (iex (irm ...)). names_at: the guard's reading of which words run."""
+    if dialect == "bash":
+        return any(index in dict(names_at(words)) and any(
+            names & fetchers for each in body for _, names in names_at(each))
+            for words, index, body in bash_reading(command).runs)
+    if dialect != "powershell":
+        return False
+    for stage in (each for stages in pipelines(dialect_text(command, dialect), dialect) for each in stages):
+        runners = {name for _, names in names_at(words_of(stage)) for name in names} & PS_CODE_RUNNERS
+        if (runners or "[scriptblock]::create" in stage.lower()) and any(
+                command_name(head) in fetchers for head in ps_group_heads(stage)):
+            return True
     return False
 
 
@@ -484,8 +551,10 @@ def git_alias_texts(args):
 
 
 def _git_clean_flags(args):
-    """(force, d/x/X, dry run) set by git clean's arguments; -e takes a value."""
-    found, skip = set(), False
+    """(force, d/x/X, dry run) set by git clean's arguments, read as git's parse-options reads them: a long option may
+    be cut to a unique prefix (--forc, --dr), the last of -n, --dry-run and --no-dry-run (also cut, --no-d) decides the
+    dry run, and -e or --exclude takes a value."""
+    found, dry, skip = set(), False, False
     for word in args:
         if skip:
             skip = False
@@ -493,21 +562,31 @@ def _git_clean_flags(args):
         if word == "--":
             break
         if word.startswith("--"):
-            found |= {"f"} if len(word) > 2 and "--force".startswith(word) else set()
-            found |= {"n"} if word == "--dry-run" else set()
-            skip = "=" not in word and len(word) > 2 and "--exclude".startswith(word)
+            name = word[2:]
+            found |= {"f"} if name and "force".startswith(name) else set()
+            dry = _dry_run_after(name, dry)
+            skip = "=" not in name and bool(name) and "exclude".startswith(name)
         elif word.startswith("-"):
             letters = word[1:].split("e", 1)
             found |= set(letters[0])
+            dry = dry or "n" in letters[0]
             skip = len(letters) > 1 and not letters[1]
-    return "f" in found, bool(found & set("dxX")), "n" in found
+    return "f" in found, bool(found & set("dxX")), dry
+
+
+def _dry_run_after(name, dry):
+    """The dry run after git clean's long option --name: on for --dry-run or a
+    prefix of it (--d), off for --no-dry-run or a prefix of it (--no-d)."""
+    if name and "dry-run".startswith(name):
+        return True
+    negated = name[3:] if name.startswith("no-") else ""
+    return False if negated and "dry-run".startswith(negated) else dry
 
 
 def bulk_delete(name, args):
-    """True when name, run with args, deletes files it picks itself: find
-    -delete, find -exec or -execdir running rm, unlink, rmdir or shred, git
-    clean with -f and -d, -x or -X (not -n or --dry-run), rsync with an option
-    that starts with --del but not --delay (--del, --delete*), and shred."""
+    """True when name, run with args, deletes files it picks itself: find -delete, find -exec or -execdir running rm,
+    unlink, rmdir or shred, git clean with -f and -d, -x or -X (not when a dry run is on), rsync with an option that
+    starts with --del but not --delay (--del, --delete*), and shred."""
     if name == "find":
         return "-delete" in args or any(action in ("-exec", "-execdir") and command_name(run) in FIND_DELETERS
                                         for action, run in zip(args, args[1:], strict=False))
@@ -518,22 +597,3 @@ def bulk_delete(name, args):
         force, tree, dry = _git_clean_flags(args[i + 1:]) if args[i:i + 1] == ["clean"] else (False,) * 3
         return force and tree and not dry
     return name == "shred"
-
-
-def prints_env(args):
-    """True when dotenv, run with args, prints .env values: its first word that
-    is neither an option nor an option's value is list or get, or a -p option
-    comes before it and before --. A value is skipped unless it starts with -."""
-    skip = False
-    for arg in args:
-        if skip and not arg.startswith("-"):
-            skip = False
-        elif arg == "--":
-            return False
-        elif arg.startswith("-p"):
-            return True
-        elif arg.startswith("-"):
-            skip = arg in DOTENV_VALUE_OPTIONS
-        else:
-            return arg in DOTENV_PRINTERS
-    return False
