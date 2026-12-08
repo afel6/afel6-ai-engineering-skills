@@ -12,24 +12,12 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from guard_helpers import SCRIPT, claude, gemini, guard  # noqa: E402
+from guard_helpers import SCRIPT, DecideCase, claude, gemini, guard  # noqa: E402
 
 EMPTY = frozenset()
 ALLOWED = frozenset({"allowed.example"})
 EGRESS = "curl-non-allowlisted-host"
 RM = "rm-recursive-force"
-
-
-class DecideCase(unittest.TestCase):
-    def assert_deny(self, payload, allowed, rule):
-        result = guard.decide(payload, allowed)
-        self.assertEqual(result["decision"], "deny", payload)
-        self.assertEqual(result["rule"], rule, payload)
-
-    def assert_allow(self, payload, allowed, rule):
-        result = guard.decide(payload, allowed)
-        self.assertEqual(result["decision"], "allow", payload)
-        self.assertEqual(result["rule"], rule, payload)
 
 
 class FieldRoutingTest(DecideCase):
@@ -76,14 +64,19 @@ class FieldRoutingTest(DecideCase):
                     gemini("grep_search", {"pattern": ".", "path": ".env"}),
                     gemini("search_file_content", {"pattern": ".", "include": ".env"}),
                     gemini("glob", {"pattern": "**/.env"}),
-                    # Gemini's glob matches dotfiles, so *nv reaches .env.
-                    gemini("glob", {"pattern": "*nv"}),
+                    # Gemini's glob lists names: a pattern that starts with a dot or names env counts.
+                    gemini("glob", {"pattern": ".env*"}), gemini("glob", {"pattern": "**/.e*"}),
+                    gemini("glob", {"pattern": "config/.*"}), gemini("glob", {"pattern": "**/*env*"}),
+                    # Content readers keep no leading-dot gate.
+                    gemini("grep_search", {"pattern": "KEY", "include": "*nv"}),
                     gemini("list_directory", {"dir_path": "C:/proj/.env"}),
                     gemini("read_many_files", {"include": ["src/**", ".env"]})],
                    [claude("mcp__filesystem__read_file", {"path": "README.md"}),
                     claude("mcp__filesystem__read_file", {"path": ".env.example"}),
                     gemini("grep_search", {"pattern": "TODO", "include": "*.js"}),
-                    gemini("glob", {"pattern": "**/*.py"}), gemini("list_directory", {"dir_path": "src"}),
+                    gemini("glob", {"pattern": "**/*.py"}), gemini("glob", {"pattern": "*"}),
+                    gemini("glob", {"pattern": "**/*"}), gemini("glob", {"pattern": "*nv"}),
+                    gemini("list_directory", {"dir_path": "src"}),
                     gemini("read_many_files", {"include": ["src/**/*.ts"]})],
                    "env-file")
 
@@ -112,11 +105,12 @@ class FieldRoutingTest(DecideCase):
         self.assert_allow(claude("mcp__rag__query", {"query": "a" * cap}), ALLOWED, "unjudged-tool")
 
     def test_url_host_is_read_only_from_its_authority(self):
+        # A file: URL is a file on this machine or a network share, never a host to fetch from.
         nowhere = ["file:///allowed.example/etc/passwd", "file:/allowed.example/etc/passwd",
                    "FILE:///allowed.example/x", "mailto:a@allowed.example", "postgres:///allowed.example/x",
-                   "about:blank", "back"]
+                   "about:blank", "back", "file://allowed.example/share/x", "File://Allowed.example/x"]
         reached = ["https://allowed.example/x", "https:///allowed.example/x", "allowed.example/x",
-                   "allowed.example:443/x", "postgres://allowed.example/db", "file://allowed.example/share/x"]
+                   "allowed.example:443/x", "postgres://allowed.example/db"]
         self.pairs([claude("WebFetch", {"url": url, "prompt": "p"}) for url in nowhere]
                    + [claude("mcp__browser__navigate", {"url": url}) for url in nowhere],
                    [claude("WebFetch", {"url": url, "prompt": "p"}) for url in reached]

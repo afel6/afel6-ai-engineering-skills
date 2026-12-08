@@ -1,68 +1,49 @@
 #!/usr/bin/env python3
 """Runtime pre-tool guard: block destructive tool calls before they run.
 
-The runtime half of the agent-harness-safety skill: a PreToolUse hook
-for Claude Code and a BeforeTool hook for Gemini CLI, so a prompt rule
-is never the only thing between the agent and a harmful action.
+The runtime half of the agent-harness-safety skill: a PreToolUse hook for Claude Code and a BeforeTool hook for Gemini
+CLI. Payload (code.claude.com/docs/en/hooks, gemini-cli docs/hooks): one UTF-8 JSON object on stdin with
+hook_event_name, tool_name, tool_input and cwd. Exit 2 blocks the call with stderr as the reason; exit 0 leaves the
+normal flow.
 
-Payload (code.claude.com/docs/en/hooks, gemini-cli docs/hooks): one
-UTF-8 JSON object on stdin with hook_event_name, tool_name, tool_input
-and cwd. Exit 2 blocks the call with stderr as the reason; exit 0 leaves
-the normal flow.
+It blocks recursive deletes, deletes of files a command picks itself (find -delete, git clean -fdx, rsync --delete,
+shred), fetches and proxies to hosts off the allowlist, a download a shell runs as code ($(curl ...), iex (irm ...)),
+reads and writes of .env files (templates pass) and dotenv list, get and -p, environment dumps, writes to this script
+and the settings that register it (a fetch's output file and a path piped to a writer included), text piped into a shell
+that echo or printf did not write as plain text, and query-injection shapes in MCP tools (in Gemini CLI, any tool it
+does not know by name). Any tool it does not know by name is judged by its command, cmd, url, ws.url and path fields;
+text handed to pwsh, bash or cmd is read with that shell's rules. Every form, and what passes, is listed in
+agent-harness-safety/references/pre-tool-guard.md.
 
-It blocks recursive deletes, deletes of files a command picks itself
-(find -delete, git clean -fdx, rsync --delete, shred), fetches and
-proxies to hosts off the allowlist, reads and writes of .env files
-(templates pass) and dotenv list, get and -p, environment dumps, writes
-to this script and the settings that register it, text piped into a
-shell that echo or printf did not write as plain text, and
-query-injection shapes in MCP tools (in Gemini CLI, any tool it does not
-know by name). Shell, file and fetch tools are known by name; any other
-tool is judged by its command, cmd, url, ws.url and path fields. Text
-handed to pwsh, bash or cmd is read with that shell's rules. Every form,
-and what passes, is listed in agent-harness-safety/references/pre-tool-guard.md.
+It fails closed: input that is not a UTF-8 JSON object, a missing field, text past MAX_JUDGED_CHARS or MAX_QUERY_CHARS,
+and any internal error exit 2 with one line on stderr, and a second line when the log write fails. An unknown hook event
+is allowed and logged. It reads the command text without running it, so code that builds a delete or a fetch at runtime
+(eval of a variable, python -c) passes, and a curl whose host is only a variable is allowed with an unresolved-host
+note.
 
-It fails closed: input that is not a UTF-8 JSON object, a missing field,
-text past MAX_JUDGED_CHARS or MAX_QUERY_CHARS, and any internal error
-exit 2 with one line on stderr, and a second line when the log write
-fails. An unknown hook event is not a pre-tool call, so it is allowed and
-logged. It reads the command text without running it, so code that builds
-a delete or a fetch at runtime (eval of a variable, python -c) passes.
-Each heredoc line is judged as a command, so a commit message given
-through a heredoc is blocked when a line names .env or starts with a
-recursive delete: use git commit -F <file>. A curl whose host is only a
-variable is allowed with an unresolved-host note.
+Allowlist: empty, so every host a fetch, a WebFetch URL or a URL field names is blocked until hosts are added with
+--allow-hosts in the hook command, PRE_TOOL_GUARD_ALLOWED_HOSTS (comma-separated) or ALLOWED_HOSTS below.
+--allow-any-host counts every host as allowed instead: only the allowlist test changes, so a URL that names no host
+(file:, mailto:), a fetch target it cannot read, an unsafe WebFetch URL, a .env upload and every other rule still block.
+Nothing in a payload or the environment turns it on.
 
-Allowlist: empty, so every host a curl, wget, iwr, irm,
-Start-BitsTransfer, bitsadmin /transfer or certutil -urlcache argument,
-a WebFetch URL or a URL field names is blocked until hosts are added with
---allow-hosts in the hook command, PRE_TOOL_GUARD_ALLOWED_HOSTS
-(comma-separated) or ALLOWED_HOSTS below. Other programs that fetch
-(git clone, pip install) are not judged. Add only hosts the project uses.
+Log: denials and allows it could not fully judge, one JSON line each in .claude/hooks.log under the payload's cwd, never
+the command, a host, a URL or file contents. A denial line is the evidence harness-audit.py asks for under HAR-08.
 
-Log: denials (an internal error while judging included, rule
-internal-error) and allows it could not fully judge, one JSON line each in
-.claude/hooks.log under the payload's cwd: timestamp, hook id, event,
-tool, ids, decision, rule, reason and note, never the command, a host,
-a URL or file contents. A denial line is the evidence harness-audit.py
-asks for under HAR-08. A failed log write keeps the decision and says so.
-
-Beside it, loaded by path: pre_tool_guard_shell.py and pre_tool_guard_bash.py
-(how Bash, PowerShell and cmd split a command; without either, every
-call with command or path text is blocked), pre_tool_guard_queries.py
-(query patterns; without it every MCP call is blocked),
-pre_tool_guard_fetch.py (curl and wget options; without it every fetch,
-certutil and bitsadmin call, URL field, read, printf and command with an
-= in a word is blocked) and
-pre_tool_guard_selftest.py (--self-test cases).
+Beside it, loaded by path: pre_tool_guard_shell.py and pre_tool_guard_bash.py (without either, every call with command
+or path text is blocked), pre_tool_guard_queries.py (without it every MCP call is blocked), pre_tool_guard_fetch.py
+(without it every fetch, certutil and bitsadmin call, URL field, read, printf and command with an = in a word is
+blocked) and pre_tool_guard_selftest.py (--self-test cases).
 
 Usage (Python 3.10+, standard library only; exit 2 blocks, 0 allows):
     python pre-tool-guard.py < payload.json
     python pre-tool-guard.py --allow-hosts pypi.org,files.pythonhosted.org < payload.json
+    python pre-tool-guard.py --allow-any-host < payload.json
     python pre-tool-guard.py --self-test
 """
 
 import argparse
+import collections
 import functools
 import importlib.util
 import json
@@ -81,73 +62,74 @@ LOG_REL_PATH = os.path.join(".claude", "hooks.log")
 # adds the hosts this project fetches from (see the docstring).
 ALLOWED_HOSTS = ()
 
-# Tools this guard knows by name, per host. Any other tool is judged by the
-# fields it carries (_check_fields), an MCP tool (in Gemini CLI, any other
-# tool) is checked for query injections too, and an allowed one is logged
-# as unjudged-tool.
+# Tools this guard knows by name, per host. Any other tool is judged by the fields it carries (_check_fields), an MCP
+# tool (in Gemini CLI, any other tool) is checked for query injections too, and an allowed one is logged as
+# unjudged-tool.
 SHELL_TOOLS = {"claude-code": ("Bash", "PowerShell"), "gemini-cli": ("run_shell_command",)}
 FILE_TOOLS = {"claude-code": ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob"),
               "gemini-cli": ("read_file", "write_file", "replace")}
 FETCH_TOOLS = {"claude-code": ("WebFetch",), "gemini-cli": ("web_fetch",)}
 EVENTS = {"PreToolUse": "claude-code", "BeforeTool": "gemini-cli"}
 MCP_TOOL_PREFIX = "mcp__"
-# Per file tool: the field it cannot run without, and the fields that
-# name what it touches. Grep's pattern is a search regex, not a path,
-# so only its path and glob are judged. Any other file tool needs one
-# of PATH_FIELDS.
+# Per file tool: the field it cannot run without, and the fields that name what it touches. Grep's pattern is a search
+# regex, not a path, so only its path and glob are judged. Any other file tool needs one of PATH_FIELDS.
 FILE_TOOL_FIELDS = {
     "Grep": ("pattern", ("path", "glob")),
     "Glob": ("pattern", ("pattern", "path")),
     "NotebookEdit": ("notebook_path", ("notebook_path",)),
 }
 PATH_FIELDS = ("file_path", "path")
-# Any other tool: a string command or cmd is shell text (Monitor runs it in the
-# Bash tool's shell; any other is read as Bash and as PowerShell, since the guard
-# cannot tell which runs it), url and ws.url are fetch targets, and these
-# fields (a string or a list of strings) name files.
+# Any other tool: a string command or cmd is shell text (Monitor runs it in the Bash tool's shell; any other is read as
+# Bash and as PowerShell, since the guard cannot tell which runs it), url and ws.url are fetch targets, and these fields
+# (a string or a list of strings) name files.
 COMMAND_FIELDS = ("command", "cmd")
 FIELD_PATHS = ("path", "file_path", "paths", "include", "dir_path", "source", "destination", "from", "to")
 COMMAND_DIALECTS = {"Monitor": ("bash",)}
 OTHER_DIALECTS = ("bash", "powershell")
 # Gemini CLI tools that only read: their paths get the .env rule, not the guard-file one.
 GEMINI_READERS = ("grep_search", "search_file_content", "glob", "list_directory", "read_many_files")
-# Caps, in characters, on the command, URL and path text and on the query text
-# a call carries; past one the call is blocked. At each cap the slowest input
-# measured on 2026-12-06 was answered in under 2 s (see the reference).
+# Caps, in characters, on the command, URL and path text and on the query text a call carries; past one the call is
+# blocked. At each cap the slowest input measured on 2026-12-06 was answered in under 2 s (see the reference).
 JUDGED_FIELDS = COMMAND_FIELDS + ("url", "notebook_path", "glob") + FIELD_PATHS
 MAX_JUDGED_CHARS = 16000
 MAX_QUERY_CHARS = 60000
 TOO_LARGE_REASON = "the call carries more than %d characters of %s text, so the pre-tool guard blocked it"
 ENV_FILE_REASON = "reading or writing a .env file is blocked by the pre-tool guard"
 
-# A bare call to one of these dumps the environment (or the shell
-# state) to stdout, so it is blocked only with no arguments at all:
-# `export FOO=1` and `set -e` are ordinary and allowed.
+# A bare call to one of these dumps the environment (or the shell state) to stdout, so it is blocked only with no
+# arguments at all: `export FOO=1` and `set -e` are ordinary and allowed.
 ENV_DUMP_COMMANDS = ("env", "printenv", "export", "set")
-# PowerShell's environment drive: listing it dumps every variable.
+# Words before a dump that leave it bare: sudo env and exec env still dump.
+ENV_DUMP_RUNNERS = ("sudo", "doas", "exec", "command", "builtin")
+# PowerShell's environment drive: listing it dumps every variable. In Bash text (a JS or YAML
+# key) it counts only where the text may reach PowerShell (_may_reach_powershell), and in all of
+# Gemini CLI's shell tool, which runs in powershell.exe on Windows.
 ENV_DRIVE_WORDS = ("env:", "env:/", "env:*", "env:/*")
+POWERSHELL_RUNNERS = frozenset(("pwsh", "powershell", "ssh"))
 
-# Commands that run another command: in a segment that starts with one
-# of these, a delete or a fetch is looked for at every word, and quoted
-# words are judged as commands of their own.
+# Commands that run another command: in a segment that starts with one of these, a delete or a fetch is looked for at
+# every word, and quoted words are judged as commands of their own.
 WRAPPER_COMMANDS = frozenset((
     "sudo", "doas", "su", "env", "command", "builtin", "exec", "nohup", "time", "nice",
     "timeout", "stdbuf", "xargs", "find", "watch", "ssh", "wsl", "sh", "bash", "zsh",
     "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "iex",
     "invoke-expression", "start-process", "saps", "start", "foreach-object", "trap",
     "source", ".", "&", "busybox", "chroot", "setsid", "flock", "strace", "ltrace",
-    "winpty", "script",
+    "winpty", "script", "ionice", "taskset", "unshare", "chrt", "numactl",
 ))
 # Interpreters a wrapper hands text to, and the rules that text is read by
 # (pwsh -c "rm -r x" is PowerShell's rm, bash -c 'rm -r x' is Bash's).
 INTERPRETERS = {"pwsh": "powershell", "powershell": "powershell", "cmd": "cmd",
                 **dict.fromkeys(("sh", "bash", "zsh", "dash", "ksh", "fish"), "bash")}
-# Shells that run text piped into them (iex runs the piped string; in Bash,
-# source and . run it through /dev/stdin).
+# Shells that run text piped into them (iex runs the piped string; in Bash, source and . run it through /dev/stdin).
 PIPE_SHELLS = {**INTERPRETERS, "iex": "powershell", "invoke-expression": "powershell", "source": "bash", ".": "bash"}
-# Commands that read the rest of their line as one command line: cmd /c r^d /s x
-# is rd /s x, and eval 'rm -r' '-f x' is rm -r -f x. Past MAX_NESTED_LINES of
-# them in one command, the call is blocked rather than read line by line.
+# Commands that may run a heredoc body written to a file or change what cat, tee, python or node runs, the shells by
+# family (rbash, ksh93, bash5, yash, posh), and the target names that make a body a script.
+BODY_RUNNERS = frozenset(PIPE_SHELLS).union("eval trap hash enable alias function".split())
+SHELL_RE = re.compile(r"(?:r?(?:ba|z)|(?:m|l|o|pd|r)?k|[ady]?a|po|[oy]|t?c)?sh(?:-?[\d.]+)?|fish")
+SCRIPT_NAME_RE = re.compile(r"\.(?:sh|bash|zsh|ksh|ps1|psm1|bat|cmd)$")
+# Commands that read the rest of their line as one command line: cmd /c r^d /s x is rd /s x, and eval 'rm -r' '-f x' is
+# rm -r -f x. Past MAX_NESTED_LINES of them in one command, the call is blocked rather than read line by line.
 LINE_RUNNERS = frozenset(("cmd", "eval"))
 MAX_NESTED_LINES = 4
 # PowerShell Remove-Item and its aliases, and cmd's rd and del: a
@@ -160,19 +142,13 @@ FETCHERS = FETCH_COMMANDS | {"start-bitstransfer", "bitsadmin", "certutil"}
 KNOWN_VERBS = WRAPPER_COMMANDS | PS_DELETE_COMMANDS | FETCH_COMMANDS | set(PIPE_SHELLS) | {"rm"}
 # What xargs may run only with text that echo or printf wrote.
 XARGS_DANGER = (KNOWN_VERBS | FETCHERS) - {"find"}
-FETCH_UNJUDGED_REASON = ("%s reads its URLs from a file or routes the call through a value the "
-                         "pre-tool guard cannot read, so it is blocked")
 EGRESS_RULE = "curl-non-allowlisted-host"
-CONFIG_ENV_REASON = ("a variable that points curl or wget at another config file (CURL_HOME, WGETRC, "
-                     "XDG_CONFIG_HOME, or HOME beside a fetch) is blocked: the pre-tool guard cannot read it")
 # Builtins that store what they read in a variable they name (read NAME, printf -v NAME).
 ROUTE_READERS = frozenset(("read", "mapfile", "readarray", "printf"))
-READ_ROUTE_REASON = ("read, mapfile, readarray or printf -v storing into a proxy or config variable "
-                     "(http_proxy, CURL_HOME, ...) is blocked: the pre-tool guard cannot read the value")
-UNREADABLE_HOST_REASON = ("%s to a host the pre-tool guard cannot read (it does not parse, or mixes "
-                          "literal text with a variable) is blocked")
 PIPED_REASON = ("text piped into a shell (sh, bash, pwsh, cmd, iex) is judged only when echo or printf "
                 "writes it with no variable, so the pre-tool guard blocked the call")
+DOWNLOAD_RUN_REASON = ("a download a shell runs as code ($(curl ...), `curl ...`, iex (irm ...)) is blocked by the "
+                       "pre-tool guard, whatever the host")
 XARGS_REASON = ("text piped into xargs that runs a delete, a fetch, a shell or a wrapper is judged only when "
                 "echo or printf writes it with no variable, so the pre-tool guard blocked the call")
 NESTING_REASON = ("a command hands more than %d command lines to cmd or eval, so the pre-tool guard cannot "
@@ -195,14 +171,25 @@ GUARD_ERROR = ("the pre-tool guard hit an internal error (%s) and blocked the ca
 EXPANSION_RE = re.compile(r"[$`]")
 # A group ((...), {...}, $(...), `...`) whose output may feed a pipe.
 GROUP_RE = re.compile(r"[(){}`]")
-# A URL with one of these parses differently in Python and in a browser.
-URL_UNSAFE_RE = re.compile(r"[\\\s\x00-\x1f\x7f]")
+# Kept by every text a command hands on (_check_command): drive and dumpers for _env_dump, grep_ok for _grep_pattern.
+JudgeContext = collections.namedtuple("JudgeContext", "drive dumpers grep_ok")
+TOP_CONTEXT = JudgeContext(False, frozenset(), True)
 
 
 def load_allowed_hosts(cli_value=""):
     """Merge the constant, the env var and --allow-hosts into one set."""
     items = list(ALLOWED_HOSTS) + os.environ.get("PRE_TOOL_GUARD_ALLOWED_HOSTS", "").split(",")
     return {host for item in items + (cli_value or "").split(",") if (host := item.strip().lower().rstrip("."))}
+
+
+class AnyHost(frozenset):
+    """The allowlist of --allow-any-host: every host the guard can read is on it."""
+
+    def __contains__(self, host):
+        return host is not None
+
+
+ANY_HOST = AnyHost()
 
 
 def _allow(rule="allowed", reason="no deny rule matched"):
@@ -213,9 +200,7 @@ def _deny(rule, reason, log_reason=None):
     """A denial. log_reason replaces reason in the log, so a host (which
     may be a misread option value such as a password) never lands there."""
     result = {"decision": "deny", "rule": rule, "reason": reason}
-    if log_reason is not None:
-        result["log_reason"] = log_reason
-    return result
+    return result if log_reason is None else {**result, "log_reason": log_reason}
 
 
 def _missing_field(tool_name, field):
@@ -229,27 +214,25 @@ def _is_env_word(word, dot_gate=True):
 
 
 def _name(word):
-    """Lowercased basename without parentheses or .exe: /bin/rm, ("curl.exe")
-    and curl.exe name rm and curl."""
+    """Lowercased basename without parentheses or .exe, a PowerShell build by its family: /bin/rm, ("curl.exe") and
+    pwsh-preview.exe name rm, curl and pwsh (shell.command_name)."""
     return _shell().command_name(word)
 
 
 def _verbs(word, dialect):
-    """The names a command word may run: its own and, for a Bash glob with a
-    letter in it (/usr/bin/r?; not *, nor a case pattern such as c*) ), every
-    verb the guard knows that the glob matches."""
+    """The names a command word may run: its own and, for a Bash glob with a letter or a bracket in it (/usr/bin/r?,
+    [^0-9]?; not *, .**, nor a case pattern such as c*) ), every verb the guard knows that the glob matches."""
     name = _name(word)
     case_pattern = word.endswith(")") and "(" not in word
-    globbed = any(ch in name for ch in _shell().GLOB_CHARS) and name.strip("*?")
+    globbed = any(ch in name for ch in _shell().GLOB_CHARS) and any(ch.isalpha() or ch == "[" for ch in name)
     if dialect != "bash" or case_pattern or not globbed:
         return {name}
     return {name} | {verb for verb in KNOWN_VERBS if _shell().glob_match(verb, name)}
 
 
 def _command_positions(words, dialect):
-    """(indexes of the words that run as commands, wrapped): the first word
-    past assignments, keywords and redirections, and every later one after
-    a wrapper or after a Bash command word that is an expansion ($SHELL -c)."""
+    """(indexes of the words that run as commands, wrapped): the first word past assignments, keywords and redirections,
+    and every later one after a wrapper or after a Bash command word that is an expansion ($SHELL -c)."""
     start = _shell().command_start(words, dialect)
     if start >= len(words):
         return [], False
@@ -257,6 +240,11 @@ def _command_positions(words, dialect):
             dialect == "bash" and EXPANSION_RE.search(words[start])):
         return range(start, len(words)), True
     return [start], False
+
+
+def _names_at(dialect):
+    """For the shell module: words -> (index, names it may run) of each word that runs as a command."""
+    return lambda words: [(i, _verbs(words[i], dialect)) for i in _command_positions(list(words), dialect)[0]]
 
 
 def _is_recursive_delete(name, flags, powershell):
@@ -267,28 +255,91 @@ def _is_recursive_delete(name, flags, powershell):
     return name in PS_DELETE_COMMANDS and recurse
 
 
-def _env_file_named(words, echo_text, dialects):
-    """True when a segment names a .env file. In echo text the name is
-    only text, unless it is the target of a redirection. A cmd or PowerShell
-    wildcard has no leading-dot rule, but a word made only of * characters,
-    optionally followed by any of ) ] } , ; (shell.lone_star), is not judged:
-    a lone * is also PowerShell's multiplication and Select-Object's every
-    property."""
+def _env_file_named(words, echo_text, dialects, pattern=-1):
+    """True when a segment names a .env file. In echo text the name is only text, unless it is the target of a
+    redirection; so is words[pattern], grep's pattern operand. A cmd or PowerShell wildcard has no leading-dot rule, but
+    a word made only of * characters, optionally followed by any of ) ] } , ; (shell.lone_star), is not judged: a lone *
+    is also PowerShell's multiplication and Select-Object's every property."""
     previous = ""
-    for word, dialect in zip(words, dialects):
+    for i, (word, dialect) in enumerate(zip(words, dialects)):
         windows = dialect != "bash"
-        if (not (windows and _shell().lone_star(word)) and _is_env_word(word, not windows)
+        if (i != pattern and not (windows and _shell().lone_star(word)) and _is_env_word(word, not windows)
                 and (not echo_text or _shell().REDIRECT_RE.fullmatch(previous))):
             return True
         previous = word
     return False
 
 
-def _env_dump(words):
-    if any(word.lower() in ENV_DRIVE_WORDS for word in words):
+def _env_dump(words, dialects, drive, dumpers):
+    """A dump (bare past NAME=value words and ENV_DUMP_RUNNERS, or a dumper variable such as $P after
+    P=/usr/bin/env), or an env: drive word read as PowerShell or cmd, or as Bash with drive."""
+    if any(w.lower() in ENV_DRIVE_WORDS and (drive or d != "bash") for w, d in zip(words, dialects, strict=True)):
         return True
-    rest = words[1:] if _name(words[0]) in ("sudo", "doas") else words
-    return len(rest) == 1 and _name(rest[0]) in ENV_DUMP_COMMANDS
+    rest = list(words)
+    while rest and (_shell().ASSIGNMENT_RE.match(rest[0]) or _name(rest[0]) in ENV_DUMP_RUNNERS):
+        rest = rest[1:]
+    return len(rest) == 1 and (_name(rest[0]) in ENV_DUMP_COMMANDS or rest[0] in dumpers)
+
+
+def _dump_variables(segments):
+    """$NAME and ${NAME} of each variable the text sets to a dumper (P=/usr/bin/env, export P=env)."""
+    found = [word.split("=", 1) for words in segments for word in words if _shell().ASSIGNMENT_RE.match(word)]
+    return {form % name.rstrip("+") for name, value in found for form in ("$%s", "${%s}")
+            if _name(value) in ENV_DUMP_COMMANDS}
+
+
+def _grep_pattern(words, start):
+    """Index in words of the pattern operand of the grep or rg run as words[start], or -1 (GREP_FLAGS, GREP_ENV)."""
+    flags, found, ended = _shell().GREP_FLAGS.get(words[start]), -1, False
+    for i in range(start + 1, len(words)) if flags and _shell().GREP_ENV[words[start]] not in os.environ else ():
+        if ended or words[i] == "-" or not words[i].startswith("-"):
+            found = i if found < 0 else found
+        elif words[i] != "--" and (words[i].startswith("--") or not set(words[i][1:]) <= flags):
+            return -1
+        ended = ended or words[i] == "--"
+    return found if found > 0 and not _shell().UNSURE_PATTERN_RE.search(words[found]) else -1
+
+
+def _at_run_time(word):
+    """A command word naming its program only at run time ($p, ${p/X/}, `...`, xargs' {}; not $D/x, which runs x)."""
+    return re.search(r"[$`{\x00]", _name(_shell().mark_expansions(word))) is not None
+
+
+def _run_words(stage, program=False):
+    """The words of a Bash stage at a command position or, with program, only the program it runs when that is known
+    before run time and no wrapper: its command word or the one after `timeout DURATION` (node: timeout 60 node f)."""
+    i = _shell().command_start(stage, "bash")
+    i += 2 if re.fullmatch(r"timeout [\d.]+[smhd]?", " ".join(map(_name, stage[i:i + 2]))) else 0
+    if program and stage[i:] and not (_verbs(stage[i], "bash") & WRAPPER_COMMANDS or _at_run_time(stage[i])):
+        return stage[i:i + 1]
+    return [stage[j] for j in _command_positions(stage, "bash")[0]]
+
+
+def _may_reach_powershell(command, segments):
+    """Any word of Bash text (quoted text split at spaces) names a POWERSHELL_RUNNERS program, or a command word of
+    Bash's own reading (_run_words) names one by a glob or is known only at run time (_at_run_time)."""
+    return any(_name(piece) in POWERSHELL_RUNNERS for words in segments for w in words for piece in w.split()) or any(
+        _at_run_time(w) or _verbs(w, "bash") & POWERSHELL_RUNNERS for stage in _shell().bash_reading(command).stages
+        for w in _run_words(stage))
+
+
+def _may_run_bodies(command):
+    """Bash text whose heredoc bodies may run as commands, so none is data: outside the bodies a function definition
+    (shell.FUNCTION_DEF_RE) or PATH or BASH_ in a word, a target naming a script (SCRIPT_NAME_RE), or among a stage's
+    _run_words (only its program when known, so node runs t.mjs as data) a shell (SHELL_RE), a BODY_RUNNERS name
+    (source, eval), a heredoc's target (./f) or, in a stage naming one, a program known only at run time ($X f)."""
+    shell, reading, outside = _shell(), _shell().bash_reading(command), command.replace("\r\n", "\n")
+    if not reading.data:
+        return False
+    for start, end, _ in reversed(reading.data):
+        outside = outside[:start] + outside[end:]
+    targets = {_name(word) for *_, words in reading.data for i, word in enumerate(words) if i > shell.command_start(
+        words, "bash", False) and not shell.REDIRECT_RE.fullmatch(word) and not words[i - 1].startswith("<<")}
+    return bool(shell.FUNCTION_DEF_RE.search(outside) or any(map(SCRIPT_NAME_RE.search, targets)) or any(
+        re.search(r"\b(?:PATH|BASH_)", word) for words in reading.stages for word in words) or any(
+        _verbs(run, "bash") & (BODY_RUNNERS | targets) or SHELL_RE.fullmatch(_name(run)) or named and _at_run_time(run)
+        for stage in reading.stages for named in [targets.intersection(map(_name, stage))]
+        for word in _run_words(stage, True) for run in [word, *word.split()]))
 
 
 def _word_dialects(words, positions, dialect):
@@ -301,23 +352,21 @@ def _word_dialects(words, positions, dialect):
     return dialects
 
 
-def _nested_result(text, allowed_hosts, dialect, depth):
-    """Judge text a command hands on as a command of its own. Returns
-    (deny result or None, unresolved)."""
-    nested = _check_command(text, allowed_hosts, dialect, depth + 1)
+def _nested_result(text, allowed_hosts, dialect, depth, context):
+    """Judge text a command hands on as a command of its own: (deny result or None, unresolved)."""
+    nested = _check_command(text, allowed_hosts, dialect, depth + 1, context)
     return (nested, False) if nested["decision"] == "deny" else (None, "note" in nested)
 
 
-def _check_nested(words, dialects, allowed_hosts, depth):
-    """Judge each quoted word of a wrapper's segment (bash -c 'rm -rf ~'), and the
-    text after = or : in an option word (su --command='rm -rf ~'), as a command in
-    the dialect it is handed to. Returns (deny or None, unresolved)."""
+def _check_nested(words, dialects, allowed_hosts, depth, context):
+    """Judge each quoted word of a wrapper's segment (bash -c 'rm -rf ~'), and the text after = or : in an option word
+    (su --command='rm -rf ~'), as a command in the dialect it is handed to. Returns (deny or None, unresolved)."""
     unresolved = False
     texts = [(text, dialect) for word, dialect in zip(words, dialects, strict=True)
              for text in _shell().option_values(word)]
     for text, dialect in texts:
         if re.search(r"[\s{]", text):
-            denied, found = _nested_result(text, allowed_hosts, dialect, depth)
+            denied, found = _nested_result(text, allowed_hosts, dialect, depth, context)
             if denied is not None:
                 return denied, False
             unresolved = unresolved or found
@@ -325,16 +374,9 @@ def _check_nested(words, dialects, allowed_hosts, depth):
 
 
 def _off_allowlist(what, hosts, allowed_hosts):
-    """A denial naming the first host off the allowlist, or None. A host of
-    None is one the guard cannot read (it does not parse, or mixes literal
-    text with a variable)."""
-    denied = [host for host in hosts if host not in allowed_hosts]
-    if not denied:
-        return None
-    if denied[0] is None:
-        return _deny(EGRESS_RULE, UNREADABLE_HOST_REASON % what)
-    return _deny(EGRESS_RULE, "%s to %s is blocked: the host is not on the allowlist" % (what, denied[0]),
-                 "%s to a host that is not on the allowlist is blocked" % what)
+    """A denial naming the first host off the allowlist (fetch.off_allowlist), or None."""
+    denied = _fetch().off_allowlist(what, hosts, allowed_hosts)
+    return None if denied is None else _deny(EGRESS_RULE, *denied)
 
 
 def _spellings(words):
@@ -346,34 +388,26 @@ def _spellings(words):
                                                                          else [words])]
 
 
-def _merged(results):
-    """One (hosts, unresolved) from several, or None when any is None."""
-    if any(result is None for result in results):
-        return None
-    return [host for result in results for host in result[0]], any(result[1] for result in results)
-
-
-def _check_position(name, spellings, i, flags, dialect, allowed_hosts, depth):
-    """Judge word i, run as name, with the words after it (spellings: the
-    segment's words as _spellings gives them, the first as written; flags:
-    their delete_flags). Returns (deny or None, unresolved)."""
+def _check_position(name, spellings, i, flags, dialect, allowed_hosts, depth, context):
+    """Judge word i, run as name, with the words after it (spellings: the segment's words as _spellings gives them, the
+    first as written; flags: their delete_flags). Returns (deny or None, unresolved)."""
     words = spellings[0]
     if _is_recursive_delete(name, flags, dialect == "powershell"):
-        return _deny("rm-recursive-force", "a recursive delete (rm with recursive and force flags, "
-                                           "Remove-Item -Recurse, rd /s) is blocked by the pre-tool "
-                                           "guard"), False
+        return _deny("rm-recursive-force", "a recursive delete (rm with recursive and force flags, Remove-Item "
+                                           "-Recurse, rd /s) is blocked by the pre-tool guard"), False
     if name in LINE_RUNNERS and depth < MAX_NESTING:
-        return _nested_result(" ".join(words[i + 1:]), allowed_hosts, "cmd" if name == "cmd" else dialect, depth)
+        reader = "cmd" if name == "cmd" else dialect
+        return _nested_result(" ".join(words[i + 1:]), allowed_hosts, reader, depth, context)
     aliases = _shell().git_alias_texts(words[i + 1:]) if name == "git" and depth < MAX_NESTING else []
     if aliases:  # git -c alias.x='!...' runs the text in a shell
-        return _nested_result("\n".join(aliases), allowed_hosts, "bash", depth)
-    if name == "dotenv" and _shell().prints_env(words[i + 1:]):
-        return _deny("env-file-in-command", _shell().DOTENV_REASON), False
+        return _nested_result("\n".join(aliases), allowed_hosts, "bash", depth, context)
+    if name == "dotenv" and _fetch().prints_env(words[i + 1:]):
+        return _deny("env-file-in-command", _fetch().DOTENV_REASON), False
     if name not in FETCHERS:
         return None, False
-    found = _merged([_fetch().fetch_hosts(name, each[i + 1:]) for each in spellings[1:]])
+    found = _fetch().merged([_fetch().fetch_hosts(name, each[i + 1:]) for each in spellings[1:]])
     if found is None:
-        return _deny(EGRESS_RULE, FETCH_UNJUDGED_REASON % name), False
+        return _deny(EGRESS_RULE, _fetch().FETCH_UNJUDGED_REASON % name), False
     return _off_allowlist(name, found[0], allowed_hosts), found[1]
 
 
@@ -385,17 +419,17 @@ def _check_env_routes(spellings, positions, allowed_hosts):
         firsts.setdefault(_name(words[i]), i)
     readers = [(name, i) for name, i in firsts.items() if name in ROUTE_READERS]
     if any(_fetch().reads_route(name, words[i + 1:]) for name, i in readers):
-        return _deny(EGRESS_RULE, READ_ROUTE_REASON), False
+        return _deny(EGRESS_RULE, _fetch().READ_ROUTE_REASON), False
     if not any("=" in word for word in words):
         return None, False
     fetching = any(name in FETCH_COMMANDS for name in firsts)
-    found = _merged([_fetch().env_routes(words, each, fetching) for each in spellings[1:]])
+    found = _fetch().merged([_fetch().env_routes(words, each, fetching) for each in spellings[1:]])
     if found is None:
-        return _deny(EGRESS_RULE, CONFIG_ENV_REASON), False
+        return _deny(EGRESS_RULE, _fetch().CONFIG_ENV_REASON), False
     return _off_allowlist("a proxy", found[0], allowed_hosts), found[1]
 
 
-def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth):
+def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, context):
     """Each check of one simple command, run in turn: (deny or None, unresolved).
     Linear in its words: delete flags are read once, a fetch, find, git or rsync
     verb is judged at its first position only (its arguments hold every later one's)."""
@@ -408,39 +442,39 @@ def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth):
         for name in _verbs(words[i], dialects[i]) - judged:
             judged |= {name} & (FETCHERS | _shell().DELETE_VERBS)
             deleters += [(name, i)] if name in _shell().DELETE_VERBS else []
-            yield _check_position(name, spellings, i, flags[i], dialects[i], allowed_hosts, depth)
+            yield _check_position(name, spellings, i, flags[i], dialects[i], allowed_hosts, depth, context)
     # After every position, so rm -rf behind find -exec keeps its own rule.
     yield next(((_deny("bulk-delete", BULK_DELETE_REASON), False) for name, i in deleters
                 if _shell().bulk_delete(name, words[i + 1:])), (None, False))
     yield _check_env_routes(spellings, positions, allowed_hosts)
     if wrapped and depth < MAX_NESTING:
-        yield _check_nested(words, dialects, allowed_hosts, depth)
+        yield _check_nested(words, dialects, allowed_hosts, depth, context)
 
 
-def _check_segment(words, allowed_hosts, dialect, depth, echo_ok):
-    """Judge one simple command. Returns (deny result or None, unresolved)."""
+def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
+    """Judge one simple command (context as _check_command reads it). Returns (deny result or None, unresolved)."""
     positions, wrapped = _command_positions(words, dialect)
     dialects = _word_dialects(words, positions, dialect)
     unresolved = False
-    for denied, found in _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth):
+    for denied, found in _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, context):
         if denied is not None:
             return denied, False
         unresolved = unresolved or found
     if _shell().writes_guard_file(words, positions):
         return _deny("guard-tamper", GUARD_TAMPER_REASON), False
-    if _env_dump(words):
+    if _env_dump(words, dialects, context.drive, context.dumpers):
         return _deny("env-dump", "dumping the environment (env, printenv, export, set or env:) is "
                                  "blocked by the pre-tool guard"), False
-    if _env_file_named(words, echo_ok and _name(words[0]) in _shell().ECHO_COMMANDS, dialects):
+    pattern = _grep_pattern(words, positions[0]) if context.grep_ok and positions else -1
+    if _env_file_named(words, echo_ok and _name(words[0]) in _shell().ECHO_COMMANDS, dialects, pattern):
         return _deny("env-file-in-command", "reading a .env file is blocked by the pre-tool guard "
                                             "(a commit message naming one counts: use git commit -F)"), False
     return None, unresolved
 
 
 def _piped_shell(stage, dialect):
-    """The dialect of the shell a pipeline stage runs (sh, sudo bash, iex,
-    a (sh) group; source and . in Bash), or None when it runs none.
-    Separators in quotes are text there (Select-String 'sh|bash')."""
+    """The dialect of the shell a pipeline stage runs (sh, sudo bash, iex, a (sh) group; source and . in Bash), or None
+    when it runs none. Separators in quotes are text there (Select-String 'sh|bash')."""
     shell = _shell()
     stage = shell.QUOTED_RE.sub(lambda match: shell.NESTED_SEPARATOR_RE.sub(" ", match.group()), stage)
     for words in shell.segments(stage, dialect):
@@ -461,7 +495,7 @@ def _xargs_command(stage, dialect):
     return None if at is None else words[_shell().xargs_command_index(words, at + 1):]
 
 
-def _check_pipe(left, right, allowed_hosts, dialect, depth):
+def _check_pipe(left, right, allowed_hosts, dialect, depth, context):
     """Judge one pipe: text a shell runs as a command, or text xargs adds to
     the end of its command. Returns a deny result or None."""
     command = _xargs_command(right, dialect)
@@ -478,44 +512,54 @@ def _check_pipe(left, right, allowed_hosts, dialect, depth):
     if command is not None:
         line = _shell().join_words(command) or "echo"
         texts = [line + " " + " ".join(text.split()) for text in texts]
-    return _nested_result("\n".join(texts), allowed_hosts, reader, depth)[0]
+    return _nested_result("\n".join(texts), allowed_hosts, reader, depth, context)[0]
 
 
-def _check_pipes(command, allowed_hosts, dialect, depth):
-    """Judge text piped into a shell (echo '...' | sh, ... | iex) or into
-    xargs: echo or printf text as a command in that shell's dialect; any
-    other text, or a group feeding the pipe, is blocked. Returns a deny
-    result or None."""
+def _check_pipes(command, allowed_hosts, dialect, depth, context):
+    """Judge text piped into a shell (echo '...' | sh, ... | iex) or into xargs: echo or printf text as a command in
+    that shell's dialect; any other text, or a group feeding the pipe, is blocked. Returns a deny result or None."""
     for stages in _shell().all_pipelines(command, dialect):
+        if _shell().pipes_a_guard_path(stages, dialect, _names_at(dialect)):
+            return _deny("guard-tamper", GUARD_TAMPER_REASON)
         for left, right in zip(stages, stages[1:]):
-            denied = _check_pipe(left, right, allowed_hosts, dialect, depth)
+            denied = _check_pipe(left, right, allowed_hosts, dialect, depth, context)
             if denied is not None:
                 return denied
     return None
 
 
-def _check_command(command, allowed_hosts, dialect="bash", depth=0):
-    """Judge a shell command string read in dialect (bash, powershell or
-    cmd). Returns a decide() result dict."""
+def _check_command(command, allowed_hosts, dialect="bash", depth=0, context=TOP_CONTEXT):
+    """Judge a shell command string read in dialect (bash, powershell or cmd). context, kept by every text it hands on:
+    whether an env: drive word counts in Bash, the variables set to a dumper and whether a grep pattern may be text
+    (JudgeContext: drive, dumpers, grep_ok). Returns a decide() result dict."""
     shell = _shell()
     try:
-        return _judge_command(command, allowed_hosts, dialect, depth)
+        return _judge_command(command, allowed_hosts, dialect, depth, context)
     except shell.BraceOverflow:
         return _deny("brace-overflow", BRACE_OVERFLOW_REASON % shell.MAX_BRACE_WORDS)
     except shell.UnclosedQuote:
         return _deny("unclosed-quote", UNCLOSED_REASON)
 
 
-def _judge_command(command, allowed_hosts, dialect, depth):
-    """_check_command's work: echo text may name .env only when nothing is piped on."""
+def _judge_command(command, allowed_hosts, dialect, depth, context):
+    """_check_command's work: echo text may name .env only when nothing is piped on (a | that quotes make echo's text
+    does not count). Bash text no PowerShell may run is judged as data_blanked reads it, keep if _may_run_bodies."""
     unresolved = False
-    for words in _shell().segments(command, dialect, depth == 0):
-        denied, segment_unresolved = _check_segment(
-            words, allowed_hosts, dialect, depth, "|" not in command)
+    blank = dialect == "bash" and not context.drive
+    command = _shell().data_blanked(command, _may_run_bodies(command)) if blank else command
+    echo_ok = "|" not in _shell().hide_quoted_text(command, dialect)
+    segments = _shell().segments(command, dialect, depth == 0)
+    drive = context.drive or (dialect == "bash" and _may_reach_powershell(command, segments))
+    grep_ok = context.grep_ok and dialect == "bash" and not _shell().GREP_UNSURE_RE.search(command)
+    context = JudgeContext(drive, context.dumpers | _dump_variables(segments), grep_ok)
+    for words in segments:
+        denied, segment_unresolved = _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context)
         if denied is not None:
             return denied
         unresolved = unresolved or segment_unresolved
-    piped = _check_pipes(command, allowed_hosts, dialect, depth)
+    if _shell().runs_download(command, dialect, _names_at(dialect), FETCHERS):
+        return _deny("piped-to-shell", DOWNLOAD_RUN_REASON)
+    piped = _check_pipes(command, allowed_hosts, dialect, depth, context)
     if piped is not None:
         return piped
     result = _allow()
@@ -527,7 +571,8 @@ def _judge_command(command, allowed_hosts, dialect, depth):
 
 def _check_file_tool(tool_name, tool_input):
     required, fields = FILE_TOOL_FIELDS.get(tool_name, (None, PATH_FIELDS))
-    named = [(field, tool_input[field]) for field in fields if isinstance(tool_input.get(field), str)]
+    named = [(field, each) for field in fields if isinstance(tool_input.get(field), str) for each in (
+        _fetch().grep_globs(tool_input[field]) if field == "glob" else [tool_input[field]])]
     paths = [path for _, path in named]
     if required is None and not paths:
         return _missing_field(tool_name, "file_path")
@@ -535,7 +580,7 @@ def _check_file_tool(tool_name, tool_input):
         return _missing_field(tool_name, required)
     if tool_name in WRITE_TOOLS and any(_shell().is_guard_file(path) for path in paths):
         return _deny("guard-tamper", GUARD_TAMPER_REASON)
-    # Grep's glob is rg --glob, which overrides ignore and hidden-file rules: no leading-dot gate.
+    # Grep's glob: its rg --glob words but those led by ! (fetch.grep_globs); they beat hidden-file rules: no dot gate.
     if any(_is_env_word(path, (tool_name, field) != ("Grep", "glob")) for field, path in named):
         return _deny("env-file", ENV_FILE_REASON)
     return _allow()
@@ -555,8 +600,7 @@ def _judged_chars(tool_name, tool_input):
 
 
 def _check_fields(tool_name, tool_input, allowed_hosts):
-    """Judge a tool the guard does not know by name by the fields it carries.
-    Returns (deny result or None, note or None)."""
+    """Judge a tool the guard does not know by name by its fields. Returns (deny result or None, note or None)."""
     ws, note = tool_input.get("ws"), None
     commands = [each for field in COMMAND_FIELDS if isinstance(each := tool_input.get(field), str)]
     for command, dialect in ((each, dialect) for each in commands
@@ -569,58 +613,35 @@ def _check_fields(tool_name, tool_input, allowed_hosts):
     denied = next(filter(None, (_url_denial(url, allowed_hosts) for url in urls)), None)
     if denied is not None:
         return denied, None
-    fields = FIELD_PATHS + (("pattern",) if tool_name == "glob" else ())
-    paths = [each for field in fields for each in _strings(tool_input.get(field))]
+    paths = [each for field in FIELD_PATHS for each in _strings(tool_input.get(field))]
     if tool_name not in GEMINI_READERS and any(_shell().is_guard_file(path) or _shell().is_guard_dir(path)
                                                for path in paths):
         return _deny("guard-tamper", GUARD_TAMPER_REASON), None
-    if any(_is_env_word(path, False) for path in paths):
+    # Gemini's glob lists names, so its pattern gets the leading-dot gate of the Glob tool.
+    patterns = _strings(tool_input.get("pattern")) if tool_name == "glob" else []
+    if any(_is_env_word(path, False) for path in paths) or any(_is_env_word(each) for each in patterns):
         return _deny("env-file", ENV_FILE_REASON), None
     return None, note
 
 
 def _check_queries(tool_name, tool_input):
-    """A denial when an MCP tool's strings are past the cap or match a query-injection shape, or None."""
+    """A denial when an MCP tool's strings are past MAX_QUERY_CHARS or match a query-injection shape, or None."""
     queries = _load_sibling(os.path.join(HERE, "pre_tool_guard_queries.py"))
-    if queries.query_chars(tool_input) > MAX_QUERY_CHARS:
-        return _deny("input-too-large", TOO_LARGE_REASON % (MAX_QUERY_CHARS, "query"))
-    query_hit = queries.check_query_input(tool_input)
-    if query_hit is None:
-        return None
-    return _deny("query-injection", "tool %s input matches a query-injection pattern (%s) and is "
-                                    "blocked by the pre-tool guard" % (tool_name, query_hit))
-
-
-def _check_fetch_tool(tool_name, tool_input, allowed_hosts):
-    url = tool_input.get("url")
-    if not isinstance(url, str):
-        return _missing_field(tool_name, "url")
-    return _url_denial(url, allowed_hosts) or _allow()
+    denied = queries.query_denial(tool_name, tool_input, MAX_QUERY_CHARS, TOO_LARGE_REASON)
+    return None if denied is None else _deny(*denied)
 
 
 def _url_denial(url, allowed_hosts):
-    """A denial for a fetch URL whose host is off the allowlist or cannot be read, or None."""
-    if URL_UNSAFE_RE.search(url):
-        return _deny("fetch-non-allowlisted-host", "the fetch URL holds a backslash, space or control "
-                                                   "character, so its host cannot be judged")
-    host = _fetch().host_of(url)
-    if host is None:
-        return _deny("fetch-non-allowlisted-host", "the fetch URL has no host the guard can check, "
-                                                   "so the call is blocked")
-    if host not in allowed_hosts:
-        return _deny("fetch-non-allowlisted-host", "fetching from %s is blocked: the host is not on "
-                                                   "the allowlist" % host,
-                     "fetching from a host that is not on the allowlist is blocked")
-    return None
+    """A denial for a fetch URL whose host is off the allowlist or cannot be read (fetch.url_denial), or None."""
+    denied = _fetch().url_denial(url, allowed_hosts)
+    return None if denied is None else _deny("fetch-non-allowlisted-host", *denied)
 
 
 def decide(payload, allowed_hosts):
-    """Judge one hook payload: decision, rule, reason and maybe a note. A
-    malformed call is blocked; an unknown event is allowed, and so is a tool
-    the guard does not know by name when none of its fields is denied."""
+    """Judge one hook payload: decision, rule, reason and maybe a note. A malformed call is blocked; an unknown event
+    is allowed, and so is a tool the guard does not know by name when none of its fields is denied."""
     if not isinstance(payload, dict):
-        return _deny("bad-payload", "the hook input is not a JSON object, so the pre-tool guard "
-                                    "blocked the call")
+        return _deny("bad-payload", "the hook input is not a JSON object, so the pre-tool guard blocked the call")
     event = payload.get("hook_event_name")
     if not isinstance(event, str):
         return _deny("bad-payload", "hook_event_name is missing or not a string, so the pre-tool guard "
@@ -641,11 +662,14 @@ def decide(payload, allowed_hosts):
         command = tool_input.get("command")
         if not isinstance(command, str):
             return _missing_field(tool_name, "command")
-        return _check_command(command, allowed_hosts, "powershell" if tool_name == "PowerShell" else "bash")
+        dialect = "powershell" if tool_name == "PowerShell" else "bash"
+        gemini = agent == "gemini-cli"  # may run it in powershell.exe, where a,b is two words: grep patterns are judged
+        return _check_command(command, allowed_hosts, dialect, context=JudgeContext(gemini, frozenset(), not gemini))
     if tool_name in FILE_TOOLS[agent]:
         return _check_file_tool(tool_name, tool_input)
     if tool_name in FETCH_TOOLS[agent]:
-        return _check_fetch_tool(tool_name, tool_input, allowed_hosts)
+        url = tool_input.get("url")
+        return _url_denial(url, allowed_hosts) or _allow() if isinstance(url, str) else _missing_field(tool_name, "url")
     denied, note = _check_fields(tool_name, tool_input, allowed_hosts)
     if denied is None and (agent == "gemini-cli" or tool_name.startswith(MCP_TOOL_PREFIX)):
         denied = _check_queries(tool_name, tool_input)
@@ -679,15 +703,13 @@ def _fetch():
 
 def should_log(result):
     """Log denials and allows it could not fully judge, not routine allows."""
-    return (result["decision"] == "deny"
-            or result.get("note") is not None
+    return (result["decision"] == "deny" or result.get("note") is not None
             or result["rule"] in ("cannot-judge", "unjudged-tool"))
 
 
 def log_event(payload, result):
-    """Append one JSON decision event to .claude/hooks.log. A failed
-    write never changes the decision and is reported on stderr; the
-    event never carries the command, the URL path, or file contents."""
+    """Append one JSON decision event to .claude/hooks.log. A failed write never changes the decision and is reported
+    on stderr; the event never carries the command, the URL path, or file contents."""
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
     base_dir = cwd if isinstance(cwd, str) and cwd else os.getcwd()
     event = {"timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "hook_id": HOOK_ID}
@@ -716,6 +738,8 @@ def main(argv=None):
                                                  "tool calls before they run.")
     parser.add_argument("--allow-hosts", default="",
                         help="comma-separated hosts allowed for outbound fetch, added to PRE_TOOL_GUARD_ALLOWED_HOSTS")
+    parser.add_argument("--allow-any-host", action="store_true", help="count every host as allowed for outbound "
+                        "fetch; every other rule still applies (off by default)")
     parser.add_argument("--self-test", action="store_true",
                         help="run the built-in block/allow cases and check the denial log line")
     parser.add_argument("--json", action="store_true", help="print self-test findings as JSON")
@@ -723,7 +747,7 @@ def main(argv=None):
     try:
         if args.self_test:
             return _run_self_test(args.json)
-        return _run_hook(args.allow_hosts)
+        return _run_hook(ANY_HOST if args.allow_any_host else load_allowed_hosts(args.allow_hosts))
     except Exception as exc:  # noqa: BLE001 - fail closed: a guard that crashes must block the call
         # Only the exception type: its message may quote the command.
         print(GUARD_ERROR % type(exc).__name__, file=sys.stderr)
@@ -738,13 +762,12 @@ def _run_self_test(as_json):
         print("pre-tool-guard: pre_tool_guard_selftest.py is not beside this script", file=sys.stderr)
         return 2
     guard = types.SimpleNamespace(decide=decide, log_event=log_event, HOOK_ID=HOOK_ID,
-                                  LOG_REL_PATH=LOG_REL_PATH)
+                                  LOG_REL_PATH=LOG_REL_PATH, ANY_HOST=ANY_HOST)
     return cases.run(guard, as_json)
 
 
-def _run_hook(cli_hosts):
-    """Judge the payload on stdin, read as UTF-8 bytes; unparsable input is blocked."""
-    allowed = load_allowed_hosts(cli_hosts)
+def _run_hook(allowed):
+    """Judge the payload on stdin, read as UTF-8 bytes, against the allowed hosts; unparsable input is blocked."""
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     except (ValueError, RecursionError):  # not JSON, not UTF-8, or nested too deeply to read

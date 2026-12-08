@@ -9,11 +9,14 @@ The suite proves what the auditor catches and what it deliberately does
 not claim: it audits presence, not quality.
 """
 
+import hashlib
 import importlib.util
 import io
 import json
 import os
+import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,11 +68,7 @@ WIN_SPACE_COMMAND = (r'python "C:\Users\My Name\.claude\skills'
 def run_audit(files, args=None):
     """Create a project from {relative path: content}, run the audit, return (code, out)."""
     with tempfile.TemporaryDirectory() as root:
-        for rel, content in files.items():
-            path = os.path.join(root, rel)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as f:
-                f.write(content)
+        write_bytes(root, {rel: content.encode("utf-8") for rel, content in files.items()})
         cmd = [sys.executable, SCRIPT, root] + (args or [])
         proc = subprocess.run(cmd, capture_output=True, text=True)
         return proc.returncode, proc.stdout
@@ -88,6 +87,49 @@ def findings_of(out):
                 else:
                     found[cid] = "MISSING"
     return found
+
+
+def write_bytes(root, files):
+    """Write {relative path: bytes} under root."""
+    for rel, content in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(content)
+
+
+def git_repo(root, files, init=(), config=()):
+    """Commit {relative path: bytes} to a new repo at root; return the git command prefix.
+
+    config holds key=value pairs set in the repo before the commit."""
+    write_bytes(root, files)
+    git = ["git", "-C", root]
+    subprocess.run(git + ["init", "-q", *init], check=True)
+    for pair in config:
+        subprocess.run(git + ["config", *pair.split("=", 1)], check=True)
+    subprocess.run(git + ["add", "."], check=True, capture_output=True)
+    subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                          "commit", "-qm", "init"], check=True, capture_output=True)
+    return git
+
+
+def marker_command(aux):
+    """Write a script under aux that appends its first argument to a marker file and
+    passes stdin through for a filter; return (marker, a sh-quoted command that runs it)."""
+    marker, script = os.path.join(aux, "ran"), os.path.join(aux, "mark.py")
+    with open(script, "w") as f:
+        f.write("import sys\n"
+                "with open(%r, 'a') as f:\n"
+                "    f.write(sys.argv[1] + ' ')\n"
+                "if sys.argv[1].startswith('filter.'):\n"
+                "    sys.stdout.buffer.write(sys.stdin.buffer.read())\n" % marker)
+    # git runs these values through sh, so single quotes work on Windows Git and on Linux
+    return marker, "'%s' '%s'" % (sys.executable.replace("\\", "/"), script.replace("\\", "/"))
+
+
+def har12(root):
+    """Return {file: (severity, message)} of the HAR-12 findings for root."""
+    return {f["file"]: (f["severity"], f["message"]) for f in harness.audit(root) if f["id"] == "HAR-12"}
 
 
 class TestPillars(unittest.TestCase):
@@ -546,6 +588,122 @@ class TestPromptAsCode(unittest.TestCase):
         code, out = run_audit(COMPLETE)
         self.assertNotIn("HAR-12", findings_of(out))
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_crlf_checkout_of_lf_blob_is_clean(self):
+        # core.autocrlf stores LF and leaves CRLF in the work tree: no change
+        with tempfile.TemporaryDirectory() as root:
+            git = git_repo(root, {"SYSTEM_PROMPT.md": b"one\r\ntwo\r\n"}, config=("core.autocrlf=true",))
+            blob = subprocess.run(git + ["cat-file", "blob", "HEAD:SYSTEM_PROMPT.md"],
+                                  check=True, capture_output=True).stdout
+            self.assertEqual(blob, b"one\ntwo\n")
+            self.assertEqual(har12(root)["SYSTEM_PROMPT.md"][0], "PASS")
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_sha256_repo_reads_clean_and_modified_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            git_repo(root, {"SYSTEM_PROMPT.md": b"same\n", "prompts/edit.md": b"old\n"},
+                     init=("--object-format=sha256",))
+            write_bytes(root, {"prompts/edit.md": b"new\n"})
+            found = har12(root)
+            self.assertEqual(found["SYSTEM_PROMPT.md"][0], "PASS")
+            self.assertIn("(git status: M prompts/edit.md)", found[os.path.join("prompts", "edit.md")][1])
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_file_staged_before_first_commit_reads_added(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_bytes(root, {"SYSTEM_PROMPT.md": b"new\n"})
+            subprocess.run(["git", "-C", root, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", root, "add", "."], check=True, capture_output=True)
+            severity, message = har12(root)["SYSTEM_PROMPT.md"]
+            self.assertEqual(severity, "WARN")
+            self.assertIn("(git status: A  SYSTEM_PROMPT.md)", message)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_prompt_removed_from_the_index_reads_deleted(self):
+        # git rm --cached keeps the file: status lists it as D, and as ?? too unless an ignore rule matches it
+        with tempfile.TemporaryDirectory() as root:
+            git = git_repo(root, {"SYSTEM_PROMPT.md": b"x\n", "prompts/gone.md": b"y\n"})
+            write_bytes(root, {".gitignore": b"prompts/\n"})
+            subprocess.run(git + ["rm", "-q", "--cached", "SYSTEM_PROMPT.md", "prompts/gone.md"], check=True)
+            found = har12(root)
+            for rel, records in (("SYSTEM_PROMPT.md", "D  SYSTEM_PROMPT.md, ?? SYSTEM_PROMPT.md"),
+                                 ("prompts/gone.md", "D  prompts/gone.md")):
+                with self.subTest(rel):
+                    severity, message = found[os.path.normpath(rel)]
+                    self.assertEqual(severity, "WARN")
+                    self.assertIn("(git status: %s)" % records, message)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_merge_conflict_reads_unmerged(self):
+        with tempfile.TemporaryDirectory() as root:
+            git = git_repo(root, {"SYSTEM_PROMPT.md": b"base\n"},
+                           config=("user.name=t", "user.email=t@t", "commit.gpgsign=false"))
+            commit = git + ["commit", "-qam", "edit"]
+            subprocess.run(git + ["checkout", "-qb", "other"], check=True, capture_output=True)
+            write_bytes(root, {"SYSTEM_PROMPT.md": b"theirs\n"})
+            subprocess.run(commit, check=True, capture_output=True)
+            subprocess.run(git + ["checkout", "-q", "-"], check=True, capture_output=True)
+            write_bytes(root, {"SYSTEM_PROMPT.md": b"ours\n"})
+            subprocess.run(commit, check=True, capture_output=True)
+            merge = subprocess.run(git + ["merge", "-q", "other"], capture_output=True)
+            self.assertNotEqual(merge.returncode, 0, "the merge was meant to stop on a conflict")
+            severity, message = har12(root)["SYSTEM_PROMPT.md"]
+            self.assertEqual(severity, "WARN")
+            self.assertIn("(git status: UU SYSTEM_PROMPT.md)", message)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_subfolder_of_a_repo_reads_paths_from_the_audit_root(self):
+        with tempfile.TemporaryDirectory() as root:
+            git_repo(root, {"app/prompts/clean.md": b"same\n", "app/prompts/edit.md": b"old\n"})
+            write_bytes(root, {"app/prompts/edit.md": b"new\n"})
+            found = har12(os.path.join(root, "app"))
+            self.assertEqual(found[os.path.join("prompts", "clean.md")][0], "PASS")
+            severity, message = found[os.path.join("prompts", "edit.md")]
+            self.assertEqual(severity, "WARN")
+            self.assertIn("(git status: M prompts/edit.md)", message)
+
+    def test_worktree_compare_reads_link_text_and_never_opens_special_files(self):
+        link_id = hashlib.sha1(b"blob 9\0target.md").hexdigest()
+        link = os.stat_result((stat.S_IFLNK | 0o777,) + (0,) * 9)
+        fifo = os.stat_result((stat.S_IFIFO | 0o644,) + (0,) * 9)
+        with mock.patch("builtins.open", side_effect=AssertionError("opened")):
+            with mock.patch.object(harness.os, "lstat", return_value=link), \
+                    mock.patch.object(harness.os, "readlink", return_value="target.md"):
+                self.assertTrue(harness._worktree_matches("p.md", link_id))
+            with mock.patch.object(harness.os, "lstat", return_value=fifo):
+                self.assertFalse(harness._worktree_matches("p.md", link_id))
+
+    def test_worktree_compare_hashes_any_size_in_chunks(self):
+        def check(data):
+            with tempfile.TemporaryDirectory() as root:
+                write_bytes(root, {"p.md": data})
+                for content, same in ((data, True), (data.replace(b"\r\n", b"\n"), True), (data + b"!", False)):
+                    blob_id = hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+                    self.assertIs(harness._worktree_matches(os.path.join(root, "p.md"), blob_id), same)
+
+        check(b"x" * (16 * 1024 * 1024) + b"\r\n")  # a file over 16 MiB
+        with mock.patch.object(harness, "HASH_CHUNK_BYTES", 4):
+            # CRLF split across a chunk end, CR CR LF, and a lone CR at the end
+            check(b"abc\r\n\r\r\nxyz\r")
+
+    @unittest.skipIf(os.name == "nt", "Windows files carry no exec bit for git to compare")
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_mode_only_change_reads_modified_while_core_filemode_is_true(self):
+        with tempfile.TemporaryDirectory() as root:
+            git = git_repo(root, {"SYSTEM_PROMPT.md": b"x\n", "prompts/run.md": b"y\n"})
+            os.chmod(os.path.join(root, "SYSTEM_PROMPT.md"), 0o755)
+            subprocess.run(git + ["update-index", "--chmod=+x", "prompts/run.md"], check=True)
+            run = os.path.join("prompts", "run.md")
+            for setting in (["core.filemode", "true"], ["--unset", "core.filemode"]):  # unset reads as true
+                subprocess.run(git + ["config", *setting], check=True)
+                found = har12(root)
+                self.assertIn("(git status: M SYSTEM_PROMPT.md)", found["SYSTEM_PROMPT.md"][1], setting)
+                self.assertIn("(git status: MM prompts/run.md)", found[run][1], setting)
+            subprocess.run(git + ["config", "core.filemode", "false"], check=True)
+            found = har12(root)
+            self.assertEqual(found["SYSTEM_PROMPT.md"][0], "PASS")
+            self.assertIn("(git status: M  prompts/run.md)", found[run][1])
+
 
 class TestOutput(unittest.TestCase):
     def test_crosswalk_prints_the_mapping(self):
@@ -575,25 +733,125 @@ class TestOutput(unittest.TestCase):
 
 class TestGitConfigIsolation(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git"), "git is not installed")
-    def test_fsmonitor_in_audited_repo_is_not_run(self):
+    def test_programs_set_in_audited_repo_config_do_not_run(self):
         with tempfile.TemporaryDirectory() as root, \
                 tempfile.TemporaryDirectory() as aux:
-            marker = os.path.join(aux, "ran").replace("\\", "/")
-            hook = os.path.join(aux, "hook.py").replace("\\", "/")
-            with open(hook, "w") as f:
-                f.write("open(%r, 'w').close()\n" % marker)
-            with open(os.path.join(root, "SYSTEM_PROMPT.md"), "w") as f:
-                f.write("# Prompt\n")
-            git = ["git", "-C", root]
-            subprocess.run(git + ["init", "-q"], check=True)
-            subprocess.run(git + ["add", "."], check=True)
-            subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t",
-                                  "commit", "-qm", "init"], check=True)
-            # git runs the value through sh, so single quotes work on
-            # Windows Git and on Linux
-            command = "'%s' '%s'" % (sys.executable.replace("\\", "/"), hook)
-            subprocess.run(git + ["config", "core.fsmonitor", command], check=True)
-            harness.audit(root)
+            marker, run = marker_command(aux)
+            git = git_repo(root, {
+                ".gitattributes": b"*.md filter=evil diff=evil\n",
+                "SYSTEM_PROMPT.md": b"old\n",
+                "prompts/clean.md": b"same\n",
+                "prompts/staged.md": b"old\n",
+            })
+            write_bytes(root, {"prompts/staged.md": b"new\n"})
+            subprocess.run(git + ["add", "prompts/staged.md"], check=True, capture_output=True)
+            # git ignores every untracked prompts/*.md but new.md, which the "!" line takes back
+            write_bytes(root, {"SYSTEM_PROMPT.md": b"new\n", "prompts/new.md": b"new\n",
+                               "prompts/ignored.md": b"new\n", ".gitignore": b"prompts/*.md\n!prompts/new.md\n"})
+            clean = os.path.join(root, "prompts", "clean.md")
+            st = os.stat(clean)
+            # stale stat data, same content: git status re-hashes it through the clean filter
+            os.utime(clean, (st.st_atime, st.st_mtime - 100))
+            hook = os.path.join(aux, "hooks", "post-index-change")
+            os.mkdir(os.path.dirname(hook))
+            with open(hook, "w", newline="\n") as f:
+                f.write("#!/bin/sh\n%s core.hooksPath\n" % run)
+            os.chmod(hook, 0o755)
+            for key in ("filter.evil.clean", "filter.evil.smudge", "core.fsmonitor",
+                        "core.pager", "diff.external", "diff.evil.textconv"):
+                subprocess.run(git + ["config", key, "%s %s" % (run, key)], check=True)
+            subprocess.run(git + ["config", "core.hooksPath",
+                                  os.path.dirname(hook).replace("\\", "/")], check=True)
+            self.assertFalse(os.path.exists(marker))
+            calls, real_run = [], subprocess.run
+
+            def record(cmd, **kwargs):
+                calls.append((cmd, kwargs["env"]))
+                return real_run(cmd, **kwargs)
+
+            with mock.patch.object(harness.subprocess, "run", side_effect=record):
+                found = har12(root)
+            if os.path.exists(marker):
+                with open(marker) as f:
+                    self.fail("the audited repo's config ran: " + f.read())
+            for rel in ("prompts/clean.md", "prompts/ignored.md"):
+                self.assertEqual(found[os.path.normpath(rel)][0], "PASS", rel)
+            for rel, letters in (("SYSTEM_PROMPT.md", "M SYSTEM_PROMPT.md"),
+                                 ("prompts/staged.md", "M  prompts/staged.md"),
+                                 ("prompts/new.md", "?? prompts/new.md")):
+                severity, message = found[os.path.normpath(rel)]
+                self.assertEqual(severity, "WARN", rel)
+                self.assertIn("(git status: %s)" % letters, message)
+            # each git call only reads, with the repo's programs, system config and fetches off
+            read_only = {"rev-parse", "ls-files", "ls-tree", "config"}
+            for cmd, env in calls:
+                at = cmd.index("-C")
+                self.assertTrue(os.path.isabs(cmd[0]), cmd)
+                self.assertEqual(cmd[1:at], ["--no-optional-locks", "--no-pager", "--literal-pathspecs",
+                                             "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull])
+                self.assertIn(cmd[at + 2], read_only, cmd)
+                fence = ("GIT_CONFIG_NOSYSTEM", "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL")
+                self.assertEqual([env.get(k) for k in fence], ["1", "1", ""])
+            self.assertEqual({cmd[cmd.index("-C") + 2] for cmd, _ in calls}, read_only)
+
+    def plant_git_and_run(self, path_entries):
+        """Plant a git in a new current folder and run _git with PATH set to path_entries;
+        return (that folder, the programs started, what _git returned)."""
+        with tempfile.TemporaryDirectory() as root:
+            name = "git.exe" if os.name == "nt" else "git"
+            write_bytes(root, {name: b"#!/bin/sh\n"})
+            os.chmod(os.path.join(root, name), 0o755)
+            env = {k: v for k, v in os.environ.items() if k != "NoDefaultCurrentDirectoryInExePath"}
+            env["PATH"] = os.pathsep.join(path_entries)
+            started = []
+
+            def record(cmd, **kwargs):
+                started.append(cmd[0])
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            here = os.getcwd()
+            try:
+                os.chdir(root)
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(harness.subprocess, "run", side_effect=record):
+                    result = harness._git(root, "--version")
+            finally:
+                os.chdir(here)
+        return root, started, result
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_git_in_the_current_folder_is_never_run(self):
+        # Windows starts a bare "git" from the current folder before PATH unless
+        # NoDefaultCurrentDirectoryInExePath is set; a "." PATH entry does the same
+        root, started, _ = self.plant_git_and_run([".", "", os.environ.get("PATH", "")])
+        self.assertEqual(len(started), 1)
+        self.assertTrue(os.path.isabs(started[0]), started)
+        self.assertNotEqual(os.path.dirname(started[0]), root)
+
+    def test_no_git_in_an_absolute_path_folder_reads_as_git_missing(self):
+        _, started, result = self.plant_git_and_run([".", ""])
+        self.assertEqual(started, [])
+        self.assertIsNone(result)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_missing_head_tree_is_not_fetched(self):
+        # a partial clone fetches a missing object on demand, and the fetch
+        # runs the audited repo's remote.origin.uploadpack
+        with tempfile.TemporaryDirectory() as src, \
+                tempfile.TemporaryDirectory() as aux:
+            git_repo(src, {"SYSTEM_PROMPT.md": b"x\n"}, config=("uploadpack.allowFilter=true",))
+            blob = subprocess.run(["git", "-C", src, "rev-parse", "HEAD:SYSTEM_PROMPT.md"],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+            dst = os.path.join(aux, "dst")
+            subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=tree:0",
+                            pathlib.Path(src).as_uri(), dst], check=True, capture_output=True)
+            git = ["git", "-C", dst]
+            subprocess.run(git + ["update-index", "--add", "--cacheinfo", "100644,%s,SYSTEM_PROMPT.md" % blob],
+                           check=True)
+            write_bytes(dst, {"SYSTEM_PROMPT.md": b"x\n"})
+            marker, run = marker_command(aux)
+            subprocess.run(git + ["config", "remote.origin.uploadpack", run], check=True)
+            self.assertIn("HAR-12", [f["id"] for f in harness.audit(dst)])
             self.assertFalse(os.path.exists(marker))
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed")
@@ -604,20 +862,71 @@ class TestGitConfigIsolation(unittest.TestCase):
             prompt = os.path.join(root, "SYSTEM_PROMPT.md")
             with open(prompt, "w") as f:
                 f.write("# Prompt\n")
-            git = ["git", "-C", root]
-            subprocess.run(git + ["init", "-q"], check=True)
-            subprocess.run(git + ["add", "."], check=True)
-            subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t",
-                                  "commit", "-qm", "init"], check=True)
+            git_repo(root, {})
             hook = os.path.join(root, ".git", "hooks", "post-index-change")
             with open(hook, "w", newline="\n") as f:
                 f.write("#!/bin/sh\n: > '%s'\n" % marker)
             os.chmod(hook, 0o755)
             # stale stat data, same content: status has to refresh the index
-            stat = os.stat(prompt)
-            os.utime(prompt, (stat.st_atime, stat.st_mtime - 100))
+            st = os.stat(prompt)
+            os.utime(prompt, (st.st_atime, st.st_mtime - 100))
             harness.audit(root)
             self.assertFalse(os.path.exists(marker))
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_repo_planted_in_the_prompt_folder_does_not_judge_it(self):
+        # the repo that holds the audited folder judges every prompt file in it
+        for bare in (True, False):
+            with self.subTest(bare=bare), tempfile.TemporaryDirectory() as root:
+                git = git_repo(root, {"prompts/x.md": b"v1\n", "prompts/y.md": b"y\n"})
+                write_bytes(root, {"prompts/x.md": b"v1\nmodified\n", "prompts/z.md": b"z\n"})
+                subprocess.run(git + ["add", "prompts/z.md"], check=True, capture_output=True)
+                inner = os.path.join(root, "prompts")
+                subprocess.run(["git", "init", "-q", *(["--bare"] if bare else []), inner], check=True)
+                plant = ["git", "--git-dir=" + inner, "--work-tree=" + inner] if bare else ["git", "-C", inner]
+                subprocess.run(plant + ["add", "x.md"], check=True, capture_output=True)
+                subprocess.run(plant + ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                                        "commit", "-qm", "plant"], check=True, capture_output=True)
+                found = har12(root)
+                self.assertEqual(found[os.path.join("prompts", "y.md")][0], "PASS")
+                for name, letters in (("x.md", "M prompts/x.md"), ("z.md", "A  prompts/z.md")):
+                    severity, message = found[os.path.join("prompts", name)]
+                    self.assertEqual(severity, "WARN", name)
+                    self.assertIn("(git status: %s)" % letters, message)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_bare_or_moved_work_tree_reads_status_unknown(self):
+        # git cannot read the audited folder as a work tree: no file is judged
+        # against the index, so none passes and none gets another path's letters
+        for extra in ("[core]\n\tbare = true\n", "[core]\n\tworktree = %s\n"):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as root, \
+                    tempfile.TemporaryDirectory() as elsewhere:
+                git_repo(root, {"prompt.md": b"same\n", "a/b/c/prompt.md": b"c\n"})
+                write_bytes(root, {"sub1/prompt.md": b"same\n"})
+                with open(os.path.join(root, ".git", "config"), "a") as f:
+                    f.write(extra.replace("%s", elsewhere.replace("\\", "/")))
+                found = har12(root)
+                self.assertEqual(len(found), 3)
+                for rel, (severity, message) in found.items():
+                    self.assertEqual(severity, "WARN", rel)
+                    self.assertIn("status is unknown", message, rel)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_config_git_refuses_reads_status_unknown(self):
+        for extra in ("[core\n\tbroken\n", "[include]\n\tpath = bad.inc\n",
+                      "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tbogusext = 1\n"):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as root:
+                git = git_repo(root, {"prompts/x.md": b"x\n", "prompts/y.md": b"y\n"})
+                write_bytes(root, {"prompts/x.md": b"x2\n", "prompts/z.md": b"z\n"})
+                subprocess.run(git + ["add", "prompts/z.md"], check=True, capture_output=True)
+                write_bytes(root, {"prompts/u.md": b"u\n", ".git/bad.inc": b"[core\n\tbroken\n"})
+                with open(os.path.join(root, ".git", "config"), "a") as f:
+                    f.write(extra)
+                found = har12(root)
+                self.assertEqual(len(found), 4)
+                for rel, (severity, message) in found.items():
+                    self.assertEqual(severity, "WARN", rel)
+                    self.assertIn("status is unknown", message, rel)
 
 
 class TestOsErrors(unittest.TestCase):
@@ -659,6 +968,26 @@ class TestOsErrors(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write("[" * 100000 + "]" * 100000)
             self.assertIs(harness.read_json(path), False)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_unreadable_prompt_file_reports_one_line(self):
+        with tempfile.TemporaryDirectory() as root:
+            git_repo(root, {"SYSTEM_PROMPT.md": b"x\n"})
+            real_open = open
+
+            def deny_prompt(path, mode="r", *args, **kwargs):
+                if str(path).endswith("SYSTEM_PROMPT.md") and "b" in mode:
+                    raise PermissionError(13, "Permission denied", path)
+                return real_open(path, mode, *args, **kwargs)
+
+            buf = io.StringIO()
+            with mock.patch("builtins.open", side_effect=deny_prompt), \
+                    mock.patch("sys.stderr", buf):
+                code = harness.main([root])
+            self.assertEqual(code, 2)
+            self.assertEqual(len(buf.getvalue().strip().splitlines()), 1)
+            self.assertIn("SYSTEM_PROMPT.md: Permission denied", buf.getvalue())
+            self.assertNotIn("Traceback", buf.getvalue())
 
     def test_main_reports_os_error_in_one_line(self):
         with tempfile.TemporaryDirectory() as root:

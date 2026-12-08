@@ -1,10 +1,9 @@
-"""Bash's own syntax, for pre_tool_guard_shell.py beside it.
+"""Shell syntax, for pre_tool_guard_shell.py beside it.
 
-pre_tool_guard_shell.py loads this file by path and passes its names on
-to pre-tool-guard.py: redirection words, $'...' quoting, brace expansion,
-expansions inside a word, ${x:-word} operands, glob matching with Bash's
-bracket expressions, and one reading of a whole command the way Bash reads it (quotes,
-escapes, comments, heredocs and substitutions). Without it every shell
+That file loads this one by path and passes its names on to pre-tool-guard.py: redirection words, $'...' quoting,
+brace expansion, expansions inside a word, ${x:-word} operands, Bash glob matching, one reading of a whole command the
+way Bash reads it (quotes, escapes, comments, substitutions, heredocs and which heredoc bodies may be data), and the
+pipelines of Bash, PowerShell and cmd text, with the separators their quotes make text hidden. Without it every shell
 command and file tool call is blocked.
 """
 
@@ -15,8 +14,7 @@ import shlex
 import string
 import sys
 
-# A redirection with its file descriptor (2>, &>, 2>&1, <<<). One that
-# ends in &N or &- names no target word.
+# A redirection with its file descriptor (2>, &>, 2>&1, <<<). One that ends in &N or &- names no target word.
 REDIRECT_TOKEN = r"(?:\d+|&)?(?:<<<|<<-|<<|<>|>>|>\||<|>)(?:&(?:\d+-?|-)?)?"
 REDIRECT_RE = re.compile(REDIRECT_TOKEN)
 COMPLETE_REDIRECT_RE = re.compile(r".*&(?:\d+-?|-)")
@@ -25,19 +23,17 @@ ANSI_C_QUOTE_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S)
 ANSI_C_ESCAPE_RE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_C_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r",
                   "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
-# A brace group a shell expands ({env,x}; ${x} is a parameter, not a group),
-# and the most words one expands to.
-BRACE_RE = re.compile(r"(?<!\$)\{([^{}]*)\}")
+# A brace group a shell expands ({env,x}; ${x} is a parameter, not a group; an
+# empty {} is text, also inside a group: {a,{}} is a and {}), and the most words one expands to.
+BRACE_RE = re.compile(r"(?<!\$)\{((?:[^{}]|\{\})+)\}")
 MAX_BRACE_WORDS = 1024
 # Bash's {x..y[..step]} sequence of numbers or letters. One longer than
 # MAX_SEQUENCE_WORDS is read as a * glob ({1..5000} in a for loop).
 SEQUENCE_RE = re.compile(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?|([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?\d+))?")
 MAX_SEQUENCE_WORDS = 64
-# An expansion inside a word, in any of the three shells: Bash and PowerShell
-# $name, ${...}, $(...), $env:NAME and $1/$@, a backtick substitution, and
-# cmd's %NAME% (%PATH:~0,0% included). EXPANSION marks where one stood: its
-# value may be any text, the empty string included. Nested ones are marked
-# from the inside out, up to MAX_EXPANSION_PASSES levels deep.
+# An expansion inside a word, in any of the three shells: Bash and PowerShell $name, ${...}, $(...), $env:NAME and
+# $1/$@, a backtick substitution, and cmd's %NAME% (%PATH:~0,0% included). EXPANSION marks where one stood: its value
+# may be any text, the empty string included. Nested ones are marked from the inside out, MAX_EXPANSION_PASSES deep.
 WORD_EXPANSION_RE = re.compile(r"\$\{[^{}]*\}|\$\((?:[^()]|\([^()]*\))*\)|\$[A-Za-z_][A-Za-z0-9_]*"
                                r"(?::[A-Za-z_][A-Za-z0-9_]*)?|\$[0-9@*#?$!-]|`[^`]*`|%[^%\s/]+%")
 EXPANSION = "\0"
@@ -54,6 +50,25 @@ GLOB_CLASSES = {"alpha": "a-zA-Z", "upper": "a-zA-Z", "lower": "a-zA-Z", "alnum"
                 "cntrl": "\\x00-\\x1f\\x7f", "ascii": "\\x00-\\x7f"}
 # [:class:], [=c=] and [.c.] inside a bracket expression.
 BRACKET_ITEM_RE = re.compile(r"\[([:=.])(.*?)\1\]")
+
+# The commands whose text the quotes of a plain stage only write (hide_quoted_text).
+ECHO_COMMANDS = ("echo", "printf")
+# What quotes and escapes text, per dialect, when a pipe is looked for.
+QUOTE_CHARS = {"bash": "'\"", "powershell": "'\"", "cmd": '"'}
+ESCAPE_CHARS = {"bash": "\\", "powershell": "`", "cmd": "^"}
+# Text through which a quoted string could run code or end differently in another shell: $ ` % ! (substitutions and
+# variables), # (a comment), ^ (cmd's escape), a line break, a curly quote (a quote in PowerShell), \ before a quote.
+CODE_RE = re.compile("[$`%!#^\r\n\u2018-\u201e]|\\\\[\"']")
+# Inside quotes, the separators and groups below are text. hide_quoted_text swaps
+# them for private-use characters so no split cuts there; SHOW puts them back.
+HIDE = str.maketrans(";&|(){}", "\ue000\ue001\ue002\ue003\ue004\ue005\ue006")
+HIDE_BRACES = str.maketrans("{}", "\ue005\ue006")
+SHOW = {value: key for key, value in HIDE.items()}
+# A quoted word whose braces are only text (a glob such as "src/*.{ts,tsx}") holds none of these.
+WORD_BREAK_RE = re.compile(r"[\s;&|()]")
+# A %{name} placeholder (curl -w "%{http_code}\n"): its braces are text in Bash quotes with no other FORMAT_BREAK_RE.
+PLACEHOLDER_RE = re.compile(r"%\{[\w.:]+\}", re.ASCII)
+FORMAT_BREAK_RE = re.compile("[;&|(){}$`!#^\r\n\u2018-\u201e]|\\\\[\"']")  # CODE_RE but %, and what splits
 
 
 class BraceOverflow(Exception):
@@ -80,9 +95,8 @@ def _sequence(body):
 
 
 def brace_words(word):
-    """The words a shell expands word's {a,b} groups and short {a..c}
-    sequences to, innermost first (a longer sequence becomes a * glob), or
-    None past MAX_BRACE_WORDS words."""
+    """The words a shell expands word's {a,b} groups and short {a..c} sequences to, innermost first (a longer sequence
+    becomes a * glob), or None past MAX_BRACE_WORDS words."""
     pending, done = [word], []
     while pending:
         if len(pending) + len(done) > MAX_BRACE_WORDS:
@@ -98,9 +112,8 @@ def brace_words(word):
 
 
 def brace_outline(word):
-    """For a pattern past MAX_BRACE_WORDS words: Bash's first word, each
-    alternative alone, then each alternative in place with the text before
-    the first group and after the last kept and the rest read as *."""
+    """For a pattern past MAX_BRACE_WORDS words: Bash's first word, each alternative alone, then each alternative in
+    place with the text before the first group and after the last kept and the rest read as *."""
     parts = BRACE_RE.split(word)
     texts, groups = parts[0::2], [part.split(",") for part in parts[1::2]]
     words = [BRACE_RE.sub(lambda match: match.group(1).split(",")[0], word)]
@@ -131,9 +144,8 @@ def decode_quoting(text):
     return re.sub(r"\$(?=\")", "", ANSI_C_QUOTE_RE.sub(_ansi_c_text, text))
 
 
-def decode_escapes(text):
-    """text with its backslash escapes decoded as $'...' and printf decode them."""
-    return ANSI_C_ESCAPE_RE.sub(_ansi_c_char, text)
+# decode_escapes(text): text with its backslash escapes decoded as $'...' and printf decode them.
+decode_escapes = functools.partial(ANSI_C_ESCAPE_RE.sub, _ansi_c_char)
 
 
 def join_words(words):
@@ -142,9 +154,8 @@ def join_words(words):
 
 
 def mark_expansions(word):
-    """word with each expansion in it replaced by EXPANSION (.e${u}nv is .e\\0nv),
-    and from a $( or ${ that is still open to the end of the word: a reading
-    that splits a substitution at a space leaves such a piece ($(cat)."""
+    """word with each expansion in it replaced by EXPANSION (.e${u}nv is .e\\0nv), and from a $( or ${ that is still
+    open to the end of the word: a reading that splits a substitution at a space leaves such a piece ($(cat)."""
     for _ in range(MAX_EXPANSION_PASSES):
         marked = WORD_EXPANSION_RE.sub(EXPANSION, word)
         if marked == word:
@@ -165,9 +176,8 @@ def _brace_pairs(word):
 
 
 def _operand_start(word, start, end):
-    """Where the word of the ${...} between start and end begins: after
-    ${x:-, ${x-, ${x:=, ${x=, ${x:+, ${x+, ${x:?, ${x? or after the pattern
-    of ${x/pattern/; None when it has no such word."""
+    """Where the word of the ${...} between start and end begins: after ${x:-, ${x-, ${x:=, ${x=, ${x:+, ${x+, ${x:?,
+    ${x? or after the pattern of ${x/pattern/; None when it has no such word."""
     match = PARAMETER_OPERATOR_RE.match(word, start, end)
     if match is None or not match.group(1).startswith("/"):
         return None if match is None else match.end()
@@ -189,9 +199,8 @@ def _operands_in(word, start, stop, pairs):
 
 @functools.lru_cache(maxsize=256)
 def parameter_operands(word):
-    """word with each ${x:-WORD} (and the other operators that take a word:
-    -, :=, =, :+, +, :?, ?, and the replacement of ${x/pattern/replacement})
-    replaced by its WORD, nested ones too, or None when word holds no such
+    """word with each ${x:-WORD} (and the other operators that take a word: -, :=, =, :+, +, :?, ?, and the
+    replacement of ${x/pattern/replacement}) replaced by its WORD, nested ones too, or None when word holds no such
     expansion. Braces are paired once, so the work grows with the word's length."""
     if "${" not in word:
         return None
@@ -200,9 +209,8 @@ def parameter_operands(word):
 
 
 def _bracket(pattern, start):
-    """(regex, end) for the Bash bracket expression at pattern[start]: [!x] and
-    [^x] negate, [:class:], [=c=] and [.c.] name characters; (None, start) when
-    it never closes, so the [ is a plain character."""
+    """(regex, end) for the Bash bracket expression at pattern[start]: [!x] and [^x] negate, [:class:], [=c=] and [.c.]
+    name characters; (None, start) when it never closes, so the [ is a plain character."""
     i = start + 1 + (pattern[start + 1:start + 2] in ("!", "^"))
     if pattern.find("]", i + 1) < 0:
         return None, start
@@ -227,48 +235,61 @@ def _bracket(pattern, start):
 
 
 @functools.lru_cache(maxsize=256)
-def _glob_regex(pattern):
-    """pattern as Bash matches a name with it; an EXPANSION matches any text."""
-    parts, i = [], 0
+def _glob_atoms(pattern):
+    """pattern as Bash matches a name with it: "*" for a run of * (an EXPANSION
+    is any text too), else a regex for one character; and how many of those."""
+    atoms, i = [], 0
     while i < len(pattern):
         ch = pattern[i]
         regex, after = _bracket(pattern, i) if ch == "[" else (None, i)
-        if regex is not None:
-            parts.append(regex)
-        elif ch == "\\" and i + 1 < len(pattern):
-            parts.append(re.escape(pattern[i + 1]))
-            after = i + 2
-        else:
-            parts.append({"*": ".*", EXPANSION: ".*", "?": "."}.get(ch, re.escape(ch)))
-            after = i + 1
+        if regex is None and ch == "\\" and i + 1 < len(pattern):
+            regex, after = re.escape(pattern[i + 1]), i + 2
+        elif regex is None:
+            regex, after = ("*" if ch in ("*", EXPANSION) else "." if ch == "?" else re.escape(ch)), i + 1
+        if regex != "*" or atoms[-1:] != ["*"]:
+            atoms.append(regex)
         i = after
-    return re.compile("".join(parts), re.S)
+    return tuple(atom if atom == "*" else re.compile(atom, re.S) for atom in atoms), sum(atom != "*" for atom in atoms)
 
 
 def glob_match(name, pattern):
-    """True when the Bash glob pattern matches name ([^x], [[:alpha:]] included)."""
-    return _glob_regex(pattern).fullmatch(name) is not None
+    """True when the Bash glob pattern matches name ([^x], [[:alpha:]] included), read one atom at a time over the
+    positions of name it can reach, so a pattern such as *?*?*?x never backtracks."""
+    atoms, singles = _glob_atoms(pattern)
+    if singles > len(name):
+        return False
+    reach = {0}
+    for atom in atoms:
+        reach = set(range(min(reach), len(name) + 1)) if atom == "*" else {
+            at + 1 for at in reach if at < len(name) and atom.fullmatch(name[at])}
+        if not reach:
+            return False
+    return len(name) in reach
 
 
-# Bash's own reading of a command, one pass over the raw text: quotes and
-# escapes as Bash reads them, a comment up to its newline, heredoc bodies
-# skipped, and each $(...), `...`, $((...)), <(...) and >(...) as one word
-# (SUBST; an empty $() or `` adds nothing) whose body is read as commands
-# of its own. ${IFS} and $IFS outside quotes end a word.
+# Bash's own reading of a command, one pass over the raw text: quotes and escapes as Bash reads them, a comment up to
+# its newline, heredoc bodies skipped, and each $(...), `...`, $((...)), <(...) and >(...) as one word (SUBST; an empty
+# $() or `` adds nothing) whose body is read as commands of its own. ${IFS} and $IFS outside quotes end a word.
 SUBST = "$SUBST"
 SCAN_SEPARATORS = ("&&", "||", ";;&", ";;", ";&", "|&", ";", "&", "|", "\n", "(", ")")
 SCAN_REDIRECT_RE = re.compile(r"(?:&(?=>))?(?:<<<|<<-|<<|<>|>>|>\||<|>)(?:&(?:\d+-?|-)?)?")
 IFS_RE = re.compile(r"\$IFS(?![A-Za-z0-9_])")
 DOUBLE_QUOTE_ESCAPES = '$`"\\\n'
-BashReading = collections.namedtuple("BashReading", "stages pipelines closed")
+BashReading = collections.namedtuple("BashReading", "stages pipelines closed runs data")
+# A heredoc delimiter Bash reads exactly as written: a plain literal in one pair of quotes ('EOF', "EOF").
+PLAIN_DELIMITER_RE = re.compile(r"[ \t]*(['\"])[\w.-]+\1(?=[\s;&|()<>]|$)", re.ASCII)
 
 
 @functools.lru_cache(maxsize=64)
 def bash_reading(text):
-    """Bash's reading of text: its simple commands (word lists), its pipes as
-    stage texts, and whether every quote and substitution closes."""
+    """Bash's reading of text: its simple commands (word lists), its pipes as stage texts, whether every quote and
+    substitution closes, each $(...) or `...` substitution as (its simple command, the index of its word there, the
+    simple commands its body runs), and each heredoc body that may be data as (start, end, its stage's words) in
+    text with \\r\\n read as \\n (_heredoc_bodies)."""
     reader = _BashReader(text.replace("\r\n", "\n")).run()
-    return BashReading(tuple(map(tuple, reader.stages)), tuple(map(tuple, reader.pipelines)), reader.closed)
+    runs = tuple((tuple(words), index, tuple(map(tuple, body))) for words, index, body in reader.runs)
+    data = tuple((start, end, tuple(words)) for start, end, words in reader.data)
+    return BashReading(tuple(map(tuple, reader.stages)), tuple(map(tuple, reader.pipelines)), reader.closed, runs, data)
 
 
 class _BashReader:
@@ -277,6 +298,7 @@ class _BashReader:
     def __init__(self, text, start=0, stop=None):
         self.text, self.i, self.stop, self.closed, self.depth = text, start, stop, True, 0
         self.stages, self.pipelines, self.pipeline, self.words, self.feeds = [], [], [], [], []
+        self.runs, self.substitutions, self.data = [], [], []
         self.word, self.quoted, self.brace, self.expect, self.heredocs = None, False, False, None, []
 
     def run(self):
@@ -322,12 +344,13 @@ class _BashReader:
     def _end_word(self):
         if self.word is None:
             return True
-        value, quoted, brace, expect = "".join(self.word), self.quoted, self.brace, self.expect
+        value, quoted, brace, (op, at) = "".join(self.word), self.quoted, self.brace, self.expect or (None, 0)
         self.word, self.quoted, self.brace, self.expect = None, False, False, None
-        if expect == "<<<":
+        if op == "<<<":
             self.feeds.append(("<<<", value))
-        elif expect is not None:
-            self.heredocs.append((value, expect == "<<-"))
+        elif op is not None:
+            plain = self.stop is None and self.depth == 0 and PLAIN_DELIMITER_RE.match(self.text, at)
+            self.heredocs.append((value, op == "<<-", at, self.words if plain else None))
         value = "'%s'" % value if quoted and REDIRECT_RE.fullmatch(value) else value
         expanded = brace_words(value) if brace else [value]
         if expanded is None:
@@ -344,7 +367,7 @@ class _BashReader:
         token = fd + match.group().replace(">|", ">")
         self.words.append(token)
         self.i = match.end()
-        self.expect = next((op for op in ("<<<", "<<-", "<<") if op in token), None)
+        self.expect = next(((op, match.end()) for op in ("<<<", "<<-", "<<") if op in token), None)
         return True
 
     def _separator(self):
@@ -360,12 +383,21 @@ class _BashReader:
         return op != "\n" or self._heredoc_bodies()
 
     def _heredoc_bodies(self):
-        for delimiter, strip_tabs in self.heredocs:
+        """Skip the bodies of the heredocs whose line ends here, keeping (start, end, its stage's words) of one that
+        may be data: a plain delimiter at the top level, with no |, ( or backtick from its << to its body."""
+        line_end = self.i
+        for delimiter, strip_tabs, at, words in self.heredocs:
+            start = self.i
             while self.i < len(self.text):
-                end = self.text.find("\n", self.i)
-                line, self.i = self.text[self.i:len(self.text) if end < 0 else end], len(self.text) if end < 0 else end + 1
+                last, end = self.i, self.text.find("\n", self.i)
+                end = len(self.text) if end < 0 else end
+                line, self.i = self.text[last:end], end + (end < len(self.text))
                 if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                     break
+            else:
+                last = len(self.text)
+            if words is not None and not re.search(r"[|(`]", self.text[at:line_end]):
+                self.data.append((start, last, words))
         self.heredocs = []
         return True
 
@@ -439,9 +471,12 @@ class _BashReader:
         self.closed = self.closed and body.closed
         self.stages += body.stages
         self.pipelines += body.pipelines
+        self.runs += body.runs
         written, self.i = self.text[start:body.i - 1], body.i
         if kind in "<>":
             self.feeds.append((kind, written))
+        elif written.strip():
+            self.substitutions.append((len(self.words), body.stages))
         return self._add(SUBST) if written.strip() or kind in "<>" else True
 
     def _unclosed(self):
@@ -451,7 +486,8 @@ class _BashReader:
     def _end_stage(self):
         self._end_word()
         stage, text, feeds = self.words, join_words(self.words), self.feeds
-        self.words, self.feeds = [], []
+        self.runs += [(stage, index, body) for index, body in self.substitutions]
+        self.words, self.feeds, self.substitutions = [], [], []
         self.stages += [stage] if stage else []
         self.pipeline.append(text)
         self.pipelines += [[written, text] if kind == "<" else [text, written] if kind == ">"
@@ -464,3 +500,100 @@ class _BashReader:
             self.pipelines.append(self.pipeline)
         self.pipeline = []
         return True
+
+
+def _escaped(text, i, quote, dialect):
+    """True when text[i] escapes the next character: Bash \\ and PowerShell `
+    outside single quotes (Bash's $'...' included), cmd ^ outside quotes."""
+    if text[i] != ESCAPE_CHARS[dialect] and not (quote == "$'" and text[i] == "\\"):
+        return False
+    return quote is None or quote == "$'" or (quote == '"' and dialect != "cmd")
+
+
+def _separator(text, i, dialect):
+    """Length of the chain separator at text[i] that ends a pipeline (;, newline,
+    &&, ||, and in Bash and cmd a lone & that is not part of a redirect), or 0."""
+    pair = text[i:i + 2]
+    if pair in ("&&", "||"):
+        return 2
+    lone_amp = dialect != "powershell" and text[i - 1:i] not in ("<", ">") and pair != "&>"
+    return 1 if text[i] in ";\n" or (text[i] == "&" and lone_amp) else 0
+
+
+def scan(text, dialect):
+    """(each pipeline as its stage spans (start, end), each closed quote as
+    (start, end, number of stages before its own, opening quote)): stages split
+    at the |, |& and chain separators that no quote or escape of the dialect hides."""
+    found, stages, quotes = [], [], []
+    start, quote, opened, done, i = 0, None, 0, 0, 0
+    while i < len(text):
+        if _escaped(text, i, quote, dialect):
+            i += 2
+        elif quote is not None:
+            if text[i] == quote[-1]:
+                quotes.append((opened, i + 1, done, quote))
+                quote = None
+            i += 1
+        elif text[i] in QUOTE_CHARS[dialect]:
+            quote = "$'" if text[i - 1:i + 1] == "$'" and dialect == "bash" else text[i]
+            opened, i = i, i + 1
+        elif text[i] == "|" and text[i:i + 2] != "||":
+            stages.append((start, i))
+            start = i = i + (2 if text[i:i + 2] == "|&" else 1)
+            done += 1
+        elif _separator(text, i, dialect):
+            found.append(stages + [(start, i)])
+            stages, done = [], done + 1
+            i += _separator(text, i, dialect)
+            start = i
+        else:
+            i += 1
+    return found + [stages + [(start, len(text))]], quotes
+
+
+def pipelines(text, dialect):
+    """Each pipeline in text as its stage texts, split at the |, |& and chain
+    separators that no quote or escape of the dialect hides."""
+    return [[text[start:end] for start, end in stages] for stages in scan(text, dialect)[0]]
+
+
+def hide_quoted_text(text, dialect):
+    """text with the separators its quotes make plain text hidden (SHOW shows them again): every ; & | ( ) { } in the
+    quotes of a plain echo or printf stage, and elsewhere the { and } of a quoted word with no space, separator,
+    parenthesis or CODE_RE character in it (npx prettier "src/*.{ts,tsx}") or only PLACEHOLDER_RE braces and no other
+    FORMAT_BREAK_RE in Bash. Text that already holds a hiding character is returned as it is."""
+    if any(chr(code) in text for code in SHOW):
+        return text
+    found, quotes = scan(text, dialect)
+    spans = [span for stages in found for span in stages]
+    by_stage = {}
+    for start, end, stage, quote in quotes:
+        if quote != "$'":
+            by_stage.setdefault(stage, []).append((start, end))
+    chars = list(text)
+    for stage, quoted in by_stage.items():
+        echo = _plain_echo(text, spans[stage], quoted)
+        for start, end in quoted:
+            body = text[start + 1:end - 1]
+            if echo or not (CODE_RE.search(body) or WORD_BREAK_RE.search(body)):
+                chars[start + 1:end - 1] = body.translate(HIDE if echo else HIDE_BRACES)
+            elif dialect == "bash" and not FORMAT_BREAK_RE.search(PLACEHOLDER_RE.sub("", body)):
+                chars[start + 1:end - 1] = body.translate(HIDE_BRACES)
+    return "".join(chars)
+
+
+def _plain_echo(text, span, quoted):
+    """True when the stage at span starts with echo or printf and holds no CODE_RE character, nor a ( or ) outside its
+    quoted spans: its quotes are then text that echo or printf only writes."""
+    stage = text[span[0]:span[1]]
+    words = stage.split()
+    if not words or command_name(words[0]) not in ECHO_COMMANDS or CODE_RE.search(stage):
+        return False
+    edges = [span[0]] + [edge for start, end in quoted for edge in (start, end)] + [span[1]]
+    return not any(ch in "()" for start, end in zip(edges[0::2], edges[1::2], strict=True) for ch in text[start:end])
+
+
+def command_name(word):
+    """Lowercased basename without ( ) or .exe: /bin/rm and ("curl.exe") name rm and curl, pwsh-preview names pwsh."""
+    name = word.lower().rsplit("/", 1)[-1].strip("()")
+    return re.sub(r"^(pwsh|powershell)[\w.-]+$", r"\1", name[:-4] if name.endswith(".exe") else name)

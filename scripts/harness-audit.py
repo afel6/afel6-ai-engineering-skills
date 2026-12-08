@@ -15,10 +15,14 @@ Usage:
     python3 harness-audit.py /path/to/your/project --strict   # warnings also fail
     python3 harness-audit.py --crosswalk   # print the 8-pillar to 7-subsystem map and exit
 
-git runs inside the audited tree and honours that tree's own config;
-fsmonitor and index writes (hooks) are turned off, but a clean filter
-that the audited tree's own config defines can still run when git
-re-hashes a file, so audit only trees you trust.
+HAR-12 runs git, found only in absolute PATH folders, just to read the
+index, HEAD, ignore rules and core.filemode of the repo that holds the
+audited folder, and hashes each prompt file itself, in chunks: no filter,
+external diff, textconv, pager, fsmonitor, hook or fetch that the audited
+tree's git config sets runs. CRLF where git stored LF, and no other change,
+reads as clean, as does an ignored file HEAD does not hold; a file a filter
+rewrites reads as changed; one in a submodule as untracked (??); if git
+cannot read the folder, none passes.
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
@@ -59,27 +63,22 @@ This script audits PRESENCE, not quality. A CLAUDE.md that exists can
 still be wrong, a hook that exists can still be bypassed, and a skills
 directory can hold skills the agent never reads. A passing run means
 only that the pieces are present. Read them — presence is the floor,
-not the proof. A hook file that merely exists gets no credit: the audit
-credits enforcement only when the hook is registered in settings and
-there is a recorded denial tied to a registered hook ID. One record must
-match the hook ID, the test ID, and the outcome together — a denial
-about one hook and a pass about another prove nothing about either, and
-each record stands on its own, so two disagreeing records never combine
-into evidence for a hook neither names. The script reads the record for
-denial language, but it cannot prove the record is genuine — a
+not the proof. For HAR-08 each record stands on its own (the hook ID as a
+field and its decision about an action, in one event or test case), so a
+denial about one hook and a pass about another never combine into
+evidence for either. The script cannot prove a record is genuine — a
 fabricated log file passes, so deciding whether the denial really
-happened is still a human's job. The evidence must be a structured
-event, not a word search: the hook ID must appear as a field, and the
-outcome must be a decision the hook made about an action — a startup
-record for a hook whose name contains "deny" earns no credit, because
-no denial ever happened in it.
+happened is still a human's job.
 """
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -123,6 +122,13 @@ concern that runs through all of them.
 """
 
 PROMPT_NAMES = ("system_prompt.md", "system-prompt.md", "prompt.md", "prompts.md")
+RECENT_EDIT_SECONDS = 24 * 60 * 60
+GIT_TIMEOUT_SECONDS = 10
+HASH_CHUNK_BYTES = 1024 * 1024
+# git only reads: no pager, fsmonitor, hook, system config, fetch or pathspec magic, whatever the repo says.
+GIT_OPTIONS = ("--no-optional-locks", "--no-pager", "--literal-pathspecs",
+               "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull)
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 
 def find_file(root, names, subdirs=("",)):
@@ -146,9 +152,7 @@ def find_dir_with(root, dirname, filename, max_depth=3):
         if os.path.basename(dirpath) == dirname and filename in filenames:
             found.append((os.path.relpath(dirpath, root),
                           [f for f in filenames if f == filename]))
-        if ".git" in dirnames:
-            dirnames.remove(".git")
-        dirnames[:] = [d for d in dirnames if d not in ("node_modules", ".venv", "venv", "__pycache__")]
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return found
 
 
@@ -157,9 +161,7 @@ def find_md_files(root, dirname):
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
         if os.path.basename(dirpath) == dirname:
-            for f in filenames:
-                if f.endswith(".md"):
-                    found.append(os.path.relpath(os.path.join(dirpath, f), root))
+            found += [os.path.relpath(os.path.join(dirpath, f), root) for f in filenames if f.endswith(".md")]
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return found
 
@@ -529,29 +531,82 @@ def find_hook_evidence(root, hook_names=()):
     return None
 
 
-def git_available(root):
+def _git(cwd, *args):
+    """Return a git command's stdout bytes, or None when git is missing or fails.
+
+    git comes from an absolute PATH folder only, never the current folder."""
+    name = "git.exe" if os.name == "nt" else "git"
+    exe = next((p for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d.strip('"'))
+                for p in [os.path.join(d.strip('"'), name)] if os.path.isfile(p) and os.access(p, os.X_OK)), None)
+    if exe is None:
+        return None
     try:
-        proc = subprocess.run(
-            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "rev-parse", "--is-inside-work-tree"],
-            capture_output=True, text=True, timeout=10,
-        )
-        return proc.returncode == 0 and proc.stdout.strip() == "true"
+        proc = subprocess.run([exe, *GIT_OPTIONS, "-C", cwd, *args], capture_output=True,
+                              timeout=GIT_TIMEOUT_SECONDS, env={**os.environ, **GIT_ENV})
     except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _chunks(f, lf):
+    """Yield an open binary file from its start in chunks; with lf, CRLF reads as LF
+    and a CR that ends a chunk waits for the next one."""
+    f.seek(0)
+    carry = b""
+    for chunk in iter(lambda: f.read(HASH_CHUNK_BYTES), b""):
+        data = carry + chunk
+        carry = b"\r" if lf and data.endswith(b"\r") else b""
+        yield data[:len(data) - len(carry)].replace(b"\r\n", b"\n") if lf else data
+    yield carry
+
+
+def _worktree_matches(full, blob_id):
+    """Tell whether the file holds the blob as is or with CRLF read as LF, read in chunks
+    whatever its size; a symlink counts by its link text, and no other non-regular file is opened."""
+    mode = os.lstat(full).st_mode
+    if not (stat.S_ISLNK(mode) or stat.S_ISREG(mode)):
         return False
+    algo = hashlib.sha1 if len(blob_id) == 40 else hashlib.sha256
+    with io.BytesIO(os.fsencode(os.readlink(full))) if stat.S_ISLNK(mode) else open(full, "rb") as f:
+        for lf in (False, True):
+            digest = algo(b"blob %d\0" % sum(map(len, _chunks(f, lf))))
+            for chunk in _chunks(f, lf):
+                digest.update(chunk)
+            if digest.hexdigest() == blob_id:
+                return True
+    return False
+
+
+def _exec_bit_changed(root, full, mode):
+    """Tell whether a regular file's exec bit differs from its 100644 or 100755 index mode
+    while core.filemode is true (git's default when unset), as git status compares them."""
+    st = os.lstat(full)
+    if not stat.S_ISREG(st.st_mode) or mode not in ("100644", "100755"):
+        return False
+    filemode = _git(root, "config", "--bool", "--default", "true", "core.filemode")
+    return (filemode or b"").strip() == b"true" and bool(st.st_mode & stat.S_IXUSR) != (mode == "100755")
 
 
 def git_status(root, rel):
-    """Return git status letters for a file, '' if clean, None if git unavailable."""
-    try:
-        proc = subprocess.run(
-            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "status", "--porcelain", "--", rel],
-            capture_output=True, text=True, timeout=10,
-        )
-        if proc.returncode != 0:
-            return None
-        return proc.stdout.strip()
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    """Return what git status prints for the file ("XY path"; two records joined by ", "), '' if
+    clean, None if git fails, from the index, HEAD, ignore rules and file hash of root's repo."""
+    path = rel.replace(os.sep, "/")
+    listed = _git(root, "ls-files", "-s", "-z", "--", path)
+    if listed is None:
         return None
+    entries = [r.split(b"\t", 1)[0].decode().split() for r in listed.split(b"\0") if r]
+    head = (_git(root, "ls-tree", "-z", "HEAD", "--", path) or b"").split(b"\t", 1)[0].decode().split()
+    if not entries:  # status lists a path HEAD holds as D, and the file as ?? unless an ignore rule matches it
+        ignored = _git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", path)
+        return ", ".join(f"{xy} {path}" for xy, shown in (("D ", head), ("??", not ignored)) if shown)
+    if any(stage != "0" for _, _, stage in entries):
+        xy = "UU"
+    else:
+        mode, blob_id, _ = entries[0]
+        full = os.path.join(root, rel)
+        xy = "A" if not head else " " if head[::2] == [mode, blob_id] else "M"
+        xy += " " if _worktree_matches(full, blob_id) and not _exec_bit_changed(root, full, mode) else "M"
+    return "" if xy == "  " else f"{xy} {path}".strip()
 
 
 def audit(root):
@@ -563,31 +618,16 @@ def audit(root):
         # A missing (non-PASS) check marked not applicable reports as N/A
         # with its reason and never fails. Safety pillars cannot be
         # marked not applicable. A marking without a reason is ignored.
-        if severity != "PASS":
-            if cid in na_markings:
-                if cid in ("HAR-07", "HAR-08"):
-                    findings.append({
-                        "id": cid, "severity": "FAIL", "file": path or "",
-                        "line": 0,
-                        "message": message + " — safety controls cannot be marked not applicable "
-                                             f"(marked N/A: {na_markings[cid]})",
-                        "evidence": path or "", "remediation": remediation,
-                    })
-                    return
-                findings.append({
-                    "id": cid, "severity": "N/A", "file": path or "",
-                    "line": 0, "message": f"not applicable: {na_markings[cid]}",
-                    "evidence": path or "",
-                    "remediation": "check the reason still holds when the project changes",
-                })
-                return
-            if cid in na_invalid:
-                message += " (an N/A entry without a reason was ignored)"
-        findings.append({
-            "id": cid, "severity": severity, "file": path or "",
-            "line": 0, "message": message, "evidence": path or "",
-            "remediation": remediation,
-        })
+        if severity != "PASS" and cid in na_markings and cid in ("HAR-07", "HAR-08"):
+            severity = "FAIL"
+            message += f" — safety controls cannot be marked not applicable (marked N/A: {na_markings[cid]})"
+        elif severity != "PASS" and cid in na_markings:
+            severity, message = "N/A", f"not applicable: {na_markings[cid]}"
+            remediation = "check the reason still holds when the project changes"
+        elif severity != "PASS" and cid in na_invalid:
+            message += " (an N/A entry without a reason was ignored)"
+        findings.append({"id": cid, "severity": severity, "file": path or "", "line": 0,
+                         "message": message, "evidence": path or "", "remediation": remediation})
 
     # HAR-01: CLAUDE.md
     claude = find_file(root, ("CLAUDE.md", "claude.md"), ("", ".claude"))
@@ -794,11 +834,8 @@ def audit(root):
     # HAR-10: progress file
     progress = find_file(root, ("PROGRESS.md", "progress.md"), ("", "progress"))
     if not progress:
-        for dirpath, _, filenames in os.walk(root):
-            hit = [f for f in filenames if f.upper().startswith("PROGRESS") and f.endswith(".md")]
-            if hit:
-                progress = os.path.relpath(os.path.join(dirpath, hit[0]), root)
-                break
+        progress = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in os.walk(root)
+                         for f in filenames if f.upper().startswith("PROGRESS") and f.endswith(".md")), None)
     if progress:
         add("HAR-10", "PASS", progress, "progress file present",
             "the agent must read it every session: what is done, what is next, what failed")
@@ -808,14 +845,8 @@ def audit(root):
             "create PROGRESS.md with what is done, what is next, and what failed")
 
     # HAR-11: check script
-    check = None
-    for dirpath, _, filenames in os.walk(root):
-        for f in filenames:
-            if re.match(r"^check.*\.(sh|py|js|ts)$", f):
-                check = os.path.relpath(os.path.join(dirpath, f), root)
-                break
-        if check:
-            break
+    check = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in os.walk(root)
+                  for f in filenames if re.match(r"^check.*\.(sh|py|js|ts)$", f)), None)
     check_evidence = "check script"
     if not check:
         pkg = read_json(os.path.join(root, "package.json"))
@@ -840,52 +871,39 @@ def audit(root):
     # HAR-12: prompt as code — version control for system prompt files
     prompt_files = []
     for dirpath, dirnames, filenames in os.walk(root):
-        for f in filenames:
-            if f.lower() in PROMPT_NAMES or (os.path.basename(dirpath) == "prompts" and f.endswith(".md")):
-                prompt_files.append(os.path.relpath(os.path.join(dirpath, f), root))
+        prompt_files += [os.path.relpath(os.path.join(dirpath, f), root) for f in filenames
+                         if f.lower() in PROMPT_NAMES or (os.path.basename(dirpath) == "prompts" and f.endswith(".md"))]
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     if not prompt_files:
         return findings  # nothing to version-check
-    under_vc = git_available(root)
-    if not under_vc:
-        # fall back to a .git directory at or above the root
-        here = os.path.abspath(root)
-        for _ in range(3):
-            if os.path.isdir(os.path.join(here, ".git")):
-                under_vc = True
-                break
-            parent = os.path.dirname(here)
-            if parent == here:
-                break
-            here = parent
+    # git only judges a work tree; a .git at or up to two levels above the root means a repo it cannot read
+    inside = _git(root, "rev-parse", "--is-inside-work-tree")
+    under_vc = inside is not None or any(os.path.isdir(os.path.join(root, *[".."] * up, ".git")) for up in range(3))
     for rel in prompt_files:
+        status = git_status(root, rel) if (inside or b"").strip() == b"true" else None
         if not under_vc:
             add("HAR-12", "WARN", rel,
                 "system prompt file is not under version control — the Friday-edit rule says version the prompt like code",
                 "commit the prompt file to git and review changes to it like code changes")
-            continue
-        status = git_status(root, rel)
-        mtime_recent = False
-        try:
-            mtime_recent = (os.path.getmtime(os.path.join(root, rel)) > time.time() - 86400)
-        except FileNotFoundError:
-            pass
-        if status:
+        elif status is None:
+            add("HAR-12", "WARN", rel,
+                "system prompt file's git status is unknown — git is missing or cannot read this folder as a work tree",
+                "make `git status` work in this folder, then audit again")
+        elif status:
+            recent = os.lstat(os.path.join(root, rel)).st_mtime > time.time() - RECENT_EDIT_SECONDS
             add("HAR-12", "WARN", rel,
                 f"system prompt file has uncommitted changes (git status: {status})"
-                + (" and was modified in the last day — re-run evals before trusting it" if mtime_recent else ""),
+                + (" and was modified in the last day — re-run evals before trusting it" if recent else ""),
                 "review the change like a code change and run evals before every prompt change")
         else:
-            add("HAR-12", "PASS", rel,
-                "system prompt file is versioned and clean",
+            add("HAR-12", "PASS", rel, "system prompt file is versioned and clean",
                 "keep it that way: review prompt changes like code changes")
     return findings
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Audit a harness by presence: the 8 pillars, the three files, the prompt."
-    )
+        description="Audit a harness by presence: the 8 pillars, the three files, the prompt.")
     parser.add_argument("path", nargs="?", default=".", help="project directory to audit (default: current directory)")
     parser.add_argument("--crosswalk", action="store_true", help="print the 8-pillar to 7-subsystem crosswalk and exit")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
@@ -907,47 +925,29 @@ def main(argv=None):
         print(f"harness-audit: cannot read {exc.filename or root}: {exc.strerror}",
               file=sys.stderr)
         return 2
-    failed = sum(1 for f in findings if f["severity"] == "FAIL")
-    warned = sum(1 for f in findings if f["severity"] == "WARN")
-    present = sum(1 for f in findings if f["severity"] == "PASS")
-    not_applicable = sum(1 for f in findings if f["severity"] == "N/A")
+    failed, warned, present, not_applicable = (
+        sum(f["severity"] == s for f in findings) for s in ("FAIL", "WARN", "PASS", "N/A"))
+    exit_code = 1 if failed or (args.strict and warned) else 0
 
     if args.json:
-        out = {
-            "root": root,
-            "failed": failed,
-            "warnings": warned,
-            "present": present,
-            "not_applicable": not_applicable,
-            "findings": findings,
-        }
-        print(json.dumps(out, indent=2))
-        return 1 if failed or (args.strict and warned) else 0
+        print(json.dumps({"root": root, "failed": failed, "warnings": warned, "present": present,
+                          "not_applicable": not_applicable, "findings": findings}, indent=2))
+        return exit_code
 
     print(f"harness audit — {root}\n")
     for f in findings:
-        if f["severity"] == "PASS":
-            state = "PRESENT"
-        elif f["severity"] == "N/A":
-            state = "N/A"
-        else:
-            state = "MISSING"
-        loc = f["file"] if f["file"] else "—"
-        print(f"{state}  {f['id']}  {loc}  {f['message']}")
+        state = {"PASS": "PRESENT", "N/A": "N/A"}.get(f["severity"], "MISSING")
+        print(f"{state}  {f['id']}  {f['file'] or '—'}  {f['message']}")
         if f["remediation"]:
             print(f"        fix: {f['remediation']}")
-    summary = f"\n{present} present, {failed} failed, {warned} warnings."
-    if not_applicable:
-        summary = f"\n{present} present, {failed} failed, {warned} warnings, {not_applicable} not applicable."
-    print(summary)
+    na = f", {not_applicable} not applicable" if not_applicable else ""
+    print(f"\n{present} present, {failed} failed, {warned} warnings{na}.")
     print("This audit checks PRESENCE, not quality: a CLAUDE.md that exists can")
     print("still be wrong, and a hook that exists can still be bypassed. Read them.")
     if not_applicable:
         print("N/A controls were marked not applicable in harness-audit.json with")
         print("a reason — check the reason still holds when the project changes.")
-    if failed or (args.strict and warned):
-        return 1
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
