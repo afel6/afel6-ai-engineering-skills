@@ -83,7 +83,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_launch_gate_check.py` — 33 tests for `launch-gate-check.py`.
 - `test_verify_template.py` — 24 tests for the `verify-template.py` template in `examples/ship-and-signal/`.
 - `test_js_statements.py` — 28 tests for the shared `js_statements.py` statement normalizer.
-- `test_pre_tool_guard.py` — 100 tests for the `pre-tool-guard.py` runtime hook.
+- `test_pre_tool_guard.py` — 117 tests for the `pre-tool-guard.py` runtime hook, 10 of them expected failures that pin eight groups of its known gaps and two known false blocks.
 - `test_pre_tool_guard_fields.py` — 49 tests for how `pre-tool-guard.py` judges a tool it does not know by name: its command, URL and path fields, and the query-injection check on MCP tools.
 - `test_pre_tool_guard_widen.py` — 20 tests for the deletes, wrappers, downloaders, `.env` printers, guard-file writes and spellings `pre-tool-guard.py` blocks, each paired with an ordinary command that passes.
 - `test_pre_tool_guard_allow.py` — 4 tests that ordinary agent calls (git, npm, test runs, file edits, fetches to an allowlisted host) pass `pre-tool-guard.py`.
@@ -95,7 +95,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_hook.py` — 50 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
 
-1137 tests in total. A suite proves what its standard catches and what it
+1154 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

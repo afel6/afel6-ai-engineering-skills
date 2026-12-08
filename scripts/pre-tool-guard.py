@@ -114,7 +114,7 @@ WRAPPER_COMMANDS = frozenset((
     "timeout", "stdbuf", "xargs", "find", "watch", "ssh", "wsl", "sh", "bash", "zsh",
     "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "iex",
     "invoke-expression", "start-process", "saps", "start", "foreach-object", "trap",
-    "source", ".", "&", "busybox", "chroot", "setsid", "flock", "strace", "ltrace",
+    "source", ".", "&", "busybox", "toybox", "chroot", "setsid", "flock", "strace", "ltrace",
     "winpty", "script", "ionice", "taskset", "unshare", "chrt", "numactl",
 ))
 # Interpreters a wrapper hands text to, and the rules that text is read by
@@ -138,8 +138,8 @@ PS_DELETE_COMMANDS = frozenset(("remove-item", "ri", "del", "erase", "rd", "rmdi
 FETCH_COMMANDS = frozenset(("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"))
 # Windows downloaders, judged like iwr (pre_tool_guard_fetch.DOWNLOADERS picks their URLs).
 FETCHERS = FETCH_COMMANDS | {"start-bitstransfer", "bitsadmin", "certutil"}
-# The verbs a Bash glob command word (/usr/bin/r?) is matched against.
-KNOWN_VERBS = WRAPPER_COMMANDS | PS_DELETE_COMMANDS | FETCH_COMMANDS | set(PIPE_SHELLS) | {"rm"}
+# The verbs a Bash glob command word (/usr/bin/r?, ha?h) is matched against.
+KNOWN_VERBS = WRAPPER_COMMANDS | PS_DELETE_COMMANDS | FETCH_COMMANDS | BODY_RUNNERS | {"rm"}
 # What xargs may run only with text that echo or printf wrote.
 XARGS_DANGER = (KNOWN_VERBS | FETCHERS) - {"find"}
 EGRESS_RULE = "curl-non-allowlisted-host"
@@ -300,19 +300,21 @@ def _grep_pattern(words, start):
     return found if found > 0 and not _shell().UNSURE_PATTERN_RE.search(words[found]) else -1
 
 
-def _at_run_time(word):
-    """A command word naming its program only at run time ($p, ${p/X/}, `...`, xargs' {}; not $D/x, which runs x)."""
-    return re.search(r"[$`{\x00]", _name(_shell().mark_expansions(word))) is not None
+def _at_run_time(word, glob=False):
+    """A command word naming its program only at run time ($p, ${p/X/}, `...`, an xargs replace string
+    such as {}: shell.xargs_marked) or, with glob, a glob (/bin/rb?sh, ./[f]); not $D/x, which runs x."""
+    found = re.search(r"[$`{\x00]", _name(_shell().mark_expansions(word))) is not None
+    return found or glob and _shell().globbed(word)
 
 
 def _run_words(stage, program=False):
     """The words of a Bash stage at a command position or, with program, only the program it runs when that is known
-    before run time and no wrapper: its command word or the one after `timeout DURATION` (node: timeout 60 node f)."""
+    before run time (no glob) and no wrapper: its command word or the one after `timeout DURATION`."""
+    stage = _shell().xargs_marked(stage)
     i = _shell().command_start(stage, "bash")
     i += 2 if re.fullmatch(r"timeout [\d.]+[smhd]?", " ".join(map(_name, stage[i:i + 2]))) else 0
-    if program and stage[i:] and not (_verbs(stage[i], "bash") & WRAPPER_COMMANDS or _at_run_time(stage[i])):
-        return stage[i:i + 1]
-    return [stage[j] for j in _command_positions(stage, "bash")[0]]
+    known = stage[i:] and not (_verbs(stage[i], "bash") & WRAPPER_COMMANDS or _at_run_time(stage[i], True))
+    return stage[i:i + 1] if program and known else [stage[j] for j in _command_positions(stage, "bash")[0]]
 
 
 def _may_reach_powershell(command, segments):
@@ -325,9 +327,8 @@ def _may_reach_powershell(command, segments):
 
 def _may_run_bodies(command):
     """Bash text whose heredoc bodies may run as commands, so none is data: outside the bodies a function definition
-    (shell.FUNCTION_DEF_RE) or PATH or BASH_ in a word, a target naming a script (SCRIPT_NAME_RE), or among a stage's
-    _run_words (only its program when known, so node runs t.mjs as data) a shell (SHELL_RE), a BODY_RUNNERS name
-    (source, eval), a heredoc's target (./f) or, in a stage naming one, a program known only at run time ($X f)."""
+    (shell.FUNCTION_DEF_RE), PATH or BASH_ in a word, a path to a reader name off a stage's program
+    (shell.writes_reader), a target naming a script (SCRIPT_NAME_RE) or a stage that may run a body."""
     shell, reading, outside = _shell(), _shell().bash_reading(command), command.replace("\r\n", "\n")
     if not reading.data:
         return False
@@ -336,10 +337,21 @@ def _may_run_bodies(command):
     targets = {_name(word) for *_, words in reading.data for i, word in enumerate(words) if i > shell.command_start(
         words, "bash", False) and not shell.REDIRECT_RE.fullmatch(word) and not words[i - 1].startswith("<<")}
     return bool(shell.FUNCTION_DEF_RE.search(outside) or any(map(SCRIPT_NAME_RE.search, targets)) or any(
-        re.search(r"\b(?:PATH|BASH_)", word) for words in reading.stages for word in words) or any(
-        _verbs(run, "bash") & (BODY_RUNNERS | targets) or SHELL_RE.fullmatch(_name(run)) or named and _at_run_time(run)
-        for stage in reading.stages for named in [targets.intersection(map(_name, stage))]
-        for word in _run_words(stage, True) for run in [word, *word.split()]))
+        re.search(r"\b(?:PATH|BASH_)", " ".join(stage)) or shell.writes_reader(stage, "=(" in outside)
+        or _stage_runs_bodies(stage, targets) for stage in reading.stages))
+
+
+def _stage_runs_bodies(stage, targets):
+    """Among a stage's _run_words (only its program when known: node t.mjs), each also split at blanks, a
+    shell (SHELL_RE), a BODY_RUNNERS name or a heredoc target (./f). Where the stage names a target (also by a
+    glob or in a value: shell.names_target), also a run-time program ($X f, /bin/rb?sh f) and the value_pieces
+    of its NAME=value and key=value words; of a word holding =! or led by ! (git alias text) always."""
+    named = any(_shell().names_target(word, targets) for word in set(stage))
+    runs = [run for word in _run_words(stage, True) for run in [word, *word.split()]] + [
+        run for word in stage if named and "=" in word or "=!" in word or word.startswith("!")
+        for run in _shell().value_pieces(word)]
+    return any(_verbs(run, "bash") & (BODY_RUNNERS | targets) or SHELL_RE.fullmatch(_name(run))
+               or named and _at_run_time(run, True) for run in runs)
 
 
 def _word_dialects(words, positions, dialect):
@@ -492,7 +504,7 @@ def _xargs_command(stage, dialect):
     words = _shell().words_of(stage)
     positions, _ = _command_positions(words, dialect)
     at = next((i for i in positions if _name(words[i]) == "xargs"), None)
-    return None if at is None else words[_shell().xargs_command_index(words, at + 1):]
+    return None if at is None else words[_shell().xargs_options(words, at + 1)[0]:]
 
 
 def _check_pipe(left, right, allowed_hosts, dialect, depth, context):
@@ -532,12 +544,11 @@ def _check_command(command, allowed_hosts, dialect="bash", depth=0, context=TOP_
     """Judge a shell command string read in dialect (bash, powershell or cmd). context, kept by every text it hands on:
     whether an env: drive word counts in Bash, the variables set to a dumper and whether a grep pattern may be text
     (JudgeContext: drive, dumpers, grep_ok). Returns a decide() result dict."""
-    shell = _shell()
     try:
         return _judge_command(command, allowed_hosts, dialect, depth, context)
-    except shell.BraceOverflow:
-        return _deny("brace-overflow", BRACE_OVERFLOW_REASON % shell.MAX_BRACE_WORDS)
-    except shell.UnclosedQuote:
+    except _shell().BraceOverflow:
+        return _deny("brace-overflow", BRACE_OVERFLOW_REASON % _shell().MAX_BRACE_WORDS)
+    except _shell().UnclosedQuote:
         return _deny("unclosed-quote", UNCLOSED_REASON)
 
 
@@ -550,7 +561,7 @@ def _judge_command(command, allowed_hosts, dialect, depth, context):
     echo_ok = "|" not in _shell().hide_quoted_text(command, dialect)
     segments = _shell().segments(command, dialect, depth == 0)
     drive = context.drive or (dialect == "bash" and _may_reach_powershell(command, segments))
-    grep_ok = context.grep_ok and dialect == "bash" and not _shell().GREP_UNSURE_RE.search(command)
+    grep_ok = context.grep_ok and dialect == "bash" and not _shell().grep_unsure(command)
     context = JudgeContext(drive, context.dumpers | _dump_variables(segments), grep_ok)
     for words in segments:
         denied, segment_unresolved = _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context)

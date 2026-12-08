@@ -28,6 +28,7 @@ brace_words, brace_outline, bash_reading, join_words = (bash.brace_words, bash.b
 decode_quoting, decode_escapes = bash.decode_quoting, bash.decode_escapes
 EXPANSION, mark_expansions, parameter_operands, glob_match = (bash.EXPANSION, bash.mark_expansions,
                                                               bash.parameter_operands, bash.glob_match)
+globbed, names_target, value_pieces = bash.globbed, bash.names_target, bash.value_pieces
 # How quotes and escapes split text into pipelines, in each dialect.
 pipelines, hide_quoted_text, SHOW, command_name = bash.pipelines, bash.hide_quoted_text, bash.SHOW, bash.command_name
 
@@ -79,6 +80,7 @@ WORD_DELIMITERS = {"powershell": "[,]", "cmd": "[,;]"}
 QUOTED_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
 # Who reads a heredoc body Bash runs nothing in (data_blanked): cat and tee with their output in a file only write
 # it; python and node run it as code, so its words that name a .env file (split at CODE_WORD_SPLIT_RE) stay judged.
+# By bare name only: another spelling (/tmp/cat, ./python, cat.exe) may run another program.
 DATA_READERS = {"cat": "file", "tee": "file", "python": "code", "python3": "code", "py": "code", "node": "code"}
 STDOUT_REDIRECTS = frozenset((">", ">>", "1>", "1>>", "&>", "&>>"))
 # A word that sends their output on to a stream, not a file: a copy or read-write open of standard output (>&2, 1>&2,
@@ -126,9 +128,17 @@ UNSURE_PATTERN_RE = re.compile(r"[*?\[{`]|\$[\w{(@*#?!$-]")
 # A function definition: ( ), blanks, continuations and comment lines (one reaching a ( ends the scan), then a body.
 FUNCTION_DEF = r"\(\s*\)(?:[\s\\]|#[^\n(]*\n)*(?:[{(\[]|#[^\n(]*\(|(?:if|for|while|until|case|select)\b)"
 FUNCTION_DEF_RE = re.compile(FUNCTION_DEF)
-GREP_UNSURE_RE = re.compile(r"''|\"\"|" + FUNCTION_DEF + r"|\b(?:alias|"
-                            r"function|eval|source|hash|enable)\b|(?:^|[;&|({\n])\s*\.\s|\bPATH\b|\bBASH_|"
-                            r"[\ue000-\ue006\u2018-\u201e]|" r'\\"|(?i:ripgrep_config_path|grep_options)')
+# What may change the program a name runs (may_redefine): a function, alias, eval, source, ., hash,
+# enable, PATH, BASH_; in PowerShell an alias (sal, alias:x), function, filter, module or dot-sourced script.
+REDEFINE = FUNCTION_DEF + (r"|\b(?:alias|function|eval|source|hash|enable)\b|(?:^|[;&|({\n])\s*\.\s"
+                           r"|\bPATH\b|\bBASH_")
+REDEFINE_RE = re.compile(REDEFINE)
+PS_REDEFINE_RE = re.compile(r"(?i)\b(?:alias|function|filter|sal|nal|ipal|ipmo|import-module)\b"
+                            r"|(?:^|[;&|({\n])\s*\.\s")
+REDEFINERS = frozenset(("alias", "function", "eval", "source", "hash", "enable", "trap"))
+PROGRAM_WRAPPERS = frozenset("timeout sudo doas env nice nohup time command builtin exec stdbuf".split())
+GREP_UNSURE_RE = re.compile(r"''|\"\"|[\ue000-\ue006\u2018-\u201e]|"
+                            r'\\"|(?i:ripgrep_config_path|grep_options)')
 
 # .env templates hold no secrets and pass.
 ENV_TEMPLATES = (".env.example", ".env.sample")
@@ -142,8 +152,6 @@ PART_SPLIT_RE = re.compile(r"[=:@](?![^\[]*\])")
 PROVIDER_RE = re.compile(r"^(?:microsoft\.powershell\.core[\\/])?filesystem::", re.IGNORECASE)
 # A guard-name glob that also matches one of these matches any file of its kind (*.py, *), so it names no guard file.
 NEUTRAL_NAMES = ("x", "x.py", "x.json")
-# The command word that starts a PowerShell group, past a call operator: (irm x), (& curl.exe x).
-GROUP_HEAD_RE = re.compile(r"\s*(?:[&.]\s+)?([^\s()'\"`;|]*)")
 # PowerShell commands that run a group's output as code (iex (irm ...), pwsh -c (irm ...)).
 PS_CODE_RUNNERS = frozenset(("iex", "invoke-expression", "pwsh", "powershell", "&", "."))
 # A short option group whose last letter takes a value glued to it (-o.claude/x).
@@ -239,10 +247,12 @@ def segments(command, dialect, strict=False):
 
 
 def _quoted_text_hidden(command, dialect):
-    """hide_quoted_text, and in Bash, unless GREP_UNSURE_RE finds grep may not be grep, every ; & | ( ) { } in a grep
-    stage's quoted pattern (GREP_HEAD_RE): '...' or "..." with no $ * ? [ {, and no backtick in either."""
-    hidden = hide_quoted_text(command, dialect)
-    if dialect != "bash" or GREP_UNSURE_RE.search(command):
+    """hide_quoted_text (its echo and printf text only when may_redefine finds nothing), and in Bash, unless
+    GREP_UNSURE_RE or may_redefine finds grep may not be grep, every ; & | ( ) { } in a grep stage's quoted
+    pattern (GREP_HEAD_RE): '...' or "..." with no $ * ? [ {, and no backtick in either."""
+    redefined = may_redefine(command, dialect)
+    hidden = hide_quoted_text(command, dialect, not redefined)
+    if dialect != "bash" or redefined or GREP_UNSURE_RE.search(command):
         return hidden
     scanned, quotes = bash.scan(hidden, "bash")
     spans, chars = [span for each in scanned for span in each], list(hidden)
@@ -251,6 +261,24 @@ def _quoted_text_hidden(command, dialect):
                 quote == "'" or not UNSURE_PATTERN_RE.search(hidden, start, end)):
             chars[start + 1:end - 1] = hidden[start + 1:end - 1].translate(bash.HIDE)
     return "".join(chars)
+
+
+def may_redefine(command, dialect):
+    """True when the call may change the program a name such as echo or grep runs: REDEFINE_RE (in
+    PowerShell PS_REDEFINE_RE), or in Bash's own words a REDEFINERS name or a program (program_index)
+    that is ., holds a brace or matches one, also where it is known only at run time (ha?h, ${H}sh, $H)."""
+    if (PS_REDEFINE_RE if dialect == "powershell" else REDEFINE_RE).search(command):
+        return True
+    for stage in bash_reading(command).stages if dialect == "bash" else ():
+        head = mark_expansions((stage[program_index(stage):] or ("",))[0])
+        if REDEFINERS & set(stage) or "{" in head or any(glob_match(n, head) for n in REDEFINERS | {"."}):
+            return True
+    return False
+
+
+def grep_unsure(command):
+    """True when grep may not be grep or its pattern other words (GREP_UNSURE_RE, may_redefine)."""
+    return bool(GREP_UNSURE_RE.search(command)) or may_redefine(command, "bash")
 
 
 def all_pipelines(command, dialect):
@@ -268,20 +296,33 @@ def data_blanked(command, keep=False):
         return command
     devices = keep or any(_device_path(word, "/x") for stage in reading.stages for word in stage)
     for start, end, words in reversed(reading.data):
-        if (kind := _data_reader(words, devices)) is not None:
+        kind, bare = _data_reader(words, devices)
+        if kind is not None:
             kept = [word for word in CODE_WORD_SPLIT_RE.split(text[start:end]) if kind == "code" and is_env_word(word)]
-            body = "\n" + text[start:end] if keep else "\n" * text.count("\n", start, end)
+            body = "\n" + text[start:end] if keep or not bare else "\n" * text.count("\n", start, end)
             text = text[:start] + " ".join(kept) + body + text[end:]
     return text
 
 
 def _data_reader(words, devices=False):
-    """The DATA_READERS kind of the command a stage runs (command_start, no keyword skipped) or None; cat and tee only
-    with output redirected (STDOUT_REDIRECTS), no word sending it on (STREAM_WORD_RE, _device_path) and no devices."""
+    """(the DATA_READERS kind of the command a stage runs (command_start, no keyword skipped) or None,
+    whether its word is that bare name); cat and tee only with output redirected (STDOUT_REDIRECTS), no
+    word sending it on (STREAM_WORD_RE, _device_path) and no devices. Another spelling's body (./python)
+    is judged whole."""
     i = command_start(words, "bash", keywords=False)
-    kind = DATA_READERS.get(command_name(words[i])) if i < len(words) else None
+    head = words[i] if i < len(words) else ""
+    kind = DATA_READERS.get(command_name(head))
     stream = devices or any(STREAM_WORD_RE.match(word) or _device_path(word) for word in words)
-    return kind if kind == "code" or (STDOUT_REDIRECTS.intersection(words) and not stream) else None
+    return (kind if kind == "code" or (STDOUT_REDIRECTS.intersection(words) and not stream) else None,
+            head in DATA_READERS)
+
+
+def writes_reader(stage, every=False):
+    """True when a word of a stage, but its program (program_index) with no option before it (env -S 'cp x
+    ~/bin/cat') unless every (a=( ~/bin/cat ) splits off), is a / or \\ path ending in a DATA_READERS name."""
+    program = -1 if every else program_index(stage)
+    return any(re.search(r"[/\\]", word) and command_name(word.replace("\\", "/")) in DATA_READERS
+               for i, word in enumerate(stage) if i != program or i and stage[i - 1][:1] == "-")
 
 
 def _device_path(word, suffix=""):
@@ -311,39 +352,49 @@ def command_start(words, dialect, keywords=True):
     return i
 
 
-def xargs_command_index(words, i):
-    """Index in words of the command xargs runs, read from i (past xargs): its options and their values skipped."""
+def program_index(stage):
+    """Index of the program a Bash stage runs: its command word or, past PROGRAM_WRAPPERS and their options,
+    NAME=value words and numbers (timeout 60 x, sudo -E x, env X=1 x, nice -n 5 x), the next word."""
+    i = start = command_start(stage, "bash")
+    while i + 1 < len(stage) and (command_name(stage[i]) in PROGRAM_WRAPPERS or i > start and re.match(
+            r"-|\d[\d.]*[smhd]?$|[A-Za-z_]\w*=", stage[i])):
+        i += 1
+    return i
+
+
+def xargs_options(words, i):
+    """(index in words of the command xargs runs, read from i past xargs, options and their values
+    skipped; its replace string or None): -I R, -IR, -iR, --replace=R (a prefix: --rep=R) set R;
+    -i and --replace set {}."""
+    replace = None
     while i < len(words) and words[i].startswith("-") and words[i] != "-":
         word, i = words[i], i + 1
         if word == "--":
             break
         if word.startswith("--"):
-            name = word.split("=", 1)[0]
-            i += "=" not in word and any(option.startswith(name) for option in XARGS_LONG_VALUE_OPTIONS)
+            name, equals, value = word.partition("=")
+            replacing = len(name) > 2 and "--replace".startswith(name)
+            replace = (value if equals else "{}") if replacing else replace
+            i += not equals and any(option.startswith(name) for option in XARGS_LONG_VALUE_OPTIONS)
             continue
         for j, letter in enumerate(word[1:], 2):
-            if letter in XARGS_VALUE_OPTIONS:
-                i += j == len(word)
+            if letter in XARGS_VALUE_OPTIONS or letter == "i":
+                glued = word[j:] or (words[i] if letter == "I" and i < len(words) else "{}")
+                replace = glued if letter in "Ii" else replace
+                i += j == len(word) and letter != "i"
                 break
-    return i
+    return i, replace
 
 
-def ps_group_heads(text):
-    """The first word (past a call operator & or .) of each ( ) or $( ) group PowerShell evaluates in text: outside
-    quotes both, in double quotes only $( ), none in single quotes."""
-    heads, quote, i = [], None, 0
-    while i < len(text):
-        ch = text[i]
-        if ch == "`" and quote != "'":
-            i += 1
-        elif quote is None and ch in "'\"":
-            quote = ch
-        elif ch == quote:
-            quote = None
-        elif ch == "(" and (quote is None or (quote == '"' and text[i - 1:i] == "$")):
-            heads += GROUP_HEAD_RE.match(text, i + 1).group(1).split()[:1]
-        i += 1
-    return heads
+def xargs_marked(words):
+    """words with the replace string (xargs_options) in each word from an xargs command position on read as
+    an expansion (EXPANSION), as mark_expansions reads $X: xargs builds the word from its input (-I X ./X)."""
+    marked = list(words)
+    for at, word in enumerate(words):
+        start, replace = xargs_options(words, at + 1) if command_name(word) == "xargs" else (len(words), None)
+        if replace:
+            marked[start:] = [each.replace(replace, EXPANSION) for each in marked[start:]]
+    return marked
 
 
 def _rm_flags(arg):
@@ -513,7 +564,7 @@ def _writes_piped_paths(stage, dialect, names_at):
         return any(names & PIPELINE_PATH_WRITERS for words in segments(stage, dialect) for _, names in names_at(words))
     words = words_of(stage)
     at = next((i for i, names in names_at(words) if "xargs" in names), None)
-    run = [] if at is None else words[xargs_command_index(words, at + 1):]
+    run = [] if at is None else words[xargs_options(words, at + 1)[0]:]
     return any(names & SHELL_WRITE_COMMANDS for _, names in names_at(run))
 
 
@@ -530,7 +581,7 @@ def runs_download(command, dialect, names_at, fetchers):
     for stage in (each for stages in pipelines(dialect_text(command, dialect), dialect) for each in stages):
         runners = {name for _, names in names_at(words_of(stage)) for name in names} & PS_CODE_RUNNERS
         if (runners or "[scriptblock]::create" in stage.lower()) and any(
-                command_name(head) in fetchers for head in ps_group_heads(stage)):
+                command_name(head) in fetchers for head in bash.ps_group_heads(stage)):
             return True
     return False
 

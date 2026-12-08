@@ -220,7 +220,9 @@ class BulkDeleteTest(DecideCase):
 
 class WrapperTest(DecideCase):
     def test_wrapped_commands_are_judged(self):
-        self.deny_forms("Bash", ["busybox rm -rf /tmp/x", "chroot /srv/root rm -rf /tmp/x", "setsid rm -rf /tmp/x",
+        self.deny_forms("Bash", ["busybox rm -rf /tmp/x", "toybox rm -rf /tmp/x",
+                                 "/usr/bin/toybox rm -rf /tmp/x", "chroot /srv/root rm -rf /tmp/x",
+                                 "setsid rm -rf /tmp/x",
                                  "flock /tmp/lock rm -rf /tmp/x", "flock /tmp/lock -c 'rm -rf /tmp/x'",
                                  "strace -f -o trace.log rm -rf /tmp/x", "ltrace rm -rf /tmp/x",
                                  "winpty rm -rf /tmp/x", "script -qc 'rm -rf /tmp/x' /dev/null",
@@ -286,6 +288,7 @@ class WrapperTest(DecideCase):
                         + ["/usr/bin/i?nice rm -rf /tmp/x", "sudo taskset 1 rm -rf /tmp/x"], RM)
         self.allow_forms("Bash", [r + " npm test" for r in runners] + ["ionice -c 3 ls c* foo"], guard.ANY_HOST)
         self.allow_forms("Bash", ["setsid npm test", "flock /tmp/lock npm test", "strace -c ls", "busybox ls",
+                                  "toybox ls",
                                   "script -q /dev/null", "su -c 'ls -la'", "su --command='ls -la'",
                                   "find . -exec grep -l \"x = rm -rf\" {} +",
                                   "chroot /srv/root ls"])
