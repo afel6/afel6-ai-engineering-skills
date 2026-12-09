@@ -1,0 +1,5 @@
+name: "unhobbling-agent-harnesses"
+title: "Unhobbling Agent Harnesses"
+description: "Use when a harness, prompt or skill built for an older model feels slow or costly on a newer one: cut the nine anti-patterns from Anthropic's unhobbling playbook (verification rituals, per-step reviewers, scripted reasoning, starved budgets), keep the guardrails, prove each cut with a paired A/B run. Not for writing a new harness (harness-prompt) or a general harness audit (agent-harness-audit)."
+category: "Work and knowledge"
+include_in_prompt: true

@@ -1,0 +1,5 @@
+name: "workload-authorization-grants"
+title: "Workload Authorization Grants"
+description: "Use when an autonomous agent signs in to an MCP server or API as itself with OAuth Workload Authorization Grants (WAG): short-lived signed JWT grants swapped for scoped tokens, no shared secret or refresh token, the 10 Managed Agents checks, Claude Tag gateway and token-endpoint rules. Not for an agent acting for one user (store their token) or deny hooks and per-agent keys (agent-harness-safety)."
+category: "Work and knowledge"
+include_in_prompt: true

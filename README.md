@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.py)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.py)
 
-28 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
+31 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -21,9 +21,12 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `agent-frameworks` | Choose how to build an agent: LangGraph, CrewAI, AutoGen/AG2, OpenAI Agents SDK, Google ADK, Claude Agent SDK and others, or plain code with tool calling. | Intermediate |
 | `agent-production` | Harden a tool-using agent: state machine and step caps, least-privilege tools, approval gates, budgets, idempotent retries, human handoff. | Production Critical |
 | `agent-harness-safety` | Enforce an agent's rules in code: PreToolUse deny hooks, host allowlists, per-agent credentials, single-use approvals, MCP pinning, an audit log. | Production Critical |
+| `workload-authorization-grants` | Let an autonomous agent sign in to an MCP server or API as itself: WAG grants exchanged for scoped tokens with no refresh token, the ten Managed Agents checks, Claude Tag gateway and token-endpoint rules. | Advanced |
 | `agent-harness-audit` | Audit how a coding agent is set up (8 pillars) or how your own harness is built (7 subsystems), plus per-model harness profiles. | Advanced |
+| `unhobbling-agent-harnesses` | Cut the scaffolding a newer model no longer needs (nine anti-patterns, two audits), keep approvals and hard limits, and prove each cut on paired before-and-after runs. | Intermediate |
 | `harness-prompt` | Run a long, multi-session task under a harness when you ask for one: plan, checks with evidence, a handoff file, a three-attempt cap, or a planner/generator/evaluator app build. | Intermediate |
 | `deterministic-agent-harness` | Let a model change live structured state safely: propose-only tools, JSON Patch, validation on a clone, human approval, atomic commit, immutable history. | Production Critical |
+| `executable-decision-graphs` | Skip the model call after routine tool steps: graphs with literal arguments and receipt guards, guarded reuse, certified callback substitution, judged on whole-task tokens (HarnessMM paper). | Research |
 | `mcp-code-mode` | Run MCP tools as code when schemas or outputs flood the context: typed tool files loaded on demand, filtering in a sandbox, pinned server schemas. | Intermediate |
 | `evals-and-testing` | Judge whether a change made an LLM, RAG or agent product better: frozen golden set, paired comparison, exact McNemar, CI regression gate. | Production Critical |
 | `judge-calibration` | Calibrate an LLM judge on 50+ human-labelled items (Cohen's kappa, position, length and self-preference bias) before trusting its scores. | Advanced |
@@ -155,6 +158,9 @@ hand.
 | Improving a harness that repeats the same task and can be graded | `prompt-compilation-and-post-training`, rungs 0 and 1: write the scoring set first, let a small editor propose edits, keep only the winner |
 | Enforcing what an agent may do, in code | `agent-harness-safety` |
 | A model changes live structured state | `deterministic-agent-harness` |
+| A harness built for an older model is slow or costly on a newer one | `unhobbling-agent-harnesses`: run the prompt and harness audits, cut one anti-pattern at a time, keep approvals and hard limits, prove each cut on paired runs |
+| The model is called after every tool step only to pick an obvious next action | `executable-decision-graphs`: receipt-guarded graphs and certified callback substitution, judged on whole-task tokens |
+| An agent signs in to an MCP server or API as itself, for no single user | `workload-authorization-grants`: WAG grants, the ten Managed Agents checks, Claude Tag tokens |
 
 Two common confusions: `agent-harness-audit` audits and `agent-harness-safety`
 enforces — the audit finds the missing hook; the safety skill is the deny
@@ -167,7 +173,8 @@ coding needs no harness.
 - Building an agent: `agent-frameworks` → `agent-harness-audit` →
   `harness-prompt` (one long task or a whole app) → `agent-harness-safety` →
   `agent-production` → `evals-and-testing` → `otel-genai-tracing` →
-  `prompt-compilation-and-post-training` to keep improving it.
+  `prompt-compilation-and-post-training` to keep improving it, and
+  `unhobbling-agent-harnesses` each time the model changes.
 - Shipping a RAG system: `document-ingestion-and-ocr` → `rag-patterns`
   (section-tree retrieval for long, structured documents) → `rag-quality` →
   `evals-and-testing` → `judge-calibration` before trusting an automated
@@ -214,7 +221,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1154 tests when 0.23.1 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1160 tests when 0.24.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux
