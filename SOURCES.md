@@ -167,6 +167,22 @@ material without naming its author.
   (SKILL.md, Fix what fails). Status: **verified** — abstract read on
   6 December 2026.
 
+- **HarnessMM (HarnessMinusMinus)** — Yuhua Jiang (Tsinghua University),
+  Chang Xu (Microsoft Research Asia), Feifei Gao (Tsinghua University) and
+  Li Zhao (Microsoft Research Asia), arXiv:2610.32813 v3, last revised
+  28 November 2026, https://arxiv.org/abs/2610.32813. The source for
+  Executable Decision Graphs, Guarded Decision Reuse, Certified Callback
+  Substitution, the Substitution Paradox and every HarnessMM figure, each
+  given with its table and split in references/evidence.md. Cited in:
+  `executable-decision-graphs`. Status: **verified** — v3 read on
+  9 December 2026. Appendix Table 22 was not read.
+- **xsci review of HarnessMM** —
+  https://xsci.com/preprint/doi/10.66977/xsci.2611.000r. The source for
+  the review's objections, among them that the risk-220 SearchQA candidate
+  failed the paper's 20% release gate. Cited in:
+  `executable-decision-graphs` (SKILL.md, references/evidence.md). Status:
+  **verified** — page opened on 9 December 2026.
+
 ## Creator videos, posts and notes
 
 - **Aidan Murphy (murphmaxxing)** — videos: the 20 ways into a vibecoded
@@ -1113,6 +1129,62 @@ material without naming its author.
   (references/pre-tool-guard.md). Status: **verified** — each page opened
   on 6 December 2026 and the lines above found there.
 
+- **OAuth Workload Authorization Grant, IETF Internet-Draft
+  draft-carleton-workload-authz-grant-02** — P. Carleton (Anthropic,
+  editor), N. Steele, A. Parecki, A. Schwenkschuster and B. Campbell,
+  2 November 2026, expires 6 May 2027,
+  https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant-02.
+  The source for the grant flow, the `typ` header `oauth-wag+jwt`, the
+  grant-profile and token-type URNs, and the open `jti` replay issue (§9).
+  Cited in: `workload-authorization-grants`. Status: **verified** — -02
+  read on 9 December 2026. That the -02 additions were open issues in -01
+  is taken from the research brief; -01
+  (https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant-01)
+  was not compared line by line.
+- **Anthropic article on Workload Authorization Grants** —
+  https://claude.com/resources/articles/workload-authorization-grant,
+  8 December 2026. The source for availability (public beta in Claude Tag,
+  private beta in Claude Managed Agents by request at
+  https://claude.com/form/workload-authorization-grants) and the named
+  adopters. Cited in: `workload-authorization-grants`. Status:
+  **verified** — article and form URL opened on 9 December 2026.
+- **Claude Managed Agents documentation** — "Accept workload
+  authorization grants",
+  https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants
+  (metadata, the ten checks, no refresh token); "Workload authorization
+  grants",
+  https://platform.claude.com/docs/en/managed-agents/workload-authorization-grants
+  (the `wag` vault credential); "Vaults",
+  https://platform.claude.com/docs/en/managed-agents/vaults (the three
+  credential types); "Overview",
+  https://platform.claude.com/docs/en/managed-agents/overview (the
+  `managed-agents-2026-04-01` beta header). Cited in:
+  `workload-authorization-grants`. Status: **verified** — each page opened
+  on 9 December 2026.
+- **Claude Tag federated access documentation** — token reference,
+  https://claude.com/docs/claude-tag/admins/federated-access/token-reference,
+  and authorization server,
+  https://claude.com/docs/claude-tag/admins/federated-access/authorization-server.
+  The source for the Tag token claims and the gateway and
+  authorization-server flows with their replay windows. Cited in:
+  `workload-authorization-grants` (references/claude-tag.md). Status:
+  **verified** — both pages opened on 9 December 2026; no publication date
+  was found on them.
+- **"Unhobbling agent harnesses"** — Lance Martin, claude.dev blog,
+  8 December 2026, https://claude.dev/blog/unhobbling-agent-harnesses/.
+  The source for the nine anti-patterns and their families, the figures,
+  the three benchmark caveats, the audit commands and the guardrails to
+  keep. Cited in: `unhobbling-agent-harnesses`. Status: **verified** —
+  article read on 9 December 2026. The audit commands were not run.
+- **claude-api skill audits, anthropics/skills** —
+  https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md
+  and
+  https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/prompt-audit.md.
+  The source for what `/claude-api harness-audit` and `/claude-api
+  prompt-audit` read, and the prompt audit's "Every token earns its place"
+  framing. Cited in: `unhobbling-agent-harnesses`. Status: **verified** —
+  both files opened on 9 December 2026.
+
 ## Public repositories
 
 - **Khadoom agent harness** — https://github.com/ahmedharib/khadoom-agent-harness
@@ -1125,6 +1197,17 @@ material without naming its author.
   Status: read and verified in the code for the design parameters the
   skill states; no performance numbers are quoted from it, because the
   repo commits no eval results.
+
+- **HarnessMinusMinus** — https://github.com/microsoft/HarnessMinusMinus,
+  the code link the HarnessMM paper gives; a public repository by the
+  first author, https://github.com/YuhuaJiang2002/HarnessMM, carries the
+  same project description. The source for the README's title and the
+  MiniWoB++ figure in references/evidence.md. Cited in:
+  `executable-decision-graphs`. Status: **verified** — the Microsoft README
+  read on 9 December 2026, and both repositories confirmed public and not
+  archived through the GitHub API the same day. The second repository is
+  not a GitHub fork and its contents were not compared. The demos were not
+  run, and no figure is quoted from a run of them.
 
 ## Own-project evidence
 

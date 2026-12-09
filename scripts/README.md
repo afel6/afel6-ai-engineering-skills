@@ -52,6 +52,9 @@ Maturity labels:
 | `document-ingestion-and-ocr` | `doc-layout-check.py` | DOC-01–DOC-07 (7) | Experimental | Checks a parsed document's layout against a JSON representation: overlapping blocks, interleaved multi-column order, broken tables (cell overlap, ragged rows, cells outside the table box), uncaptioned figures, and OCR confidence. DOC-03 counts effective columns after row_span and col_span are counted, so a merged header cell is not a ragged row. DOC-04 checks the caption_id link first — a linked caption passes whatever its text says — and the caption pattern accepts Arabic شكل as well as English Figure/Fig. It checks the parse, not the document — whether the extractor itself is right still needs a document you built yourself. |
 | `prompt-compilation-and-post-training` | None (not applicable) | — | None | The skill ships with no script: a script cannot tell whether a behaviour can be written as words, whether a verifier is truly deterministic, or whether a high scorer is actually good. The checks are human checks — read the outputs, run the frozen sets, and climb one rung at a time. |
 | `judge-calibration` | `judge-eval.py` | JUDGE-01–JUDGE-07 (7) | Experimental | Calibrates an automated judge on a human-labelled split: Cohen's kappa against humans, position-bias flip rate, verbosity bias and self-enhancement bias, with pre-registered thresholds and a JSON report. It calibrates the judge — it does not judge whether the human labels are right. |
+| `workload-authorization-grants` | None (not applicable) | — | None | The skill ships with no script: grant validation runs inside your authorization server and its JWT library, and a script here could check only a copy of the rules. The checks are tests you run against your own server — the discovery metadata check, the negative-grant suite, the no-refresh-token check and, for a Claude Tag gateway, the Control subject test. |
+| `executable-decision-graphs` | None (not applicable) | — | None | The skill ships with no script: the substitution logic lives in your harness. The checks are the certificate audit (six fields per omitted callback), the fallback test on a failing step, and the whole-task token ledger compared with the baseline on the same tasks, plus the reference repository's own demos. |
+| `unhobbling-agent-harnesses` | None (not applicable) | — | None | The skill ships with no script: the audits are the claude-api skill's `/claude-api harness-audit` and `/claude-api prompt-audit` and Claude Code's `/doctor prompt-audit`, and the proof is a paired before-and-after run, compared with `eval-check.py` from evals-and-testing. Whether a rule still earns its place needs a person reading the result. |
 
 ## Test suites
 
@@ -87,7 +90,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_fields.py` — 49 tests for how `pre-tool-guard.py` judges a tool it does not know by name: its command, URL and path fields, and the query-injection check on MCP tools.
 - `test_pre_tool_guard_widen.py` — 20 tests for the deletes, wrappers, downloaders, `.env` printers, guard-file writes and spellings `pre-tool-guard.py` blocks, each paired with an ordinary command that passes.
 - `test_pre_tool_guard_allow.py` — 4 tests that ordinary agent calls (git, npm, test runs, file edits, fetches to an allowlisted host) pass `pre-tool-guard.py`.
-- `test_documented_counts.py` — 5 tests pinning the counts in this file to the collected suite.
+- `test_documented_counts.py` — 11 tests pinning the counts in this file to the collected suite, and the skill count, skill lists and version across README.md, this file, prompts/build-a-system.md, CHANGELOG.md and VERSION.
 - `test_launch_fastapi_example.py` — 20 tests for the `app_after.py` FastAPI example in `examples/launch-security-checklist-fastapi/` (run under stubbed `fastapi`/`pydantic` modules).
 - `test_install.py` — 50 tests for `install.py` (the skill installer) and its `install.sh` wrapper.
 - `test_skill_structure.py` — 10 tests checking every skill folder: frontmatter, names and descriptions matching `skill.yaml`, and bundled-file paths written as `${CLAUDE_SKILL_DIR}/...`.
@@ -95,7 +98,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_hook.py` — 50 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
 
-1154 tests in total. A suite proves what its standard catches and what it
+1160 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

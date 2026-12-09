@@ -1,0 +1,5 @@
+name: "executable-decision-graphs"
+title: "Executable Decision Graphs"
+description: "Use when a tool-calling harness calls a slow model after each tool step only to pick the next routine action: Executable Decision Graphs (literal arguments, receipt guards), Guarded Decision Reuse, Certified Callback Substitution, whole-task Substitution Paradox accounting. Not for static engineer-authored workflows (deterministic-agent-harness) or prompt-cache cost (token-economics-and-caching)."
+category: "Work and knowledge"
+include_in_prompt: true
