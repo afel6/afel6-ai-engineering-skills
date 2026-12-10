@@ -1271,7 +1271,7 @@ export function runInKeylessSandbox({
     'const readline = require("node:readline");',
     '',
     '// Enforce real delta-RSS cap (covers V8 heap + native Buffers / ArrayBuffers)',
-    'const MAX_RSS_BYTES = ' + String(memBytes) + ';',
+    'const MAX_RSS_BYTES = __MAX_RSS_BYTES__;',
     'const _baseRss = process.memoryUsage().rss;',
     'const _origAlloc = Buffer.alloc.bind(Buffer);',
     'const _origAllocUnsafe = Buffer.allocUnsafe.bind(Buffer);',
@@ -1362,12 +1362,13 @@ export function runInKeylessSandbox({
     '  }',
     '}',
   ].join("\n");
+  const workerSource = workerBootstrap.replace("__MAX_RSS_BYTES__", String(memBytes));
 
   const launch = srtPath
-    ? srtLaunch(srtPath, root, memoryMb, workerBootstrap)
+    ? srtLaunch(srtPath, root, memoryMb, workerSource)
     : {
         cmd: process.execPath,
-        args: [`--max-old-space-size=${Math.floor(memoryMb)}`, "-e", workerBootstrap],
+        args: [`--max-old-space-size=${Math.floor(memoryMb)}`, "-e", workerSource],
         work: null,
       };
 
