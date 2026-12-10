@@ -1267,101 +1267,101 @@ export function runInKeylessSandbox({
   validateCaps(timeoutMs, memoryMb);
 
   const memBytes = Math.floor(memoryMb) * 1024 * 1024;
-  const workerBootstrap = `
-const readline = require("node:readline");
-
-// Enforce real delta-RSS cap (covers V8 heap + native Buffers / ArrayBuffers)
-const MAX_RSS_BYTES = ${memBytes};
-const _baseRss = process.memoryUsage().rss;
-const _origAlloc = Buffer.alloc.bind(Buffer);
-const _origAllocUnsafe = Buffer.allocUnsafe.bind(Buffer);
-const _origAllocUnsafeSlow = Buffer.allocUnsafeSlow.bind(Buffer);
-function _guardSize(sz) {
-  const n = Number(sz);
-  if (n > MAX_RSS_BYTES || (process.memoryUsage().rss - _baseRss) + n > MAX_RSS_BYTES) {
-    throw new RangeError("MEMORY_CAP_EXCEEDED: allocation exceeds " + Math.floor(MAX_RSS_BYTES / 1048576) + " MB cap");
-  }
-}
-Buffer.alloc = (sz, ...rest) => { _guardSize(sz); return _origAlloc(sz, ...rest); };
-Buffer.allocUnsafe = (sz) => { _guardSize(sz); return _origAllocUnsafe(sz); };
-Buffer.allocUnsafeSlow = (sz) => { _guardSize(sz); return _origAllocUnsafeSlow(sz); };
-
-const _rssTimer = setInterval(() => {
-  if ((process.memoryUsage().rss - _baseRss) > MAX_RSS_BYTES) {
-    process.stdout.write(JSON.stringify({ type: "error", code: "MEMORY_CAP_EXCEEDED", message: "sandbox RSS exceeded " + Math.floor(MAX_RSS_BYTES / 1048576) + " MB cap" }) + "\\n");
-    process.exit(2);
-  }
-}, 50);
-_rssTimer.unref();
-
-let nextId = 1;
-const pending = new Map();
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on("line", (line) => {
-  if (!line.trim()) return;
-  let msg;
-  try { msg = JSON.parse(line); } catch { return; }
-  if (msg.type === "mcp_res" && pending.has(msg.id)) {
-    const { resolve, reject } = pending.get(msg.id);
-    pending.delete(msg.id);
-    if (msg.error) reject(new Error(msg.error));
-    else resolve(msg.result);
-  } else if (msg.type === "run") {
-    execute(msg.code, msg.inputData);
-  }
-});
-
-function callMCP(serverTool, args = {}) {
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    process.stdout.write(JSON.stringify({ type: "mcp_req", id, serverTool, args }) + "\\n");
-  });
-}
-
-async function pollUntil(fn, opts = {}) {
-  const intervalMs = Number(opts.intervalMs ?? 5000);
-  const timeoutMs = Number(opts.timeoutMs ?? 300000);
-  const label = String(opts.label || "event");
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new Error("pollUntil requires a positive timeoutMs deadline");
-  }
-  const start = Date.now();
-  let attempts = 0;
-  let lastState = null;
-  while (true) {
-    attempts += 1;
-    lastState = await fn(attempts);
-    if (lastState && lastState.done === true) {
-      return { status: "resolved", waitedFor: label, elapsedMs: Date.now() - start, attempts, result: lastState };
-    }
-    const elapsed = Date.now() - start;
-    if (elapsed >= timeoutMs) {
-      return { status: "timeout", waitedFor: label, elapsedMs: elapsed, attempts, lastState };
-    }
-    const wait = Math.min(intervalMs, Math.max(1, timeoutMs - elapsed));
-    await new Promise((r) => setTimeout(r, wait));
-  }
-}
-
-async function execute(code, inputData) {
-  try {
-    const asyncFn = new Function(
-      "input", "callMCP", "pollUntil", "envKeys",
-      "return (async () => {\\n" + code + "\\n})();"
-    );
-    const result = await asyncFn(inputData, callMCP, pollUntil, Object.keys(process.env));
-    process.stdout.write(JSON.stringify({ type: "done", result }) + "\\n");
-    process.exit(0);
-  } catch (err) {
-    const msg = err && err.message ? err.message : String(err);
-    const codeTag = msg.includes("MEMORY_CAP_EXCEEDED") ? "MEMORY_CAP_EXCEEDED" : "SANDBOX_SCRIPT_ERROR";
-    process.stdout.write(JSON.stringify({ type: "error", code: codeTag, message: msg }) + "\\n");
-    process.exit(1);
-  }
-}
-`;
+  const workerBootstrap = [
+    'const readline = require("node:readline");',
+    '',
+    '// Enforce real delta-RSS cap (covers V8 heap + native Buffers / ArrayBuffers)',
+    'const MAX_RSS_BYTES = ' + String(memBytes) + ';',
+    'const _baseRss = process.memoryUsage().rss;',
+    'const _origAlloc = Buffer.alloc.bind(Buffer);',
+    'const _origAllocUnsafe = Buffer.allocUnsafe.bind(Buffer);',
+    'const _origAllocUnsafeSlow = Buffer.allocUnsafeSlow.bind(Buffer);',
+    'function _guardSize(sz) {',
+    '  const n = Number(sz);',
+    '  if (n > MAX_RSS_BYTES || (process.memoryUsage().rss - _baseRss) + n > MAX_RSS_BYTES) {',
+    '    throw new RangeError("MEMORY_CAP_EXCEEDED: allocation exceeds " + Math.floor(MAX_RSS_BYTES / 1048576) + " MB cap");',
+    '  }',
+    '}',
+    'Buffer.alloc = (sz, ...rest) => { _guardSize(sz); return _origAlloc(sz, ...rest); };',
+    'Buffer.allocUnsafe = (sz) => { _guardSize(sz); return _origAllocUnsafe(sz); };',
+    'Buffer.allocUnsafeSlow = (sz) => { _guardSize(sz); return _origAllocUnsafeSlow(sz); };',
+    '',
+    'const _rssTimer = setInterval(() => {',
+    '  if ((process.memoryUsage().rss - _baseRss) > MAX_RSS_BYTES) {',
+    '    process.stdout.write(JSON.stringify({ type: "error", code: "MEMORY_CAP_EXCEEDED", message: "sandbox RSS exceeded " + Math.floor(MAX_RSS_BYTES / 1048576) + " MB cap" }) + "\\n");',
+    '    process.exit(2);',
+    '  }',
+    '}, 50);',
+    '_rssTimer.unref();',
+    '',
+    'let nextId = 1;',
+    'const pending = new Map();',
+    '',
+    'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+    'rl.on("line", (line) => {',
+    '  if (!line.trim()) return;',
+    '  let msg;',
+    '  try { msg = JSON.parse(line); } catch { return; }',
+    '  if (msg.type === "mcp_res" && pending.has(msg.id)) {',
+    '    const { resolve, reject } = pending.get(msg.id);',
+    '    pending.delete(msg.id);',
+    '    if (msg.error) reject(new Error(msg.error));',
+    '    else resolve(msg.result);',
+    '  } else if (msg.type === "run") {',
+    '    execute(msg.code, msg.inputData);',
+    '  }',
+    '});',
+    '',
+    'function callMCP(serverTool, args = {}) {',
+    '  return new Promise((resolve, reject) => {',
+    '    const id = nextId++;',
+    '    pending.set(id, { resolve, reject });',
+    '    process.stdout.write(JSON.stringify({ type: "mcp_req", id, serverTool, args }) + "\\n");',
+    '  });',
+    '}',
+    '',
+    'async function pollUntil(fn, opts = {}) {',
+    '  const intervalMs = Number(opts.intervalMs ?? 5000);',
+    '  const timeoutMs = Number(opts.timeoutMs ?? 300000);',
+    '  const label = String(opts.label || "event");',
+    '  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {',
+    '    throw new Error("pollUntil requires a positive timeoutMs deadline");',
+    '  }',
+    '  const start = Date.now();',
+    '  let attempts = 0;',
+    '  let lastState = null;',
+    '  while (true) {',
+    '    attempts += 1;',
+    '    lastState = await fn(attempts);',
+    '    if (lastState && lastState.done === true) {',
+    '      return { status: "resolved", waitedFor: label, elapsedMs: Date.now() - start, attempts, result: lastState };',
+    '    }',
+    '    const elapsed = Date.now() - start;',
+    '    if (elapsed >= timeoutMs) {',
+    '      return { status: "timeout", waitedFor: label, elapsedMs: elapsed, attempts, lastState };',
+    '    }',
+    '    const wait = Math.min(intervalMs, Math.max(1, timeoutMs - elapsed));',
+    '    await new Promise((r) => setTimeout(r, wait));',
+    '  }',
+    '}',
+    '',
+    'async function execute(code, inputData) {',
+    '  try {',
+    '    const asyncFn = new Function(',
+    '      "input", "callMCP", "pollUntil", "envKeys",',
+    '      "return (async () => {\\n" + code + "\\n})();"',
+    '    );',
+    '    const result = await asyncFn(inputData, callMCP, pollUntil, Object.keys(process.env));',
+    '    process.stdout.write(JSON.stringify({ type: "done", result }) + "\\n");',
+    '    process.exit(0);',
+    '  } catch (err) {',
+    '    const msg = err && err.message ? err.message : String(err);',
+    '    const codeTag = msg.includes("MEMORY_CAP_EXCEEDED") ? "MEMORY_CAP_EXCEEDED" : "SANDBOX_SCRIPT_ERROR";',
+    '    process.stdout.write(JSON.stringify({ type: "error", code: codeTag, message: msg }) + "\\n");',
+    '    process.exit(1);',
+    '  }',
+    '}',
+  ].join("\n");
 
   const launch = srtPath
     ? srtLaunch(srtPath, root, memoryMb, workerBootstrap)
