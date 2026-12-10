@@ -36,16 +36,53 @@ function runCli(args, { cwd = os.tmpdir(), env = {} } = {}) {
 }
 
 function hasWorkingSrt() {
+  let work = null;
   try {
     const srt = bridge.resolveSrt("auto");
     if (!srt) return false;
-    const isWinCmd = process.platform === "win32" && !srt.toLowerCase().endsWith(".exe");
-    const probe = isWinCmd
-      ? spawnSync("cmd.exe", ["/d", "/s", "/c", srt, "--", process.execPath, "-e", "console.log(1)"], { encoding: "utf8", timeout: 10000 })
-      : spawnSync(srt, ["--", process.execPath, "-e", "console.log(1)"], { encoding: "utf8", timeout: 10000 });
+    if (process.platform === "win32") {
+      work = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-srt-probe-"));
+      const settingsFile = path.join(work, "srt-settings.json");
+      fs.writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          network: { allowedDomains: [], deniedDomains: [] },
+          filesystem: { denyRead: [], allowRead: [work], allowWrite: [work], denyWrite: [] },
+        }),
+        "utf8"
+      );
+      const srtCliJs = path.join(path.dirname(srt), "node_modules", "@anthropic-ai", "sandbox-runtime", "dist", "cli.js");
+      const probe = fs.existsSync(srtCliJs)
+        ? spawnSync(process.execPath, [srtCliJs, "--settings", settingsFile, "-c", 'node -e "console.log(1)"'], {
+            cwd: work,
+            encoding: "utf8",
+            timeout: 15000,
+            stdio: ["ignore", "pipe", "pipe"],
+          })
+        : spawnSync("cmd.exe", ["/d", "/s", "/c", srt, "--settings", settingsFile, "-c", 'node -e "console.log(1)"'], {
+            cwd: work,
+            encoding: "utf8",
+            timeout: 15000,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+      return probe.status === 0 && probe.stdout.trim() === "1";
+    }
+    const probe = spawnSync(srt, ["--", process.execPath, "-e", "console.log(1)"], {
+      encoding: "utf8",
+      timeout: 10000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     return probe.status === 0 && probe.stdout.trim() === "1";
   } catch {
     return false;
+  } finally {
+    if (work) {
+      try {
+        fs.rmSync(work, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
@@ -431,12 +468,12 @@ describe("bridge under sandbox-runtime (srt)", { skip: !SRT_READY && "srt not pr
     try {
       fs.writeFileSync(path.join(p.dir, "canary.txt"), "CANARY-SECRET", "utf8");
       const code = `
-        const fs = require("node:fs");
+        const fs = await import("node:fs");
         let canary = "blocked", ppid = "blocked", write = "blocked", net = 0;
         try { canary = fs.readFileSync(${JSON.stringify(path.join(p.dir, "canary.txt"))}, "utf8"); } catch {}
         try { if (fs.readFileSync("/proc/" + process.ppid + "/environ", "utf8").includes("CODEMODE_TEST_SECRET")) ppid = "LEAK"; } catch {}
         try { fs.writeFileSync(${JSON.stringify(outside)}, "x"); write = "ok"; } catch {}
-        try { const r = await fetch("http://127.0.0.1:${port}/x"); net = r.status; } catch {}
+        try { const r = await fetch("http://127.0.0.1:${port}/x", { signal: AbortSignal.timeout(2000) }); net = r.status; } catch {}
         return { canary, ppid, write, net };
       `;
       const res = runCli(["exec", "--code", code, "--root", p.dir], {

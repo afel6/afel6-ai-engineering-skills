@@ -1213,46 +1213,85 @@ export function resolveSrt(mode = "auto") {
   );
 }
 
-function srtLaunch(srtPath, root, memoryMb, bootstrapSource) {
+function srtLaunch(srtPath, root, memoryMb, bootstrapSource, runPayload) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-sbx-"));
   const bootFile = path.join(work, "boot.cjs");
   fs.writeFileSync(bootFile, bootstrapSource, "utf8");
+  if (runPayload !== undefined) {
+    fs.writeFileSync(path.join(work, "input.json"), JSON.stringify(runPayload), "utf8");
+  }
 
   const srtBinDir = path.dirname(srtPath);
   const srtPkgCandidate = path.join(srtBinDir, "node_modules", "@anthropic-ai", "sandbox-runtime");
-  const allowRead = [work, path.dirname(process.execPath)];
-  if (fs.existsSync(path.join(srtPkgCandidate, "package.json"))) {
-    allowRead.push(srtPkgCandidate);
-  } else if (fs.existsSync(path.join(srtBinDir, "package.json"))) {
-    allowRead.push(srtBinDir);
+  const isWin = process.platform === "win32";
+  // On Windows, C:\Program Files\nodejs is admin-owned (so acl grant fails with
+  // Access Denied) and already readable by BUILTIN\Users; only the per-run temp
+  // dir needs an explicit ACL grant.
+  const allowRead = isWin ? [work] : [work, path.dirname(process.execPath)];
+  if (!isWin) {
+    if (fs.existsSync(path.join(srtPkgCandidate, "package.json"))) {
+      allowRead.push(srtPkgCandidate);
+    } else if (fs.existsSync(path.join(srtBinDir, "package.json"))) {
+      allowRead.push(srtBinDir);
+    }
   }
 
   const home = os.homedir();
+  // On Windows, srt-sandbox is a separate restricted user account (write-restricted
+  // token) that already receives EPERM on the repo root, user profile secrets, and
+  // %TEMP% by default. Passing denyRead on Windows causes srt-win acl stamp to
+  // propagate inheriting ACEs across parent directories (C:\Users, %TEMP%), stalling
+  // past the timeout. On Linux/macOS (bubblewrap/sandbox-exec), the sandbox shares
+  // the caller's UID and requires explicit denyRead/denyWrite rules.
   const settings = {
-    network: { allowedDomains: [], deniedDomains: ["*"] },
+    network: { allowedDomains: [], deniedDomains: isWin ? [] : ["*"] },
     filesystem: {
-      denyRead: [
-        home,
-        root,
-        path.join(home, ".ssh"),
-        path.join(home, ".aws"),
-        path.join(home, ".gnupg"),
-      ],
+      denyRead: isWin
+        ? []
+        : [
+            home,
+            root,
+            path.join(home, ".ssh"),
+            path.join(home, ".aws"),
+            path.join(home, ".gnupg"),
+          ],
       allowRead,
       allowWrite: [work],
-      denyWrite: [path.join(home, ".ssh"), path.join(home, ".aws")],
+      denyWrite: isWin ? [] : [path.join(home, ".ssh"), path.join(home, ".aws")],
     },
   };
   const settingsFile = path.join(work, "srt-settings.json");
   fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2), "utf8");
 
-  const nodeArgs = [`--max-old-space-size=${Math.floor(memoryMb)}`, bootFile];
-  const isWinCmd = process.platform === "win32" && !srtPath.toLowerCase().endsWith(".exe");
-  const cmd = isWinCmd ? "cmd.exe" : srtPath;
-  const args = isWinCmd
-    ? ["/d", "/s", "/c", srtPath, "--settings", settingsFile, process.execPath, ...nodeArgs]
-    : ["--settings", settingsFile, process.execPath, ...nodeArgs];
-  return { cmd, args, work };
+  const memFlag = `--max-old-space-size=${Math.floor(memoryMb)}`;
+  if (isWin) {
+    // On Windows, srt's CLI wraps positional args in POSIX single quotes for cmd.exe,
+    // which fails on paths with spaces. Use -c with a Windows-quoted command string,
+    // and invoke srt's JS entrypoint directly when available to avoid cmd.exe quoting.
+    const winCmdStr = `node ${memFlag} "${bootFile}"`;
+    const srtCliJs = path.join(srtPkgCandidate, "dist", "cli.js");
+    if (fs.existsSync(srtCliJs)) {
+      return {
+        cmd: process.execPath,
+        args: [srtCliJs, "--settings", settingsFile, "-c", winCmdStr],
+        work,
+      };
+    }
+    const isWinCmd = !srtPath.toLowerCase().endsWith(".exe");
+    return {
+      cmd: isWinCmd ? "cmd.exe" : srtPath,
+      args: isWinCmd
+        ? ["/d", "/s", "/c", srtPath, "--settings", settingsFile, "-c", winCmdStr]
+        : ["--settings", settingsFile, "-c", winCmdStr],
+      work,
+    };
+  }
+
+  return {
+    cmd: srtPath,
+    args: ["--settings", settingsFile, process.execPath, memFlag, bootFile],
+    work,
+  };
 }
 
 export function runInKeylessSandbox({
@@ -1269,6 +1308,8 @@ export function runInKeylessSandbox({
   const memBytes = Math.floor(memoryMb) * 1024 * 1024;
   const workerBootstrap = [
     'const readline = require("node:readline");',
+    'const _fs = require("node:fs");',
+    'const _path = require("node:path");',
     '',
     '// Enforce real delta-RSS cap (covers V8 heap + native Buffers / ArrayBuffers)',
     'const MAX_RSS_BYTES = __MAX_RSS_BYTES__;',
@@ -1296,27 +1337,49 @@ export function runInKeylessSandbox({
     '',
     'let nextId = 1;',
     'const pending = new Map();',
+    'const _inputFile = typeof __dirname === "string" ? _path.join(__dirname, "input.json") : null;',
+    'const _useFileIpc = Boolean(_inputFile && _fs.existsSync(_inputFile));',
     '',
-    'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
-    'rl.on("line", (line) => {',
-    '  if (!line.trim()) return;',
-    '  let msg;',
-    '  try { msg = JSON.parse(line); } catch { return; }',
-    '  if (msg.type === "mcp_res" && pending.has(msg.id)) {',
-    '    const { resolve, reject } = pending.get(msg.id);',
-    '    pending.delete(msg.id);',
-    '    if (msg.error) reject(new Error(msg.error));',
-    '    else resolve(msg.result);',
-    '  } else if (msg.type === "run") {',
-    '    execute(msg.code, msg.inputData);',
-    '  }',
-    '});',
+    'if (!_useFileIpc) {',
+    '  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+    '  rl.on("line", (line) => {',
+    '    if (!line.trim()) return;',
+    '    let msg;',
+    '    try { msg = JSON.parse(line); } catch { return; }',
+    '    if (msg.type === "mcp_res" && pending.has(msg.id)) {',
+    '      const { resolve, reject } = pending.get(msg.id);',
+    '      pending.delete(msg.id);',
+    '      if (msg.error) reject(new Error(msg.error));',
+    '      else resolve(msg.result);',
+    '    } else if (msg.type === "run") {',
+    '      execute(msg.code, msg.inputData);',
+    '    }',
+    '  });',
+    '}',
     '',
     'function callMCP(serverTool, args = {}) {',
     '  return new Promise((resolve, reject) => {',
     '    const id = nextId++;',
-    '    pending.set(id, { resolve, reject });',
-    '    process.stdout.write(JSON.stringify({ type: "mcp_req", id, serverTool, args }) + "\\n");',
+    '    if (_useFileIpc) {',
+    '      const resPath = _path.join(__dirname, "rpc_res_" + id + ".json");',
+    '      process.stdout.write(JSON.stringify({ type: "mcp_req", id, serverTool, args }) + "\\n");',
+    '      const poll = () => {',
+    '        if (_fs.existsSync(resPath)) {',
+    '          try {',
+    '            const msg = JSON.parse(_fs.readFileSync(resPath, "utf8"));',
+    '            try { _fs.unlinkSync(resPath); } catch {}',
+    '            if (msg.error) reject(new Error(msg.error));',
+    '            else resolve(msg.result);',
+    '          } catch (e) { reject(e); }',
+    '          return;',
+    '        }',
+    '        setTimeout(poll, 15);',
+    '      };',
+    '      poll();',
+    '    } else {',
+    '      pending.set(id, { resolve, reject });',
+    '      process.stdout.write(JSON.stringify({ type: "mcp_req", id, serverTool, args }) + "\\n");',
+    '    }',
     '  });',
     '}',
     '',
@@ -1361,20 +1424,36 @@ export function runInKeylessSandbox({
     '    process.exit(1);',
     '  }',
     '}',
+    '',
+    'if (_useFileIpc) {',
+    '  const payload = JSON.parse(_fs.readFileSync(_inputFile, "utf8"));',
+    '  execute(payload.code, payload.inputData);',
+    '}',
   ].join("\n");
   const workerSource = workerBootstrap.replace("__MAX_RSS_BYTES__", String(memBytes));
 
   const launch = srtPath
-    ? srtLaunch(srtPath, root, memoryMb, workerSource)
+    ? srtLaunch(srtPath, root, memoryMb, workerSource, { code, inputData })
     : {
         cmd: process.execPath,
         args: [`--max-old-space-size=${Math.floor(memoryMb)}`, "-e", workerSource],
         work: null,
       };
 
+  const sendMcpResponse = (child, payload) => {
+    if (launch.work) {
+      const tmp = path.join(launch.work, `rpc_res_${payload.id}.tmp`);
+      const dst = path.join(launch.work, `rpc_res_${payload.id}.json`);
+      fs.writeFileSync(tmp, JSON.stringify(payload), "utf8");
+      fs.renameSync(tmp, dst);
+    } else {
+      child.stdin.write(JSON.stringify(payload) + "\n");
+    }
+  };
+
   return new Promise((resolve, reject) => {
     const child = spawn(launch.cmd, launch.args, {
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: [launch.work ? "ignore" : "pipe", "pipe", "pipe"],
       cwd: launch.work || undefined,
       detached: process.platform !== "win32",
       env: srtPath ? buildSrtHostEnv() : buildKeylessEnv(),
@@ -1433,18 +1512,16 @@ export function runInKeylessSandbox({
             .then(() => onCallMcp(msg.serverTool, msg.args))
             .then((res) => {
               if (!settled) {
-                child.stdin.write(JSON.stringify({ type: "mcp_res", id: msg.id, result: res }) + "\n");
+                sendMcpResponse(child, { type: "mcp_res", id: msg.id, result: res });
               }
             })
             .catch((err) => {
               if (!settled) {
-                child.stdin.write(
-                  JSON.stringify({
-                    type: "mcp_res",
-                    id: msg.id,
-                    error: err && err.message ? err.message : String(err),
-                  }) + "\n"
-                );
+                sendMcpResponse(child, {
+                  type: "mcp_res",
+                  id: msg.id,
+                  error: err && err.message ? err.message : String(err),
+                });
               }
             });
         } else if (msg.type === "done") {
@@ -1474,7 +1551,9 @@ export function runInKeylessSandbox({
       }
     });
 
-    child.stdin.write(JSON.stringify({ type: "run", code, inputData }) + "\n");
+    if (!launch.work) {
+      child.stdin.write(JSON.stringify({ type: "run", code, inputData }) + "\n");
+    }
   });
 }
 
