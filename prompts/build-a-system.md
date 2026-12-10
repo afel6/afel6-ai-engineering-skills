@@ -25,7 +25,7 @@ must use them — do not guess how to do things the skills already cover:
 rag-quality, rag-patterns, document-ingestion-and-ocr, memory-vs-rag-research,
 agent-frameworks, agent-production, agent-harness-safety, agent-harness-audit,
 workload-authorization-grants, unhobbling-agent-harnesses, harness-prompt,
-deterministic-agent-harness, executable-decision-graphs, mcp-code-mode,
+harness2, deterministic-agent-harness, executable-decision-graphs, mcp-code-mode,
 evals-and-testing, judge-calibration, otel-genai-tracing,
 prompt-compilation-and-post-training,
 token-economics-and-caching, product-ai-architecture, system-design-fundamentals,
@@ -122,6 +122,11 @@ each. As a guide, not a rule:
   plan it, build one feature per sprint, and let a separate evaluator check
   each sprint. Run one long task with harness-prompt, and audit the harness
   itself with agent-harness-audit (its seven subsystems).
+- It needs a self-grading harness improvement loop with deterministic patches
+  and reversible staging: harness2 — freeze disjoint editing, selection and
+  holdout sets first, propose allowlisted patches in staging, score every
+  candidate on the selection set, keep only a strict winner, and validate the
+  run record with harness2-check.py.
 - It needs to get better than its first prompt:
   prompt-compilation-and-post-training — a self-grading edit loop first,
   then DSPy and GEPA prompt compilation, LoRA fine-tuning only when the
