@@ -281,11 +281,20 @@ def ignored(lines, line_no, check_id):
 def check_db01(line_no, stmt, lines):
     findings = []
     m = re.search(r"\bDROP\s+(COLUMN|TABLE)\b", stmt, re.IGNORECASE)
+    if not m:
+        m = re.search(
+            r"\bALTER\s+TABLE\b[^;]*\bDROP\s+(?:IF\s+EXISTS\s+)?(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|IDENTITY\b|EXPRESSION\b)([A-Za-z_\"][A-Za-z0-9_$\"]*)",
+            stmt,
+            re.IGNORECASE | re.DOTALL,
+        )
+        kind = "COLUMN"
+    else:
+        kind = m.group(1).upper()
     if m and not ignored(lines, line_no, "DB-01"):
         findings.append((
             "DB-01",
             line_no,
-            f"destructive DROP {m.group(1).upper()} in a migration — confirm the column "
+            f"destructive DROP {kind} in a migration — confirm the column "
             "or table was deprecated and unused in a prior release, and ship the "
             "drop in a separate deploy after the old code is gone",
             stmt.splitlines()[0].strip()[:160] if stmt else "",
@@ -401,14 +410,17 @@ def check_db06(statements, lines):
 def check_db08(line_no, stmt, lines):
     findings = []
     if (
-        re.search(r"\bADD\b.*\bFOREIGN\s+KEY\b", stmt, re.IGNORECASE | re.DOTALL)
+        (
+            re.search(r"\bADD\b.*\bFOREIGN\s+KEY\b", stmt, re.IGNORECASE | re.DOTALL)
+            or re.search(r"\bALTER\s+TABLE\b.*\bADD\b.*\bREFERENCES\b", stmt, re.IGNORECASE | re.DOTALL)
+        )
         and "NOT VALID" not in stmt.upper()
         and not ignored(lines, line_no, "DB-08")
     ):
         findings.append((
             "DB-08",
             line_no,
-            "ADD FOREIGN KEY without NOT VALID validates the whole table under "
+            "ADD FOREIGN KEY / inline REFERENCES without NOT VALID validates the whole table under "
             "a lock — add it as NOT VALID, then run VALIDATE CONSTRAINT "
             "separately",
             stmt.splitlines()[0].strip()[:160] if stmt else "",
@@ -454,9 +466,10 @@ def scan_file(path, rel):
         # holding only a CREATE INDEX CONCURRENTLY, is exempt: flagging it
         # for having no wrapper would push the reader toward adding a BEGIN
         # that DB-05 then flags.
-        must_run_outside_tx = any(
-            re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", blank_literals(stmt), re.IGNORECASE)
-            for _, stmt in statements
+        ddl_stmts = [blank_literals(stmt) for _, stmt in statements if DDL_KEYWORDS.search(blank_literals(stmt))]
+        must_run_outside_tx = bool(ddl_stmts) and all(
+            re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", s, re.IGNORECASE)
+            for s in ddl_stmts
         )
         if not must_run_outside_tx:
             found["DB-07"].append((

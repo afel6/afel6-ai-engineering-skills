@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "reviewed_at": "2026-12-10",
+  "suppressions": [
+    {
+      "path": "scripts/tests/test_pre_tool_guard*.py",
+      "reason": "Intentional destructive-command and prompt-injection test fixtures used to verify pre-tool-guard.py blocks them."
+    },
+    {
+      "path": "scripts/pre_tool_guard_queries.py",
+      "reason": "Regex denylist patterns for SQL/prompt injection detection, not executable attack payloads."
+    },
+    {
+      "path": "scripts/audit-vibecode.py",
+      "reason": "Static security scanner containing regex patterns for secret and SQL-injection detection."
+    },
+    {
+      "path": "scripts/tests/test_audit_vibecode.py",
+      "reason": "Planted vulnerable code snippets used as unit-test fixtures for audit-vibecode.py."
+    }
+  ]
+}

@@ -463,6 +463,38 @@ def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, c
         yield _check_nested(words, dialects, allowed_hosts, depth, context)
 
 
+# Destructive-command patterns adapted from garrytan/gstack (MIT license):
+# catches irreversible git, database, container, infrastructure, and disk
+# operations beyond plain file deletion.
+GSTACK_DESTRUCTIVE_RE = (
+    ("git-force-push", re.compile(r"\bgit\s+push\b.*\s(?:--force(?:-with-lease)?|-f)\b", re.IGNORECASE),
+     "force-pushing rewrites remote history and is blocked by the pre-tool guard"),
+    ("git-reset-hard", re.compile(r"\bgit\s+reset\s+--hard\b", re.IGNORECASE),
+     "git reset --hard discards uncommitted work and is blocked by the pre-tool guard"),
+    ("git-discard-tree", re.compile(r"\bgit\s+(?:checkout\s+--\s+\.|restore\s+(?:--staged\s+)?\.)(?:\s|$)", re.IGNORECASE),
+     "discarding the working tree with git checkout/restore . is blocked by the pre-tool guard"),
+    ("sql-destructive-cli", re.compile(r"\b(?:psql|mysql|sqlite3|mongosh)\b.*\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE)\b", re.IGNORECASE),
+     "destructive SQL (DROP/TRUNCATE) via a database CLI is blocked by the pre-tool guard"),
+    ("infra-destructive", re.compile(r"\b(?:terraform\s+destroy|kubectl\s+delete\s+(?:namespace|ns|all|--all)|docker\s+system\s+prune\s+.*-a|helm\s+uninstall)\b", re.IGNORECASE),
+     "destructive infrastructure command (terraform destroy / kubectl delete / docker system prune -a) is blocked by the pre-tool guard"),
+    ("disk-destructive", re.compile(r"\b(?:mkfs(?:\.[a-z0-9]+)?\s+|dd\s+.*\bof=/dev/|chmod\s+-R\s+777\s+/(?:\s|$))", re.IGNORECASE),
+     "destructive disk or root-permission command is blocked by the pre-tool guard"),
+)
+
+
+def _check_gstack_destructive(words):
+    """Check one command segment against gstack-derived destructive patterns."""
+    if not words:
+        return None
+    if _name(words[0]) in _shell().ECHO_COMMANDS:
+        return None
+    joined = " ".join(words)
+    for rule_id, pattern, reason in GSTACK_DESTRUCTIVE_RE:
+        if pattern.search(joined):
+            return _deny(rule_id, reason)
+    return None
+
+
 def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
     """Judge one simple command (context as _check_command reads it). Returns (deny result or None, unresolved)."""
     positions, wrapped = _command_positions(words, dialect)
@@ -474,6 +506,9 @@ def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
         unresolved = unresolved or found
     if _shell().writes_guard_file(words, positions):
         return _deny("guard-tamper", GUARD_TAMPER_REASON), False
+    gstack_denied = _check_gstack_destructive(words)
+    if gstack_denied is not None:
+        return gstack_denied, False
     if _env_dump(words, dialects, context.drive, context.dumpers):
         return _deny("env-dump", "dumping the environment (env, printenv, export, set or env:) is "
                                  "blocked by the pre-tool guard"), False

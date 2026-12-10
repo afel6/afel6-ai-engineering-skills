@@ -27,9 +27,13 @@
 # and the result was verified to compile with python -m py_compile.
 # No line of logic was changed.
 from __future__ import annotations
-import asyncio, json, pathlib, subprocess
+import asyncio, json, pathlib, shlex, subprocess
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+
+class LimitReached(RuntimeError):
+    """Raised when the agent reaches its turn or cost cap."""
 
 # ---- Provider abstraction (Recommendation 2): provider-first fallback ----
 class Model(Protocol):
@@ -38,8 +42,11 @@ class Model(Protocol):
 # ---- Tools (Recommendation 3): bash + 3 file tools ----
 def _truncate(s: str, n: int = 25_000) -> str: return s if len(s) <= n else s[:n] + "\n...[truncated]"
 
-def tool_bash(cmd: str) -> str:
-    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=120)
+def tool_bash(cmd: str | list[str]) -> str:
+    argv = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
+    if not argv:
+        return "ERROR: empty command"
+    r = subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=120)
     return _truncate(f"exit={r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}")
 
 def tool_read_file(path: str, offset: int = 0, limit: int = 2000) -> str:
@@ -80,8 +87,8 @@ class Agent:
         return sum(len(json.dumps(m)) for m in self.messages) // 4
 
     async def _check_limits(self):
-        if self.n_turns >= self.max_turns: raise StopIteration(f"max_turns={self.max_turns}")
-        if self.cost >= self.max_cost: raise StopIteration(f"max_cost=${self.max_cost:.2f}")
+        if self.n_turns >= self.max_turns: raise LimitReached(f"max_turns={self.max_turns}")
+        if self.cost >= self.max_cost: raise LimitReached(f"max_cost=${self.max_cost:.2f}")
 
     async def _maybe_compact(self):  # Recommendation 7
         if self._token_estimate() < self.compact_at_tokens: return

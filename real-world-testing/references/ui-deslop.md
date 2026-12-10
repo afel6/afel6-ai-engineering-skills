@@ -46,4 +46,4 @@ Slop often fails accessibility too: glow and grey-on-grey text fail WCAG contras
 - Check grey-on-grey pairs by hand: muted body text, placeholders, secondary labels.
 - Make every interactive element reachable by keyboard alone, with visible focus.
 - Lighthouse and the script cover only part of WCAG. Test with a screen reader and record a manual review before claiming the interface is accessible.
-- The fixtures next to the script (a slop page and a clean page) show it fails one and passes the other.
+- The fixtures next to the script (`${CLAUDE_SKILL_DIR}/examples/real-world-testing/fixture-slop.html` and `${CLAUDE_SKILL_DIR}/examples/real-world-testing/fixture-clean.html`) show it fails one and passes the other.

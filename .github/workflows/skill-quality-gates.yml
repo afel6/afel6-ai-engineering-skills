@@ -1,0 +1,37 @@
+name: Skill Quality Gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  skill-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Repo unit tests and structure checks
+        run: python -m unittest discover -s scripts/tests -v
+
+      - name: SkillEvaluator Tier 1 (NVIDIA/SkillEvaluator)
+        run: |
+          pip install --quiet skill-evaluator
+          skill-eval check . --tier 1
+
+      - name: SkillSpector static scan (--no-llm with reviewed suppressions)
+        run: |
+          pip install --quiet skillspector
+          skillspector scan . --no-llm --ignore-file .skillspector-ignore.json
+
+      - name: agnix skill lint
+        run: |
+          npx --yes agnix@latest check .
