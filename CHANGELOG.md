@@ -5,6 +5,14 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.25.0 — 2026-12-10
+
+One new skill with its executable standard, 31 → 32: `recursive-improvement-loop` and `scripts/recursive-improvement-check.py`. The suite grew from 1160 to 1174 tests.
+
+- `recursive-improvement-loop` and `scripts/recursive-improvement-check.py`. Teaches an agent to run a self-grading improvement loop grounded in Google Research's Harness² (`google-research/harness2`, arXiv:2610.14224): freeze disjoint editing, selection and holdout sets first, let a small editor propose deterministic patches against an allowlisted editable surface inside reversible staging, score every candidate on the same selection set, and promote only a strict winner (parallel or sequential Propose–Probe–Compose plus per-domain experience reflection). Headline gains from the upstream README without split/table provenance are omitted rather than quoted; the skill documents the upstream unrestricted-network / `RUBRICS.json` caveat and the credential-free `harness2-demo` command. `scripts/recursive-improvement-check.py` enforces `RIL-01`–`RIL-06` (frozen disjoint splits, allowlisted patches with no path escapes or reserved runner overwrites, reversible staging distinct from the live harness, winner-only promotion, no grader-verdict leakage plus budget ceiling, and untouched holdout evaluation), exits 2 with one clean line on bad input, and reports Windows-safe POSIX paths.
+- Tests. 1160 → 1174: `test_recursive_improvement_check.py` adds 14 tests covering `RIL-01`–`RIL-06`, `--json`, `--strict`, `--self-test`, fail-closed exit 2, Windows backslash normalisation, and cross-directory execution.
+- Docs. `VERSION`, `README.md`, `scripts/README.md`, `prompts/build-a-system.md` and `SOURCES.md` updated to 0.25.0, 32 skills and 1174 tests.
+
 ## 0.24.0 — 2026-12-09
 
 Three new skills, 28 → 31: workload-authorization-grants, executable-decision-graphs and unhobbling-agent-harnesses. None ships a script. test_documented_counts.py now pins the skill count, the skill lists and the version as well as the test counts. The suite grew from 1154 to 1160 tests. pre-tool-guard is unchanged.

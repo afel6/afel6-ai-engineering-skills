@@ -55,6 +55,7 @@ Maturity labels:
 | `workload-authorization-grants` | None (not applicable) | — | None | The skill ships with no script: grant validation runs inside your authorization server and its JWT library, and a script here could check only a copy of the rules. The checks are tests you run against your own server — the discovery metadata check, the negative-grant suite, the no-refresh-token check and, for a Claude Tag gateway, the Control subject test. |
 | `executable-decision-graphs` | None (not applicable) | — | None | The skill ships with no script: the substitution logic lives in your harness. The checks are the certificate audit (six fields per omitted callback), the fallback test on a failing step, and the whole-task token ledger compared with the baseline on the same tasks, plus the reference repository's own demos. |
 | `unhobbling-agent-harnesses` | None (not applicable) | — | None | The skill ships with no script: the audits are the claude-api skill's `/claude-api harness-audit` and `/claude-api prompt-audit` and Claude Code's `/doctor prompt-audit`, and the proof is a paired before-and-after run, compared with `eval-check.py` from evals-and-testing. Whether a rule still earns its place needs a person reading the result. |
+| `recursive-improvement-loop` | `recursive-improvement-check.py` | RIL-01–RIL-06 (6) | Experimental | Validates a recursive self-grading harness improvement loop run record (grounded in Harness²): frozen disjoint editing/selection/holdout splits with 64-hex SHA-256, deterministic patches restricted to the declared editable surface (rejecting path escapes and reserved runner scripts), reversible staging distinct from the live harness with base snapshot hashes, winner-only promotion strictly beating the incumbent on the full selection set, no grader-verdict leakage markers plus budget ceiling, and untouched holdout evaluation. Checks the run record, not live execution — it cannot prove that network egress to Hugging Face or GitHub was blocked or that the grading rubric is unbiased. |
 
 ## Test suites
 
@@ -97,8 +98,9 @@ same command on Linux and on Windows on every push and pull request.
 - `test_verify_claims.py` — 20 tests for `rag-quality/scripts/verify_claims.py`.
 - `test_pre_tool_guard_hook.py` — 50 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
+- `test_recursive_improvement_check.py` — 14 tests for `recursive-improvement-check.py`, covering RIL-01 through RIL-06, `--json`, `--strict`, `--self-test`, fail-closed exit 2 on missing/malformed/deep JSON, Windows backslash normalisation, and cross-directory execution.
 
-1160 tests in total. A suite proves what its standard catches and what it
+1174 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

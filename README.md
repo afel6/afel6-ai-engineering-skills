@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.py)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.py)
 
-31 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
+32 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -25,6 +25,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `agent-harness-audit` | Audit how a coding agent is set up (8 pillars) or how your own harness is built (7 subsystems), plus per-model harness profiles. | Advanced |
 | `unhobbling-agent-harnesses` | Cut the scaffolding a newer model no longer needs (nine anti-patterns, two audits), keep approvals and hard limits, and prove each cut on paired before-and-after runs. | Intermediate |
 | `harness-prompt` | Run a long, multi-session task under a harness when you ask for one: plan, checks with evidence, a handoff file, a three-attempt cap, or a planner/generator/evaluator app build. | Intermediate |
+| `recursive-improvement-loop` | Run a recursive self-grading harness improvement loop (grounded in Harness²): freeze disjoint scoring splits first, propose deterministic patches in reversible staging, score every candidate, and keep only a strict winner. | Research |
 | `deterministic-agent-harness` | Let a model change live structured state safely: propose-only tools, JSON Patch, validation on a clone, human approval, atomic commit, immutable history. | Production Critical |
 | `executable-decision-graphs` | Skip the model call after routine tool steps: graphs with literal arguments and receipt guards, guarded reuse, certified callback substitution, judged on whole-task tokens (HarnessMM paper). | Research |
 | `mcp-code-mode` | Run MCP tools as code when schemas or outputs flood the context: typed tool files loaded on demand, filtering in a sandbox, pinned server schemas. | Intermediate |
@@ -155,7 +156,7 @@ hand.
 | Auditing a Claude Code (or similar) setup | `agent-harness-audit`, lens A: eight pillars, the three-file harness, prompt-as-code, hooks credited only on a recorded denial |
 | Auditing a harness you build yourself | `agent-harness-audit`, lens B: seven subsystems scored minimal, adequate or maximal |
 | The same harness runs under more than one model family | `agent-harness-audit`, "When the model changes": one profile per model family; never transplant a tuned harness unchanged |
-| Improving a harness that repeats the same task and can be graded | `prompt-compilation-and-post-training`, rungs 0 and 1: write the scoring set first, let a small editor propose edits, keep only the winner |
+| Improving a harness that repeats the same task and can be graded | `prompt-compilation-and-post-training`, rungs 0 and 1: write the scoring set first, let a small editor propose edits, keep only the winner; or `recursive-improvement-loop` when running a deterministic-patch, reversible-staging Propose–Probe–Compose loop with a per-domain experience library (grounded in Harness²) |
 | Enforcing what an agent may do, in code | `agent-harness-safety` |
 | A model changes live structured state | `deterministic-agent-harness` |
 | A harness built for an older model is slow or costly on a newer one | `unhobbling-agent-harnesses`: run the prompt and harness audits, cut one anti-pattern at a time, keep approvals and hard limits, prove each cut on paired runs |
@@ -205,6 +206,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 | `agent-harness-audit` | `scripts/harness-audit.py` |
 | `agent-harness-safety` | `scripts/pre-tool-guard.py` (a PreToolUse hook; see below) |
 | `harness-prompt` | `scripts/harness-prompt-lint.py`, `scripts/harness-orchestrate.py` |
+| `recursive-improvement-loop` | `scripts/recursive-improvement-check.py` |
 | `deterministic-agent-harness` | `scripts/patch-harness-check.py` |
 | `mcp-code-mode` | `scripts/mcp-schema-check.py` |
 | `token-economics-and-caching` | `scripts/cost-check.py` |
@@ -221,7 +223,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1160 tests when 0.24.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1174 tests when 0.25.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux
