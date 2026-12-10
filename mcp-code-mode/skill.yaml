@@ -1,5 +1,5 @@
 name: "mcp-code-mode"
 title: "MCP Code Mode"
-description: "Use when an agent talks to MCP servers with many tools and schemas or tool outputs flood the context: expose tools as typed files loaded on demand, filter results in code inside a capped, keyless sandbox, tokenise private fields, pin server schemas. Not for building an MCP server (mcp-builder) or when native tool search already solves the problem."
+description: "Use when an agent talks to MCP servers with many tools and schemas or tool outputs flood the context: expose tools as files loaded on demand, filter results in code inside a capped, keyless OS sandbox (sandbox-runtime), tokenise private fields, pin server schemas. Not for building an MCP server (mcp-builder) or when native tool search already solves the problem."
 category: "Work and knowledge"
 include_in_prompt: true

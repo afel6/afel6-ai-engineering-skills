@@ -248,11 +248,10 @@ def check_file(path, rel):
 
 
 def check_servers(root):
-    """Return (findings, files_checked)."""
+    """Return (findings, files_checked). Raises FileNotFoundError if servers/ is absent."""
     servers = os.path.join(root, "servers")
     if not os.path.isdir(servers):
-        return [{"id": "MSC-01", "file": "servers/", "line": 0,
-                 "message": "no servers/ directory — tools live in one typed file per tool under ./servers/<server>/<tool>.ts"}], 0
+        raise FileNotFoundError("no servers/ directory under %s" % root.replace("\\", "/"))
     tool_files = []
     for dirpath, dirnames, filenames in os.walk(servers):
         for name in sorted(filenames):

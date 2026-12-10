@@ -1,6 +1,6 @@
 ---
 name: mcp-code-mode
-description: "Use when an agent talks to MCP servers with many tools and schemas or tool outputs flood the context: expose tools as typed files loaded on demand, filter results in code inside a capped, keyless sandbox, tokenise private fields, pin server schemas. Not for building an MCP server (mcp-builder) or when native tool search already solves the problem."
+description: "Use when an agent talks to MCP servers with many tools and schemas or tool outputs flood the context: expose tools as files loaded on demand, filter results in code inside a capped, keyless OS sandbox (sandbox-runtime), tokenise private fields, pin server schemas. Not for building an MCP server (mcp-builder) or when native tool search already solves the problem."
 ---
 
 # MCP Code Mode
@@ -13,18 +13,18 @@ The design combines Anthropic's file-tree shape ("Code execution with MCP", 2025
 
 Run the zero-dependency Node bridge shipped with this skill (`node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs"`) from the shell in either Claude Code or Antigravity:
 
-- **Discover on demand:**
-  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" list` — tool names only (`<server>/<tool>`).
-  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" search <query> --detail name|description|full` — progressive disclosure; open full schemas only when needed.
-- **Generate and pin schemas:**
-  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" generate` — build typed `./servers/<server>/<tool>.ts` files from configured MCP servers.
-  - `python "${CLAUDE_SKILL_DIR}/scripts/mcp-schema-check.py" <project-dir>` — validate every `.ts` file statically before loading (exit 0 required).
-  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" pin` and `verify` — SHA-256 pin every tool schema and fail closed (exit 2) with a hash-drift report if any description or schema changes.
-- **Call and filter inside the keyless sandbox:**
-  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" call <server> <tool> --args '<json>'` — verifies the pin and authorisation policy, executes inside a fresh keyless child process with time (`--timeout-ms`, default/max 300000 ms) and memory (`--memory-mb`, default 128 MB) caps, tokenises private fields (`[EMAIL_1]`, `[PHONE_1]`) at the CLI boundary, and prints count + top 5 rows by default.
-  - Use `--filter '<js-expr>'` to fetch records past the 5-row preview inside the sandbox, or `--full` when the task requires every record.
-  - Use `exec --code '<js>'` (or `--file <path>`) for multi-step scripts and `pollUntil()` loops with a hard deadline; `callMCP()` untokenises privacy tokens inside the host between tool calls so real values never reach stdout or the model.
-  - Every usage, cap, pin-drift, auth-denial, or privacy-leak failure fails closed with one clean line on stderr and exit code 2.
+- **One-time setup per host and per project:**
+  - Install Anthropic's OS sandbox (`npm install -g @anthropic-ai/sandbox-runtime`, Apache 2.0). On Linux also install `bubblewrap` and `socat`; on Windows run `srt windows-install` once (one UAC prompt). Check with `srt --version`.
+  - Behind an HTTPS proxy, set `HTTPS_PROXY` (or `NODE_USE_ENV_PROXY=1`; the bridge auto-re-execs with `NODE_USE_ENV_PROXY=1` when `HTTPS_PROXY`/`HTTP_PROXY` is set).
+  - Because `install.py` ships the skill + scripts (not machine-specific `servers/`), run `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" generate --root .`, review the generated `./servers/<server>/<tool>.ts` files (unsafe names are skipped with `UNSAFE_NAME`), validate with `python "${CLAUDE_SKILL_DIR}/scripts/mcp-schema-check.py" .` (exit 0 required; missing `servers/` exits 2), then run `pin --root .`. Pass `--root <project>` on every later command.
+  - Note: in this repo's reference catalogue of 84 files across 11 server folders, `science_biomolecular_structure_viewer_mcp` and `structural-biology_structure_viewer_mcp` (9 files each) are byte-identical, giving 10 distinct tool sets.
+- **Mandatory pins and policy floor:**
+  - `pin` and `verify` SHA-256 pin every tool file and `servers/.servers.json`. `call` and `exec` always verify pins and exit 2 on `MISSING_PINS` or `HASH_DRIFT` — there is no skip flag (`--no-verify-pin` is refused). Pins cover local files only: re-run `generate` and `verify` to catch a server whose live schema changed.
+  - `--config <file>` can add servers and add deny rules, but `tightenPolicy` guarantees it can never loosen `servers/.servers.json` or escalate `callerRole`.
+- **Discover, call, and isolate:**
+  - `list --root <project>` (names only) and `search <query> --detail name|description|full --root <project>` (progressive disclosure).
+  - `call <server> <tool> --args '<json>' --root <project>` verifies pins and policy, tokenises private fields and common credential shapes (`[EMAIL_1]`, `[PHONE_1]`, `[SECRET_1]`, `[CARD_1]`, `[IBAN_1]`, `[JWT_1]`, plus base64-decoded leak checks), and returns count + top 5 rows by default. Use `--where <field>=<value>`, `--index <n>`, or `--full` for deterministic retrieval past the 5-row preview without executing JS. Small results save nothing (the wrapper JSON adds bytes); pass `--full` or call directly on small responses.
+  - `exec` and `call --filter '<js>'` execute inside `sandbox-runtime` (`srt`): no network, `denyRead` on home folder, project root, and credential dirs, writes only to a fresh temp folder, delta-RSS + `Buffer.alloc` memory caps, and full process-tree kill on timeout. Without `srt` they exit 2 (`NO_OS_SANDBOX`); `--os-sandbox none` runs without OS isolation, prints a stderr warning, and should be denied by harness permission rules. Tokenisation is pattern-based, so keep secrets out of tool results in the first place.
 
 ## Check native tool search first
 

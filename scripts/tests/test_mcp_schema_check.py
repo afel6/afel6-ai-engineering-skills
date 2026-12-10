@@ -163,9 +163,13 @@ class McpSchemaCheckTest(unittest.TestCase):
         self.assertIn("search_docs.ts:1", out)
 
     def test_no_servers_dir_fails(self):
-        code, out = run_cli({"README.md": "# project\n"})
-        self.assertEqual(code, 1, out)
-        self.assertIn("MSC-01", out)
+        with tempfile.TemporaryDirectory() as root:
+            proc = subprocess.run(
+                [sys.executable, SCRIPT, root],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("servers/", proc.stderr)
 
     def test_empty_servers_dir_fails(self):
         with tempfile.TemporaryDirectory() as root:

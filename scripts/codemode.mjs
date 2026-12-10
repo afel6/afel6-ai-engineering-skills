@@ -2,29 +2,38 @@
 /**
  * MCP Code Mode bridge CLI — zero-dependency Node implementation.
  *
- * Implements the execution and filtering half of the mcp-code-mode skill:
- *   - list:   print tool names only (<server>/<tool>)
- *   - search: progressive disclosure (name -> description -> full schema)
- *   - pin:    SHA-256 pin every ./servers/<server>/<tool>.ts file
- *   - verify: recompute SHA-256 pins; fail closed (exit 2) on hash drift
- *   - call:   invoke an MCP tool with pin + auth-parity checks, filter in a
- *             keyless memory/time-capped sandbox, tokenise private fields,
- *             and return count + top 5 preview (or --full / --filter)
- *   - exec:   run code inside the keyless capped sandbox with callMCP() and
- *             pollUntil() deadline support
- *   - generate: build ./servers/<server>/<tool>.ts from configured MCP servers
+ * Reconciled security model:
+ *   - Mandatory SHA-256 pinning (servers/.pins.json covers every
+ *     ./servers/<server>/<tool>.ts and servers/.servers.json); fails closed
+ *     with exit 2 on MISSING_PINS or HASH_DRIFT. No --no-verify-pin flag.
+ *   - Monotonic policy tightening (tightenPolicy): servers/.servers.json is
+ *     the immutable floor; caller --config can only add denyTools /
+ *     privilegedTools or narrow allowedTools, never escalate callerRole.
+ *   - Path traversal guard (isSafeName + resolved containment): refuses
+ *     unsafe server/tool names with UNSAFE_NAME; skips unsafe tools during
+ *     generate with a stderr warning.
+ *   - OS sandbox via anthropics/sandbox-runtime (srt, Apache-2.0): exec and
+ *     call --filter run under srt (no network, denyRead home + project root +
+ *     credential dirs, allowWrite scratch temp only). Fails closed with exit 2
+ *     (NO_OS_SANDBOX) when srt is absent or unprovisioned unless explicit
+ *     --os-sandbox none (which prints a stderr warning). Declarative call
+ *     (--where, --index, --full) runs zero JS eval.
+ *   - Real delta-RSS + Buffer.alloc guards and full process-tree kill
+ *     (taskkill /T /F on Windows, -pid on POSIX).
+ *   - Privacy tokeniser: gitleaks-attributed (MIT) secret shapes + Unicode /
+ *     Arabic emails, Luhn credit cards (before phone), IBANs, JWTs, SSNs,
+ *     phones, plus post-scrub raw and base64-decoded leak verification.
+ *   - Proxy support: honours HTTPS_PROXY / HTTP_PROXY via NODE_USE_ENV_PROXY=1.
  *
- * Zero external dependencies. Windows-safe: never computes paths relative to
- * process.cwd(); resolves against --root (default: repo root of this script)
- * and always reports paths with forward slashes. Fails closed with one clean
- * line on stderr and exit code 2.
+ * Windows-safe: resolves against --root (never process.cwd()) and reports
+ * all paths with forward slashes (/).
  */
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -37,6 +46,8 @@ export const DEFAULT_MEMORY_MB = 128;
 export const MIN_MEMORY_MB = 16;
 export const MAX_MEMORY_MB = 2048;
 export const DEFAULT_PREVIEW_LIMIT = 5;
+
+const SAFE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 const DEFAULT_PRIVATE_FIELDS = new Set([
   "email",
@@ -54,12 +65,30 @@ const DEFAULT_PRIVATE_FIELDS = new Set([
   "authorization",
   "creditcard",
   "credit_card",
+  "card",
+  "card_number",
+  "iban",
+  "jwt",
 ]);
 
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const PHONE_RE = /(?<!\w)(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{2,4}\)|\d{2,4})[-.\s]\d{3,4}[-.\s]\d{3,4}(?!\w)/g;
+// Unicode-aware email (supports Arabic and non-ASCII local/domain parts)
+const EMAIL_RE = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}(?![\p{L}\p{N}])/gu;
+// Luhn-checked payment card candidate (run BEFORE PHONE_RE so cards are not misread as phones)
+const CARD_RE = /(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])/g;
+const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
-const BEARER_RE = /\b(?:Bearer\s+[A-Za-z0-9._\-]{12,}|(?:sk|pk|ghp|gho|glpat|AIza)[A-Za-z0-9_\-]{12,})\b/g;
+const PHONE_RE = /(?<!\w)(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{2,4}\)|\d{2,4})[-.\s]\d{3,4}[-.\s]\d{3,4}(?!\w)/g;
+// Proper credential shapes (gitleaks MIT, https://github.com/gitleaks/gitleaks config/gitleaks.toml)
+// Scoped by exact prefix + length so ordinary words and docs URLs starting with sk/pk survive unchanged.
+const BEARER_RE = /\b(?:Bearer\s+[A-Za-z0-9._\-]{20,}|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{24,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20,}|AIza[0-9A-Za-z_\-]{35})\b/g;
+const EXTRA_SECRET_RES = [
+  /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g,
+  /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/g,
+];
+const BASE64_BLOB_RE = /[A-Za-z0-9+/_-]{20,}={0,2}/g;
 
 export class BridgeError extends Error {
   constructor(code, message, details = null) {
@@ -84,6 +113,16 @@ function resolveRoot(rawRoot) {
     throw new BridgeError("INVALID_ROOT", `root is not a directory: ${toPosix(root)}`);
   }
   return root;
+}
+
+export function isSafeName(name) {
+  return (
+    typeof name === "string" &&
+    SAFE_NAME_RE.test(name) &&
+    !name.includes("..") &&
+    !name.includes("/") &&
+    !name.includes("\\")
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -276,7 +315,7 @@ export function listToolFiles(root) {
 }
 
 // ---------------------------------------------------------------------------
-// SHA-256 schema pinning and verification
+// SHA-256 schema + policy pinning and verification (fail closed)
 // ---------------------------------------------------------------------------
 
 export function hashFileCanonical(filePath) {
@@ -288,6 +327,10 @@ export function pinPath(root) {
   return path.join(root, "servers", ".pins.json");
 }
 
+export function repoPolicyPath(root) {
+  return path.join(root, "servers", ".servers.json");
+}
+
 export function pinSchemas(root) {
   const files = listToolFiles(root);
   if (files.length === 0) {
@@ -296,6 +339,10 @@ export function pinSchemas(root) {
   const pins = {};
   for (const fp of files) {
     pins[relPosix(root, fp)] = hashFileCanonical(fp);
+  }
+  const polPath = repoPolicyPath(root);
+  if (fs.existsSync(polPath) && fs.statSync(polPath).isFile()) {
+    pins[relPosix(root, polPath)] = hashFileCanonical(polPath);
   }
   const manifest = {
     version: 1,
@@ -311,7 +358,10 @@ export function pinSchemas(root) {
 export function verifyPins(root, targetRel = null) {
   const pFile = pinPath(root);
   if (!fs.existsSync(pFile)) {
-    throw new BridgeError("MISSING_PINS", `pin file not found: ${relPosix(root, pFile)} (run 'pin' first)`);
+    throw new BridgeError(
+      "MISSING_PINS",
+      `pin file not found: ${relPosix(root, pFile)} (run 'generate' then 'pin' in your project and pass --root)`
+    );
   }
   let manifest;
   try {
@@ -323,40 +373,85 @@ export function verifyPins(root, targetRel = null) {
     throw new BridgeError("CORRUPT_PINS", `invalid pin manifest structure in ${relPosix(root, pFile)}`);
   }
   const drifts = [];
-  const entries = targetRel
-    ? [[targetRel, manifest.files[targetRel]]]
-    : Object.entries(manifest.files);
-
-  if (targetRel && !(targetRel in manifest.files)) {
-    drifts.push({
-      file: targetRel,
-      reason: "UNPINNED",
-      expected: null,
-      actual: fs.existsSync(path.join(root, targetRel)) ? hashFileCanonical(path.join(root, targetRel)) : null,
-    });
+  const toCheck = [];
+  const polRel = "servers/.servers.json";
+  if (targetRel) {
+    toCheck.push(targetRel);
+    if (fs.existsSync(repoPolicyPath(root)) || polRel in manifest.files) {
+      toCheck.push(polRel);
+    }
   } else {
-    for (const [rel, expected] of entries) {
-      const full = path.join(root, rel);
-      if (!fs.existsSync(full)) {
-        drifts.push({ file: rel, reason: "MISSING", expected, actual: null });
-        continue;
-      }
-      const actual = hashFileCanonical(full);
-      if (actual !== expected) {
-        drifts.push({ file: rel, reason: "HASH_DRIFT", expected, actual });
-      }
+    toCheck.push(...Object.keys(manifest.files));
+    if (fs.existsSync(repoPolicyPath(root)) && !(polRel in manifest.files)) {
+      toCheck.push(polRel);
+    }
+  }
+
+  for (const rel of new Set(toCheck)) {
+    const full = path.join(root, rel);
+    if (!(rel in manifest.files)) {
+      drifts.push({
+        file: rel,
+        reason: "UNPINNED",
+        expected: null,
+        actual: fs.existsSync(full) ? hashFileCanonical(full) : null,
+      });
+      continue;
+    }
+    const expected = manifest.files[rel];
+    if (!fs.existsSync(full)) {
+      drifts.push({ file: rel, reason: "MISSING", expected, actual: null });
+      continue;
+    }
+    const actual = hashFileCanonical(full);
+    if (actual !== expected) {
+      drifts.push({ file: rel, reason: "HASH_DRIFT", expected, actual });
     }
   }
   return {
     ok: drifts.length === 0,
-    checked: entries.length,
+    checked: new Set(toCheck).size,
     drifts,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Privacy tokeniser
+// Privacy tokeniser (gitleaks patterns + Unicode emails + Luhn cards + base64 guard)
 // ---------------------------------------------------------------------------
+
+function luhnOk(digits) {
+  if (digits.length < 13 || digits.length > 19) return false;
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = digits.charCodeAt(i) - 48;
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+function hasAnySensitivePattern(text) {
+  const s = String(text || "");
+  if (new RegExp(EMAIL_RE.source, "u").test(s)) return "email";
+  if (new RegExp(JWT_RE.source).test(s)) return "jwt";
+  if (new RegExp(BEARER_RE.source).test(s)) return "secret";
+  for (const re of EXTRA_SECRET_RES) {
+    if (new RegExp(re.source).test(s)) return "secret";
+  }
+  if (new RegExp(IBAN_RE.source).test(s)) return "iban";
+  if (new RegExp(SSN_RE.source).test(s)) return "ssn";
+  for (const m of s.matchAll(new RegExp(CARD_RE.source, "g"))) {
+    const digits = m[0].replace(/\D/g, "");
+    if (luhnOk(digits)) return "card";
+  }
+  if (new RegExp(PHONE_RE.source).test(s)) return "phone";
+  return null;
+}
 
 export function createPrivacyTokeniser(extraPrivateFields = []) {
   const privateFieldSet = new Set(DEFAULT_PRIVATE_FIELDS);
@@ -404,10 +499,20 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
 
   function scrubString(input) {
     let out = String(input);
+    // Order: JWT -> Bearer/vendor secrets -> gitleaks secrets -> Unicode email -> IBAN -> Luhn card -> SSN -> phone
+    out = out.replace(JWT_RE, (m) => tokenFor("JWT", m));
+    out = out.replace(BEARER_RE, (m) => tokenFor("SECRET", m));
+    for (const re of EXTRA_SECRET_RES) {
+      out = out.replace(re, (m) => tokenFor("SECRET", m));
+    }
     out = out.replace(EMAIL_RE, (m) => tokenFor("EMAIL", m));
+    out = out.replace(IBAN_RE, (m) => tokenFor("IBAN", m));
+    out = out.replace(CARD_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      return luhnOk(digits) ? tokenFor("CARD", m) : m;
+    });
     out = out.replace(SSN_RE, (m) => tokenFor("SSN", m));
     out = out.replace(PHONE_RE, (m) => tokenFor("PHONE", m));
-    out = out.replace(BEARER_RE, (m) => tokenFor("SECRET", m));
     return out;
   }
 
@@ -415,13 +520,20 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
     if (val === null || val === undefined) return val;
     if (typeof val === "string") {
       if (keyName && privateFieldSet.has(keyName.toLowerCase())) {
-        const kind = keyName.toLowerCase().includes("email")
+        const k = keyName.toLowerCase();
+        const kind = k.includes("email")
           ? "EMAIL"
-          : keyName.toLowerCase().includes("phone") || keyName.toLowerCase().includes("mobile")
-            ? "PHONE"
-            : keyName.toLowerCase().includes("ssn")
-              ? "SSN"
-              : "PRIVATE";
+          : k.includes("card")
+            ? "CARD"
+            : k.includes("iban")
+              ? "IBAN"
+              : k.includes("jwt")
+                ? "JWT"
+                : k.includes("phone") || k.includes("mobile")
+                  ? "PHONE"
+                  : k.includes("ssn")
+                    ? "SSN"
+                    : "PRIVATE";
         return tokenFor(kind, val);
       }
       return scrubString(val);
@@ -450,8 +562,41 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
       if (raw.length >= 4 && serialisedText.includes(raw)) {
         throw new BridgeError(
           "PRIVACY_LEAK",
-          "private value detected in outbound output after tokenisation; refusing to emit"
+          "raw private value detected in outbound output after tokenisation; refusing to emit"
         );
+      }
+    }
+    const directHit = hasAnySensitivePattern(serialisedText);
+    if (directHit) {
+      throw new BridgeError(
+        "PRIVACY_LEAK",
+        `unredacted ${directHit} detected in outbound output; refusing to emit`
+      );
+    }
+    for (const m of serialisedText.matchAll(new RegExp(BASE64_BLOB_RE.source, "g"))) {
+      const blob = m[0];
+      if (blob.length > 4096) continue;
+      try {
+        const norm = blob.replace(/-/g, "+").replace(/_/g, "/");
+        const decoded = Buffer.from(norm, "base64").toString("utf8");
+        if (!decoded || /[\x00-\x08\x0e-\x1f]/.test(decoded)) continue;
+        for (const raw of rawValues) {
+          if (raw.length >= 6 && decoded.includes(raw)) {
+            throw new BridgeError(
+              "PRIVACY_LEAK",
+              "base64-encoded private value detected in outbound output; refusing to emit"
+            );
+          }
+        }
+        const b64Hit = hasAnySensitivePattern(decoded);
+        if (b64Hit) {
+          throw new BridgeError(
+            "PRIVACY_LEAK",
+            `base64-encoded ${b64Hit} detected in outbound output; refusing to emit`
+          );
+        }
+      } catch (err) {
+        if (err instanceof BridgeError) throw err;
       }
     }
   }
@@ -465,8 +610,29 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
 }
 
 // ---------------------------------------------------------------------------
-// Authorisation parity check
+// Monotonic policy tightening & authorisation parity check
 // ---------------------------------------------------------------------------
+
+export function tightenPolicy(base, extra) {
+  if (!base) return extra || null;
+  if (!extra) return base;
+  const out = { ...base };
+  out.denyTools = Array.from(new Set([...(base.denyTools || []), ...(extra.denyTools || [])]));
+  out.privilegedTools = Array.from(
+    new Set([...(base.privilegedTools || []), ...(extra.privilegedTools || [])])
+  );
+  const bAllow = Array.isArray(base.allowedTools) && base.allowedTools.length > 0 ? base.allowedTools : null;
+  const eAllow = Array.isArray(extra.allowedTools) && extra.allowedTools.length > 0 ? extra.allowedTools : null;
+  if (bAllow && eAllow) {
+    const eSet = new Set(eAllow);
+    const inter = bAllow.filter((t) => eSet.has(t));
+    out.allowedTools = inter.length > 0 ? inter : ["__none__"];
+  } else {
+    out.allowedTools = bAllow || eAllow || [];
+  }
+  // callerRole and allowedRoles stay as base (repo policy) set them; extra can never escalate
+  return out;
+}
 
 export function authorizeCall(server, tool, args, policy) {
   if (!policy) return { allowed: true };
@@ -518,7 +684,6 @@ export function loadServerConfigs(root, explicitConfigPath = null) {
   const merged = {};
   let policy = null;
 
-  // 1. User's Claude Code & Antigravity MCP configs (lowest precedence)
   const home = os.homedir();
   const claudeCfg = readJsonSafe(path.join(home, ".claude.json"));
   if (claudeCfg && claudeCfg.mcpServers) {
@@ -533,14 +698,13 @@ export function loadServerConfigs(root, explicitConfigPath = null) {
     }
   }
 
-  // 2. Repo-local servers/.servers.json
-  const localCfg = readJsonSafe(path.join(root, "servers", ".servers.json"));
+  // Repo-local servers/.servers.json (authoritative policy floor)
+  const localCfg = readJsonSafe(repoPolicyPath(root));
   if (localCfg) {
     if (localCfg.mcpServers) Object.assign(merged, localCfg.mcpServers);
     if (localCfg.authPolicy) policy = localCfg.authPolicy;
   }
 
-  // 3. Explicit --config file (highest precedence)
   if (explicitConfigPath) {
     const abs = path.resolve(explicitConfigPath);
     if (!fs.existsSync(abs)) {
@@ -551,7 +715,7 @@ export function loadServerConfigs(root, explicitConfigPath = null) {
       throw new BridgeError("INVALID_CONFIG", `cannot parse config JSON: ${toPosix(abs)}`);
     }
     if (exp.mcpServers) Object.assign(merged, exp.mcpServers);
-    if (exp.authPolicy) policy = exp.authPolicy;
+    if (exp.authPolicy) policy = tightenPolicy(policy, exp.authPolicy);
   }
 
   return { servers: merged, policy };
@@ -603,7 +767,6 @@ async function httpMcpRequest(serverCfg, method, params, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // 1. Initialize handshake
     const initRes = await fetch(url, {
       method: "POST",
       headers: baseHeaders,
@@ -615,7 +778,7 @@ async function httpMcpRequest(serverCfg, method, params, timeoutMs) {
         params: {
           protocolVersion: "2025-03-26",
           capabilities: {},
-          clientInfo: { name: "codemode-bridge", version: "0.1.0" },
+          clientInfo: { name: "codemode-bridge", version: "0.2.0" },
         },
       }),
     });
@@ -626,7 +789,6 @@ async function httpMcpRequest(serverCfg, method, params, timeoutMs) {
     const sid = initRes.headers.get("mcp-session-id");
     const callHeaders = sid ? { ...baseHeaders, "mcp-session-id": sid } : baseHeaders;
 
-    // 2. Actual JSON-RPC method
     const callRes = await fetch(url, {
       method: "POST",
       headers: callHeaders,
@@ -663,7 +825,6 @@ async function httpMcpRequest(serverCfg, method, params, timeoutMs) {
 }
 
 function resolveWindowsNpxCache(args) {
-  // Fast-path cached @google-cloud/cloud-run-mcp on Windows to avoid npx wrapper overhead
   if (process.platform !== "win32" || !Array.isArray(args)) return null;
   if (args.includes("@google-cloud/cloud-run-mcp")) {
     const npxRoot = path.join(process.env.LOCALAPPDATA || "", "npm-cache", "_npx");
@@ -677,6 +838,23 @@ function resolveWindowsNpxCache(args) {
     }
   }
   return null;
+}
+
+export function killProcessTree(pid) {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 5000 });
+    } else {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        process.kill(pid, "SIGKILL");
+      }
+    }
+  } catch {
+    // already exited
+  }
 }
 
 function stdioMcpRequest(serverCfg, method, params, timeoutMs) {
@@ -699,6 +877,7 @@ function stdioMcpRequest(serverCfg, method, params, timeoutMs) {
 
     const child = spawn(spawnCmd, spawnArgs, {
       stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
       env: { ...process.env, ...(serverCfg.env || {}) },
     });
 
@@ -710,11 +889,7 @@ function stdioMcpRequest(serverCfg, method, params, timeoutMs) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
+      killProcessTree(child.pid);
       if (err) reject(err);
       else resolve(value);
     };
@@ -784,7 +959,7 @@ function stdioMcpRequest(serverCfg, method, params, timeoutMs) {
         params: {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "codemode-bridge", version: "0.1.0" },
+          clientInfo: { name: "codemode-bridge", version: "0.2.0" },
         },
       }) + "\n"
     );
@@ -841,29 +1016,28 @@ export async function invokeMcpDirect({
   timeoutMs,
   servers,
   policy,
-  verifyPin = true,
 }) {
-  // 1. Auth parity check
+  if (!isSafeName(server) || !isSafeName(tool)) {
+    throw new BridgeError("UNSAFE_NAME", `refusing unsafe server/tool name '${server}/${tool}'`);
+  }
+
   const auth = authorizeCall(server, tool, args, policy);
   if (!auth.allowed) {
     throw new BridgeError("AUTH_DENIED", auth.reason);
   }
 
-  // 2. Pin verification (when pins exist)
-  if (verifyPin && fs.existsSync(pinPath(root))) {
-    const rel = `servers/${server}/${tool}.ts`;
-    const check = verifyPins(root, rel);
-    if (!check.ok) {
-      const d = check.drifts[0];
-      throw new BridgeError(
-        "HASH_DRIFT",
-        `refusing ${server}/${tool}: ${d.reason} on ${d.file} (expected ${d.expected}, actual ${d.actual})`,
-        check.drifts
-      );
-    }
+  // Mandatory pin verification (fail closed when .pins.json is missing or drifted)
+  const rel = `servers/${server}/${tool}.ts`;
+  const check = verifyPins(root, rel);
+  if (!check.ok) {
+    const d = check.drifts[0];
+    throw new BridgeError(
+      "HASH_DRIFT",
+      `refusing ${server}/${tool}: ${d.reason} on ${d.file} (expected ${d.expected}, actual ${d.actual})`,
+      check.drifts
+    );
   }
 
-  // 3. Transport dispatch
   const cfg = servers[server];
   if (!cfg) {
     throw new BridgeError("UNKNOWN_SERVER", `MCP server '${server}' is not configured`);
@@ -891,7 +1065,7 @@ export async function invokeMcpDirect({
 }
 
 // ---------------------------------------------------------------------------
-// Normalising MCP results into rows
+// Normalising MCP results into rows & declarative safe filtering (no eval)
 // ---------------------------------------------------------------------------
 
 export function extractRowsFromMcpResult(result) {
@@ -902,7 +1076,6 @@ export function extractRowsFromMcpResult(result) {
       .map((c) => c.text);
     const joined = texts.join("\n").trim();
     if (!joined) return [];
-    // Try JSON array or object with array field
     try {
       const parsed = JSON.parse(joined);
       if (Array.isArray(parsed)) return parsed;
@@ -913,7 +1086,6 @@ export function extractRowsFromMcpResult(result) {
         return [parsed];
       }
     } catch {
-      // Not JSON — split structured doc sections (e.g. Title: ... blocks) or non-empty lines
       if (/\n(?=Title:\s)/m.test(joined) || joined.startsWith("Title:")) {
         return joined
           .split(/\n(?=(?:---\n)?Title:\s)/m)
@@ -942,12 +1114,43 @@ export function extractRowsFromMcpResult(result) {
   return result === undefined || result === null ? [] : [{ value: result }];
 }
 
+function applyDeclarativeSelection(rows, { where, index, fullMode, limit }) {
+  let out = Array.isArray(rows) ? rows : [];
+  const totalBeforeFilter = out.length;
+  if (where) {
+    const eqIdx = where.indexOf("=");
+    if (eqIdx <= 0) {
+      throw new BridgeError("USAGE", "--where must be formatted as <field>=<value>");
+    }
+    const field = where.slice(0, eqIdx).trim();
+    const expected = where.slice(eqIdx + 1);
+    out = out.filter((r) => r && typeof r === "object" && String(r[field]) === expected);
+  }
+  if (index !== null && index !== undefined) {
+    const idx = Number(index);
+    if (!Number.isInteger(idx) || idx < 0) {
+      throw new BridgeError("USAGE", `--index must be a non-negative integer (got ${index})`);
+    }
+    out = idx < out.length ? [out[idx]] : [];
+  }
+  const count = out.length;
+  const items = fullMode
+    ? out
+    : out.slice(0, limit).map((r) => {
+        if (r && typeof r === "object" && "fullText" in r) {
+          const { fullText, ...summary } = r;
+          return summary;
+        }
+        return r;
+      });
+  return { totalBeforeFilter, count, showing: items.length, truncated: items.length < count, rows: items };
+}
+
 // ---------------------------------------------------------------------------
-// Keyless, memory-capped, time-capped sandbox runner
+// OS Sandbox via anthropics/sandbox-runtime (srt, Apache-2.0) + RSS & tree caps
 // ---------------------------------------------------------------------------
 
 function buildKeylessEnv() {
-  // Strip ALL API keys, tokens, credentials, cloud vars, and user profile secrets
   const safe = {};
   const allowKeys =
     process.platform === "win32"
@@ -975,12 +1178,106 @@ export function validateCaps(timeoutMs, memoryMb) {
   }
 }
 
-export function runInKeylessSandbox({ code, inputData, timeoutMs, memoryMb, onCallMcp }) {
+export function resolveSrt(mode = "auto") {
+  if (mode === "none") return null;
+  const explicit = process.env.CODEMODE_SRT;
+  if (explicit) {
+    if (fs.existsSync(explicit)) return fs.realpathSync(explicit);
+    throw new BridgeError("NO_OS_SANDBOX", `CODEMODE_SRT points to a missing file: ${toPosix(explicit)}`);
+  }
+  const names = process.platform === "win32" ? ["srt.cmd", "srt.exe"] : ["srt"];
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    for (const n of names) {
+      const cand = path.join(dir, n);
+      if (fs.existsSync(cand)) return fs.realpathSync(cand);
+    }
+  }
+  throw new BridgeError(
+    "NO_OS_SANDBOX",
+    "sandbox-runtime (srt) not found: install it with 'npm install -g @anthropic-ai/sandbox-runtime' (Linux also needs bubblewrap and socat; Windows needs 'srt windows-install'), or pass --os-sandbox none to run without OS isolation"
+  );
+}
+
+function srtLaunch(srtPath, root, memoryMb, bootstrapSource) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-sbx-"));
+  const bootFile = path.join(work, "boot.cjs");
+  fs.writeFileSync(bootFile, bootstrapSource, "utf8");
+
+  let pkgDir = path.dirname(srtPath);
+  for (let i = 0; i < 6; i++) {
+    if (fs.existsSync(path.join(pkgDir, "package.json"))) break;
+    const parent = path.dirname(pkgDir);
+    if (parent === pkgDir) break;
+    pkgDir = parent;
+  }
+
+  const home = os.homedir();
+  const settings = {
+    network: { allowedDomains: [], deniedDomains: ["*"] },
+    filesystem: {
+      denyRead: [
+        home,
+        root,
+        path.join(home, ".ssh"),
+        path.join(home, ".aws"),
+        path.join(home, ".gnupg"),
+      ],
+      allowRead: [work, pkgDir, path.dirname(process.execPath)],
+      allowWrite: [work],
+      denyWrite: [path.join(home, ".ssh"), path.join(home, ".aws")],
+    },
+  };
+  const settingsFile = path.join(work, "srt-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2), "utf8");
+
+  const nodeArgs = [`--max-old-space-size=${Math.floor(memoryMb)}`, bootFile];
+  const isWinCmd = process.platform === "win32" && !srtPath.toLowerCase().endsWith(".exe");
+  const cmd = isWinCmd ? "cmd.exe" : srtPath;
+  const args = isWinCmd
+    ? ["/d", "/s", "/c", srtPath, "--settings", settingsFile, process.execPath, ...nodeArgs]
+    : ["--settings", settingsFile, process.execPath, ...nodeArgs];
+  return { cmd, args, work };
+}
+
+export function runInKeylessSandbox({
+  code,
+  inputData,
+  timeoutMs,
+  memoryMb,
+  onCallMcp,
+  srtPath = null,
+  root = DEFAULT_ROOT,
+}) {
   validateCaps(timeoutMs, memoryMb);
 
+  const memBytes = Math.floor(memoryMb) * 1024 * 1024;
   const workerBootstrap = `
 const readline = require("node:readline");
-const vm = require("node:vm");
+
+// Enforce real delta-RSS cap (covers V8 heap + native Buffers / ArrayBuffers)
+const MAX_RSS_BYTES = ${memBytes};
+const _baseRss = process.memoryUsage().rss;
+const _origAlloc = Buffer.alloc.bind(Buffer);
+const _origAllocUnsafe = Buffer.allocUnsafe.bind(Buffer);
+const _origAllocUnsafeSlow = Buffer.allocUnsafeSlow.bind(Buffer);
+function _guardSize(sz) {
+  const n = Number(sz);
+  if (n > MAX_RSS_BYTES || (process.memoryUsage().rss - _baseRss) + n > MAX_RSS_BYTES) {
+    throw new RangeError("MEMORY_CAP_EXCEEDED: allocation exceeds " + Math.floor(MAX_RSS_BYTES / 1048576) + " MB cap");
+  }
+}
+Buffer.alloc = (sz, ...rest) => { _guardSize(sz); return _origAlloc(sz, ...rest); };
+Buffer.allocUnsafe = (sz) => { _guardSize(sz); return _origAllocUnsafe(sz); };
+Buffer.allocUnsafeSlow = (sz) => { _guardSize(sz); return _origAllocUnsafeSlow(sz); };
+
+const _rssTimer = setInterval(() => {
+  if ((process.memoryUsage().rss - _baseRss) > MAX_RSS_BYTES) {
+    process.stdout.write(JSON.stringify({ type: "error", code: "MEMORY_CAP_EXCEEDED", message: "sandbox RSS exceeded " + Math.floor(MAX_RSS_BYTES / 1048576) + " MB cap" }) + "\\n");
+    process.exit(2);
+  }
+}, 50);
+_rssTimer.unref();
 
 let nextId = 1;
 const pending = new Map();
@@ -1043,45 +1340,59 @@ async function execute(code, inputData) {
     process.stdout.write(JSON.stringify({ type: "done", result }) + "\\n");
     process.exit(0);
   } catch (err) {
-    process.stdout.write(JSON.stringify({ type: "error", message: err && err.message ? err.message : String(err) }) + "\\n");
+    const msg = err && err.message ? err.message : String(err);
+    const codeTag = msg.includes("MEMORY_CAP_EXCEEDED") ? "MEMORY_CAP_EXCEEDED" : "SANDBOX_SCRIPT_ERROR";
+    process.stdout.write(JSON.stringify({ type: "error", code: codeTag, message: msg }) + "\\n");
     process.exit(1);
   }
 }
 `;
 
+  const launch = srtPath
+    ? srtLaunch(srtPath, root, memoryMb, workerBootstrap)
+    : {
+        cmd: process.execPath,
+        args: [`--max-old-space-size=${Math.floor(memoryMb)}`, "-e", workerBootstrap],
+        work: null,
+      };
+
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [`--max-old-space-size=${Math.floor(memoryMb)}`, "-e", workerBootstrap],
-      {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: buildKeylessEnv(),
-      }
-    );
+    const child = spawn(launch.cmd, launch.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+      env: srtPath ? { ...buildKeylessEnv(), PATH: process.env.PATH || "" } : buildKeylessEnv(),
+    });
 
     let buf = "";
     let stderrBuf = "";
     let settled = false;
 
+    const cleanup = () => {
+      if (launch.work) {
+        try {
+          fs.rmSync(launch.work, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+    };
+
     const finish = (err, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
+      killProcessTree(child.pid);
+      cleanup();
       if (err) reject(err);
       else resolve(value);
     };
 
     const timer = setTimeout(() => {
-      finish(new BridgeError("SANDBOX_TIMEOUT", `sandbox exceeded time cap of ${timeoutMs}ms`));
+      finish(new BridgeError("SANDBOX_TIMEOUT", `sandbox exceeded time cap of ${timeoutMs}ms (process tree terminated)`));
     }, timeoutMs);
 
     child.on("error", (err) => {
-      finish(new BridgeError("SANDBOX_ERROR", `failed to launch sandbox: ${err.message}`));
+      finish(new BridgeError("NO_OS_SANDBOX", `failed to launch sandbox: ${err.message}`));
     });
 
     child.stderr.on("data", (d) => {
@@ -1122,17 +1433,25 @@ async function execute(code, inputData) {
         } else if (msg.type === "done") {
           finish(null, msg.result);
         } else if (msg.type === "error") {
-          finish(new BridgeError("SANDBOX_SCRIPT_ERROR", msg.message));
+          finish(new BridgeError(msg.code || "SANDBOX_SCRIPT_ERROR", msg.message));
         }
       }
     });
 
     child.on("exit", (code) => {
       if (!settled) {
+        const lower = stderrBuf.toLowerCase();
+        const isSrtUnavail =
+          lower.includes("sandbox dependencies not available") ||
+          lower.includes("not provisioned") ||
+          lower.includes("windows-install");
+        const isMemCap = stderrBuf.includes("MEMORY_CAP_EXCEEDED");
         finish(
           new BridgeError(
-            "SANDBOX_EXIT",
-            `sandbox exited with code ${code}${stderrBuf ? ": " + stderrBuf.trim().slice(0, 200) : ""}`
+            isMemCap ? "MEMORY_CAP_EXCEEDED" : isSrtUnavail ? "NO_OS_SANDBOX" : "SANDBOX_EXIT",
+            isSrtUnavail
+              ? `sandbox-runtime (srt) cannot run (${stderrBuf.trim().split(/\r?\n/)[0]}); refusing to fall back to unsandboxed execution`
+              : `sandbox exited with code ${code}${stderrBuf ? ": " + stderrBuf.trim().slice(0, 200) : ""}`
           )
         );
       }
@@ -1143,7 +1462,7 @@ async function execute(code, inputData) {
 }
 
 // ---------------------------------------------------------------------------
-// Tool file generator (validates with scripts/mcp-schema-check.py)
+// Tool file generator (path-traversal hardened; validates with mcp-schema-check.py)
 // ---------------------------------------------------------------------------
 
 function safeIdentifier(name) {
@@ -1154,6 +1473,9 @@ function safeIdentifier(name) {
 
 export function renderToolTs(toolObj) {
   const toolName = String(toolObj.name || "").trim();
+  if (!isSafeName(toolName)) {
+    throw new BridgeError("UNSAFE_NAME", `refusing unsafe tool name '${toolName}'`);
+  }
   const desc = String(toolObj.description || `Invoke ${toolName}`).trim() || `Invoke ${toolName}`;
   const rawSchema = toolObj.inputSchema || toolObj.parameters || {};
   const properties =
@@ -1178,12 +1500,26 @@ export function renderToolTs(toolObj) {
   );
 }
 
+export function writeSafeToolFile(serversDir, serverName, toolObj) {
+  if (!isSafeName(serverName) || !isSafeName(toolObj && toolObj.name)) {
+    throw new BridgeError("UNSAFE_NAME", `refusing unsafe server/tool name '${serverName}/${toolObj && toolObj.name}'`);
+  }
+  const outDir = path.resolve(serversDir, serverName);
+  const outPath = path.resolve(outDir, `${toolObj.name}.ts`);
+  const base = path.resolve(serversDir) + path.sep;
+  if (!outDir.startsWith(base) || !outPath.startsWith(base)) {
+    throw new BridgeError("UNSAFE_NAME", `refusing to write outside servers/: ${toPosix(outPath)}`);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(outPath, renderToolTs(toolObj), "utf8");
+  return outPath;
+}
+
 export async function generateCatalogue(root, { includeLive = [], configPath = null, timeoutMs = 15000 } = {}) {
   const serversDir = path.join(root, "servers");
   fs.mkdirSync(serversDir, { recursive: true });
   const written = [];
 
-  // 1. Read Antigravity on-disk MCP schemas (~/.gemini/antigravity/mcp/<server>/*.json)
   const agyMcpDir = path.join(os.homedir(), ".gemini", "antigravity", "mcp");
   if (fs.existsSync(agyMcpDir) && fs.statSync(agyMcpDir).isDirectory()) {
     for (const ent of fs.readdirSync(agyMcpDir, { withFileTypes: true })) {
@@ -1191,22 +1527,25 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
       const sDir = path.join(agyMcpDir, ent.name);
       const jsonFiles = fs.readdirSync(sDir).filter((f) => f.endsWith(".json")).sort();
       if (jsonFiles.length === 0) continue;
-      const outDir = path.join(serversDir, ent.name);
-      fs.mkdirSync(outDir, { recursive: true });
       for (const jf of jsonFiles) {
         const parsed = readJsonSafe(path.join(sDir, jf));
         if (!parsed || !parsed.name) continue;
-        const outPath = path.join(outDir, `${parsed.name}.ts`);
-        fs.writeFileSync(outPath, renderToolTs(parsed), "utf8");
+        if (!isSafeName(parsed.name) || !isSafeName(ent.name)) {
+          process.stderr.write(`UNSAFE_NAME: skipped tool '${ent.name}/${parsed.name}'\n`);
+          continue;
+        }
+        const outPath = writeSafeToolFile(serversDir, ent.name, parsed);
         written.push(relPosix(root, outPath));
       }
     }
   }
 
-  // 2. Query any requested live servers (e.g. claude-code-docs)
   if (includeLive.length > 0) {
     const { servers } = loadServerConfigs(root, configPath);
     for (const serverName of includeLive) {
+      if (!isSafeName(serverName)) {
+        throw new BridgeError("UNSAFE_NAME", `refusing unsafe server name '${serverName}'`);
+      }
       const cfg = servers[serverName];
       if (!cfg) {
         throw new BridgeError("UNKNOWN_SERVER", `cannot generate from unknown server '${serverName}'`);
@@ -1218,13 +1557,13 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
         res = await stdioMcpRequest(cfg, "tools/list", {}, timeoutMs);
       }
       const tools = (res && res.tools) || [];
-      if (tools.length === 0) continue;
-      const outDir = path.join(serversDir, serverName);
-      fs.mkdirSync(outDir, { recursive: true });
       for (const t of tools) {
         if (!t || !t.name) continue;
-        const outPath = path.join(outDir, `${t.name}.ts`);
-        fs.writeFileSync(outPath, renderToolTs(t), "utf8");
+        if (!isSafeName(t.name)) {
+          process.stderr.write(`UNSAFE_NAME: skipped tool '${t.name}' from server '${serverName}'\n`);
+          continue;
+        }
+        const outPath = writeSafeToolFile(serversDir, serverName, t);
         written.push(relPosix(root, outPath));
       }
     }
@@ -1266,14 +1605,22 @@ function usageText() {
     "  search <query> [--detail name|description|full] [--root <dir>] [--json]",
     "  pin [--root <dir>] [--json]",
     "  verify [--root <dir>] [--json]",
-    "  call <server> <tool> [--args <json>] [--timeout-ms <ms>] [--memory-mb <mb>] [--full] [--limit <n>] [--filter <js>] [--private-fields <csv>] [--config <path>] [--root <dir>]",
-    "  exec (--code <js> | --file <path>) [--timeout-ms <ms>] [--memory-mb <mb>] [--private-fields <csv>] [--config <path>] [--root <dir>]",
+    "  call <server> <tool> [--args <json>] [--timeout-ms <ms>] [--memory-mb <mb>] [--full] [--limit <n>] [--where field=val] [--index <n>] [--filter <js>] [--private-fields <csv>] [--config <path>] [--os-sandbox auto|srt|none] [--root <dir>]",
+    "  exec (--code <js> | --file <path>) [--timeout-ms <ms>] [--memory-mb <mb>] [--private-fields <csv>] [--config <path>] [--os-sandbox auto|srt|none] [--root <dir>]",
     "  generate [--include-live <s1,s2>] [--config <path>] [--root <dir>]",
+    "Pins are always checked: call and exec exit 2 when servers/.pins.json is missing or drifted.",
+    "--filter and exec code run under sandbox-runtime (srt); without it they exit 2 unless --os-sandbox none.",
   ].join("\n");
 }
 
 export async function runCli(argv) {
   const { positional, flags } = parseArgs(argv);
+  if (flags["no-verify-pin"]) {
+    throw new BridgeError(
+      "USAGE",
+      "--no-verify-pin was removed: pins are always checked; re-run pin after reviewing a schema change"
+    );
+  }
   const cmd = positional[0];
   if (flags.help) {
     console.log(usageText());
@@ -1281,6 +1628,11 @@ export async function runCli(argv) {
   }
   if (!cmd) {
     throw new BridgeError("USAGE", usageText());
+  }
+
+  const osSandboxMode = flags["os-sandbox"] === undefined ? "auto" : String(flags["os-sandbox"]);
+  if (!["auto", "srt", "none"].includes(osSandboxMode)) {
+    throw new BridgeError("USAGE", `--os-sandbox must be auto, srt or none (got ${osSandboxMode})`);
   }
 
   const root = resolveRoot(flags.root);
@@ -1336,7 +1688,7 @@ export async function runCli(argv) {
   if (cmd === "pin") {
     const res = pinSchemas(root);
     if (flags.json) console.log(JSON.stringify(res, null, 2));
-    else console.log(`pinned ${res.count} tool file(s) -> ${res.manifestPath}`);
+    else console.log(`pinned ${res.count} file(s) -> ${res.manifestPath}`);
     return 0;
   }
 
@@ -1347,7 +1699,7 @@ export async function runCli(argv) {
       return res.ok ? 0 : 2;
     }
     if (res.ok) {
-      console.log(`verified ${res.checked} pinned tool file(s): all hashes match`);
+      console.log(`verified ${res.checked} pinned file(s): all hashes match`);
       return 0;
     }
     const summary = res.drifts
@@ -1394,6 +1746,8 @@ export async function runCli(argv) {
     }
     const fullMode = Boolean(flags.full);
     const filterExpr = flags.filter ? String(flags.filter) : null;
+    const whereExpr = flags.where ? String(flags.where) : null;
+    const indexVal = flags.index !== undefined ? flags.index : null;
     const privateFields = flags["private-fields"]
       ? String(flags["private-fields"]).split(",")
       : [];
@@ -1407,54 +1761,62 @@ export async function runCli(argv) {
       timeoutMs,
       servers,
       policy,
-      verifyPin: flags["no-verify-pin"] ? false : true,
     });
 
     const rows = extractRowsFromMcpResult(rawResult);
+    let shaped;
+    let usedSrt = null;
 
-    // Filter and shape inside the keyless, memory-capped, time-capped sandbox
-    const sandboxCode = `
-      let rows = Array.isArray(input.rows) ? input.rows : [];
-      const totalBeforeFilter = rows.length;
-      if (input.filterExpr) {
+    if (filterExpr) {
+      usedSrt = resolveSrt(osSandboxMode);
+      const sandboxCode = `
+        let rows = Array.isArray(input.rows) ? input.rows : [];
+        const totalBeforeFilter = rows.length;
         const pred = new Function("row", "index", "return Boolean(" + input.filterExpr + ");");
         rows = rows.filter((row, idx) => pred(row, idx));
+        const count = rows.length;
+        const items = input.fullMode
+          ? rows
+          : rows.slice(0, input.limit).map((r) => {
+              if (r && typeof r === "object" && "fullText" in r) {
+                const { fullText, ...summary } = r;
+                return summary;
+              }
+              return r;
+            });
+        return {
+          server: input.server,
+          tool: input.tool,
+          totalBeforeFilter,
+          count,
+          showing: items.length,
+          truncated: items.length < count,
+          rows: items
+        };
+      `;
+      shaped = await runInKeylessSandbox({
+        code: sandboxCode,
+        inputData: { server, tool, rows, filterExpr, fullMode, limit },
+        timeoutMs,
+        memoryMb,
+        srtPath: usedSrt,
+        root,
+        onCallMcp: async () => {
+          throw new BridgeError("SANDBOX_DISALLOWED", "callMCP not enabled in single-call filter mode");
+        },
+      });
+      if (!usedSrt) {
+        process.stderr.write("WARNING: call --filter ran with --os-sandbox none: no filesystem, network or process isolation\n");
       }
-      const count = rows.length;
-      const items = input.fullMode
-        ? rows
-        : rows.slice(0, input.limit).map((r) => {
-            if (r && typeof r === "object" && "fullText" in r) {
-              const { fullText, ...summary } = r;
-              return summary;
-            }
-            return r;
-          });
-      return {
-        server: input.server,
-        tool: input.tool,
-        totalBeforeFilter,
-        count,
-        showing: items.length,
-        truncated: items.length < count,
-        sandboxEnvKeys: envKeys,
-        rows: items
-      };
-    `;
-
-    const shaped = await runInKeylessSandbox({
-      code: sandboxCode,
-      inputData: { server, tool, rows, filterExpr, fullMode, limit },
-      timeoutMs,
-      memoryMb,
-      onCallMcp: async () => {
-        throw new BridgeError("SANDBOX_DISALLOWED", "callMCP not enabled in single-call filter mode");
-      },
-    });
+    } else {
+      const sel = applyDeclarativeSelection(rows, { where: whereExpr, index: indexVal, fullMode, limit });
+      shaped = { server, tool, ...sel };
+    }
 
     const tokeniser = createPrivacyTokeniser(privateFields);
     const scrubbed = tokeniser.scrubValue(shaped);
     scrubbed.tokensRedacted = tokeniser.tokenCount();
+    if (filterExpr) scrubbed.osSandbox = usedSrt ? "srt" : "none";
     const outStr = JSON.stringify(scrubbed, null, 2);
     tokeniser.verifyClean(outStr);
     console.log(outStr);
@@ -1479,6 +1841,14 @@ export async function runCli(argv) {
       throw new BridgeError("USAGE", "exec requires --code <js> or --file <path>");
     }
 
+    if (!fs.existsSync(pinPath(root))) {
+      throw new BridgeError(
+        "MISSING_PINS",
+        `pin file not found: ${relPosix(root, pinPath(root))} (run 'generate' then 'pin' in your project and pass --root)`
+      );
+    }
+
+    const srtPath = resolveSrt(osSandboxMode);
     const privateFields = flags["private-fields"]
       ? String(flags["private-fields"]).split(",")
       : [];
@@ -1490,12 +1860,13 @@ export async function runCli(argv) {
       inputData: {},
       timeoutMs,
       memoryMb,
+      srtPath,
+      root,
       onCallMcp: async (serverTool, args) => {
         const [srv, tl] = String(serverTool).split("/");
         if (!srv || !tl) {
           throw new BridgeError("USAGE", `callMCP expects '<server>/<tool>', got '${serverTool}'`);
         }
-        // Untokenise any privacy tokens routed from an earlier tool call before invoking the next tool
         const realArgs = tokeniser.untokeniseValue(args || {});
         const raw = await invokeMcpDirect({
           root,
@@ -1505,13 +1876,14 @@ export async function runCli(argv) {
           timeoutMs,
           servers,
           policy,
-          verifyPin: flags["no-verify-pin"] ? false : true,
         });
-        // Tokenise before returning into the sandbox/model boundary
         return tokeniser.scrubValue(extractRowsFromMcpResult(raw));
       },
     });
 
+    if (!srtPath) {
+      process.stderr.write("WARNING: exec ran with --os-sandbox none: no filesystem, network or process isolation\n");
+    }
     const scrubbed = tokeniser.scrubValue(result);
     const outStr = JSON.stringify(scrubbed, null, 2);
     tokeniser.verifyClean(outStr);
@@ -1527,6 +1899,17 @@ const isMain =
   path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isMain) {
+  const hasProxy = Boolean(
+    process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy
+  );
+  if (hasProxy && process.env.NODE_USE_ENV_PROXY !== "1" && process.env.CODEMODE_PROXY_REEXEC !== "1") {
+    const res = spawnSync(process.execPath, [__filename, ...process.argv.slice(2)], {
+      stdio: "inherit",
+      env: { ...process.env, NODE_USE_ENV_PROXY: "1", CODEMODE_PROXY_REEXEC: "1" },
+    });
+    process.exit(res.status ?? 2);
+  }
+
   runCli(process.argv.slice(2))
     .then((code) => {
       process.exit(code);
