@@ -1163,6 +1163,20 @@ function buildKeylessEnv() {
   return safe;
 }
 
+function buildSrtHostEnv() {
+  // srt-win itself needs Windows profile/runtime dirs (e.g. LOCALAPPDATA) to locate
+  // its sandbox metadata; still strips all API keys, tokens, and cloud credentials.
+  const safe = buildKeylessEnv();
+  const extra =
+    process.platform === "win32"
+      ? ["PATH", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "ProgramData", "WINDIR"]
+      : ["PATH", "HOME"];
+  for (const k of extra) {
+    if (process.env[k]) safe[k] = process.env[k];
+  }
+  return safe;
+}
+
 export function validateCaps(timeoutMs, memoryMb) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new BridgeError(
@@ -1204,12 +1218,13 @@ function srtLaunch(srtPath, root, memoryMb, bootstrapSource) {
   const bootFile = path.join(work, "boot.cjs");
   fs.writeFileSync(bootFile, bootstrapSource, "utf8");
 
-  let pkgDir = path.dirname(srtPath);
-  for (let i = 0; i < 6; i++) {
-    if (fs.existsSync(path.join(pkgDir, "package.json"))) break;
-    const parent = path.dirname(pkgDir);
-    if (parent === pkgDir) break;
-    pkgDir = parent;
+  const srtBinDir = path.dirname(srtPath);
+  const srtPkgCandidate = path.join(srtBinDir, "node_modules", "@anthropic-ai", "sandbox-runtime");
+  const allowRead = [work, path.dirname(process.execPath)];
+  if (fs.existsSync(path.join(srtPkgCandidate, "package.json"))) {
+    allowRead.push(srtPkgCandidate);
+  } else if (fs.existsSync(path.join(srtBinDir, "package.json"))) {
+    allowRead.push(srtBinDir);
   }
 
   const home = os.homedir();
@@ -1223,7 +1238,7 @@ function srtLaunch(srtPath, root, memoryMb, bootstrapSource) {
         path.join(home, ".aws"),
         path.join(home, ".gnupg"),
       ],
-      allowRead: [work, pkgDir, path.dirname(process.execPath)],
+      allowRead,
       allowWrite: [work],
       denyWrite: [path.join(home, ".ssh"), path.join(home, ".aws")],
     },
@@ -1359,8 +1374,9 @@ async function execute(code, inputData) {
   return new Promise((resolve, reject) => {
     const child = spawn(launch.cmd, launch.args, {
       stdio: ["pipe", "pipe", "pipe"],
+      cwd: launch.work || undefined,
       detached: process.platform !== "win32",
-      env: srtPath ? { ...buildKeylessEnv(), PATH: process.env.PATH || "" } : buildKeylessEnv(),
+      env: srtPath ? buildSrtHostEnv() : buildKeylessEnv(),
     });
 
     let buf = "";
