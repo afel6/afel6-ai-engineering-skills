@@ -1,0 +1,1 @@
+{"timestamp": "2026-12-10T21:01:56.789062Z", "hook_id": "pre-tool-guard", "tool_name": "Bash", "decision": "denied", "rule": "bad-payload", "reason": "hook_event_name is missing or not a string, so the pre-tool guard blocked the call"}

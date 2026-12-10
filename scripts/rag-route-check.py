@@ -420,6 +420,12 @@ def print_text(findings, scanned, unreadable):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Validate a RAG routing decision record against the rag-patterns skill."
     )
@@ -487,4 +493,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

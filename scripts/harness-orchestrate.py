@@ -140,8 +140,18 @@ def validate(record):
         if not isinstance(attempts, list) or not attempts:
             _fail(findings, "ORC-01", sid, "no attempts recorded — a sprint with no evaluator verdict is not a handoff")
             continue
-        # ORC-02: the three-attempt cap.
-        if len(attempts) > MAX_ATTEMPTS:
+        # ORC-02: the three-attempt cap (per issue when attempts carry 'issue', else per sprint).
+        issue_counts = {}
+        has_issues = any(isinstance(a, dict) and a.get("issue") for a in attempts)
+        if has_issues:
+            for a in attempts:
+                if isinstance(a, dict):
+                    ik = str(a.get("issue") or "(default)")
+                    issue_counts[ik] = issue_counts.get(ik, 0) + 1
+            for ik, cnt in issue_counts.items():
+                if cnt > MAX_ATTEMPTS:
+                    _fail(findings, "ORC-02", sid, "issue %r has %d attempts, past the three-attempt cap — the fourth attempt is a violation, not a fix" % (ik, cnt))
+        elif len(attempts) > MAX_ATTEMPTS:
             _fail(findings, "ORC-02", sid, "%d attempts recorded, past the three-attempt cap — the fourth attempt is a violation, not a fix" % len(attempts))
         # ORC-04: ceiling check before the sprint starts, reserving
         # the next call's maximum possible cost.
@@ -174,6 +184,11 @@ def validate(record):
             # The spend after the attempt must still fit the ceiling.
             if _is_number(ceiling) and spent > ceiling:
                 _fail(findings, "ORC-04", sid, "spend reached %.2f after attempt %d, past the ceiling of %.2f" % (spent, index, ceiling))
+        # ORC-05: a sprint marked passed must have at least one passing attempt.
+        if sprint.get("status") == "passed" and not any(
+            isinstance(a, dict) and a.get("verdict") == "pass" for a in attempts
+        ):
+            _fail(findings, "ORC-05", sid, "sprint status is 'passed' but no attempt has verdict 'pass' — a sprint with only failed attempts cannot pass")
         # ORC-03: three failures end in a blocked handoff.
         if failed_attempts >= MAX_ATTEMPTS:
             if sprint.get("status") != "blocked":
@@ -191,6 +206,12 @@ def validate(record):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Validate a three-agent handoff record: attempt cap, blocked handoff, spending ceiling.")
     parser.add_argument("record", help="path to the run record JSON file")
@@ -223,4 +244,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

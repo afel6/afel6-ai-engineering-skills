@@ -223,7 +223,12 @@ CALL_PATTERNS = (
     re.compile(r"\bHTTPS?Connection\s*\("),
     re.compile(r"\baiohttp\b"),
     re.compile(r"\bopenai\s*\.\s*(ChatCompletion|Completion|Embedding|Audio|images|chat)\b"),
+    re.compile(r"\b(?:Async)?OpenAI\s*\("),
+    re.compile(r"\b\w+\s*\.\s*(?:chat\.completions|responses|embeddings)\s*\.\s*create\s*\("),
     re.compile(r"\banthropic\s*\.\s*(messages|completions)\b"),
+    re.compile(r"\b(?:Async)?Anthropic\s*\("),
+    re.compile(r"\b\w+\s*\.\s*messages\s*\.\s*create\s*\("),
+    re.compile(r"\b(?:ChatOpenAI|ChatAnthropic|OpenAIEmbeddings|ChatGoogleGenerativeAI)\s*\("),
     re.compile(r"\bfetch\s*\("),
     re.compile(r"\baxios\s*\.\s*(get|post|put|delete|patch|request)\s*\("),
     re.compile(r"\baxios\s*\("),
@@ -271,17 +276,30 @@ def _test_references_opt_in(node):
     return False
 
 
+def _is_inverted_opt_in(node):
+    """True when an if condition negates an opt-in flag (e.g. `if not USE_HOSTED:` or `if USE_HOSTED == False:`)."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _test_references_opt_in(node.operand)
+    if isinstance(node, ast.Compare) and _test_references_opt_in(node.left):
+        for op, comp in zip(node.ops, node.comparators):
+            if isinstance(op, (ast.Eq, ast.Is)) and isinstance(comp, ast.Constant):
+                if comp.value in (False, 0, "", "0", "false", "False", "no", "off", None):
+                    return True
+            if isinstance(op, (ast.NotEq, ast.IsNot)) and isinstance(comp, ast.Constant):
+                if comp.value in (True, 1, "1", "true", "True", "yes", "on"):
+                    return True
+    return False
+
+
 def guarded_lines_for_python(text):
     """Line numbers covered by an opt-in-guarded if body, or None.
 
     Parses the file and returns the set of lines that sit inside the
     body of an if whose condition names an opt-in flag — the body only,
-    not the else branch, which runs when the flag is off. Returns None
-    when the file cannot be parsed, so the caller can fall back to the
-    file-text check. What this does not recognise: a guard by early
-    return (if not FLAG: return, then the call below it) — the call is
-    not lexically inside an if, so it is reported unguarded. Restructure
-    it as a wrapping if, or waive it in writing.
+    not the else branch, which runs when the flag is off. An inverted
+    guard (if not FLAG:) is unguarded in its body (only its else branch
+    runs when the flag is on). Returns None when the file cannot be
+    parsed, so the caller can fall back to the file-text check.
     """
     try:
         tree = ast.parse(text)
@@ -290,8 +308,12 @@ def guarded_lines_for_python(text):
     guarded = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.If) and _test_references_opt_in(node.test):
-            for stmt in node.body:
-                guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
+            if _is_inverted_opt_in(node.test):
+                for stmt in node.orelse:
+                    guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
+            else:
+                for stmt in node.body:
+                    guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
     return guarded
 
 
@@ -1263,6 +1285,12 @@ def scan(root, allow_hosts):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Check what leaves the machine: list outbound call sites and flag hosted-model calls."
     )
@@ -1332,4 +1360,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

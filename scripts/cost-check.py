@@ -127,7 +127,7 @@ SELF_TEST = {
     "cache_calls": 0.8,      # ...on 80 percent of calls
     "cache_read_multiplier": 0.1,    # a cache read costs 0.1x the input price
     "cache_write_multiplier": 1.25,  # a cache write costs 1.25x the input price
-    "routing_share": 0.30,   # 30 percent of output moves to a free local model
+    "routing_share": 0.30,   # 30 percent of calls move to a free local model
     "filter_cut": 0.25,      # filtering cuts input tokens by a quarter
     "expected": {"baseline": 3500.0, "after_cache": 2830.0,
                  "after_routing": 1981.0, "after_filtering": 1748.25},
@@ -304,8 +304,9 @@ def cache_economics(rows, prices, free_models):
 
 
 def close_enough(expected, stated):
-    # A recomputation past the float range is inf: no stated cost matches it.
-    return math.isfinite(expected) and abs(expected - stated) <= max(0.01, abs(expected) * 0.001)
+    # Relative tolerance (0.5%) with a tiny float-rounding floor so sub-cent
+    # rows cannot be under-reported by 40% and still pass.
+    return math.isfinite(expected) and abs(expected - stated) <= max(1e-6, abs(expected) * 0.005)
 
 
 def check_rows(rows, source, prices, free_models, verbose):
@@ -728,6 +729,12 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Verify cost arithmetic: recompute logged costs from tokens and prices."
     )
@@ -864,6 +871,15 @@ def main(argv=None):
     # 1.25x premium — and it is a warning here, because a single log
     # makes no saving claim to fail.
     if totals is not None and not (args.before and args.after):
+        if totals["cached_tokens"] > 0 and totals["cache_write_tokens"] == 0 \
+                and prices.get("cache_write_per_1k", 0.0) > prices["input_per_1k"]:
+            findings.append({
+                "id": "COST-06", "severity": "WARN",
+                "file": sources[0] if sources else ".", "line": 0,
+                "message": f"cached reads present ({totals['cached_tokens']:.0f} tokens) but no cache-write tokens recorded — the write premium ({prices.get('cache_write_per_1k', 0.0)} per 1k, above the plain input rate {prices['input_per_1k']}) is unaccounted for",
+                "evidence": f"cache_write_tokens is 0 across {totals['rows']} rows",
+                "remediation": "log cache_write_tokens per invocation or set cache_write_per_1k to the input rate if writes are free",
+            })
         if totals["cache_write_cost"] > totals["cache_read_saving"] + 1e-9:
             findings.append({
                 "id": "COST-06", "severity": "WARN",
@@ -962,4 +978,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

@@ -604,9 +604,9 @@ def self_test():
     with tempfile.TemporaryDirectory() as root:
         safe_path = os.path.join(root, "0001_safe.sql")
         unsafe_path = os.path.join(root, "0002_unsafe.sql")
-        with open(safe_path, "w") as f:
+        with open(safe_path, "w", encoding="utf-8") as f:
             f.write(safe)
-        with open(unsafe_path, "w") as f:
+        with open(unsafe_path, "w", encoding="utf-8") as f:
             f.write(unsafe)
         safe_found, _, _ = scan_file(safe_path, "0001_safe.sql")
         unsafe_found, _, _ = scan_file(unsafe_path, "0002_unsafe.sql")
@@ -633,6 +633,12 @@ def self_test():
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Scan SQL migration files against the unsafe patterns in the database-design skill."
     )
@@ -789,4 +795,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

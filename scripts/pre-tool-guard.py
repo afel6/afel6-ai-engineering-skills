@@ -745,6 +745,12 @@ def log_event(payload, result):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(description="PreToolUse / BeforeTool guard: block destructive "
                                                  "tool calls before they run.")
     parser.add_argument("--allow-hosts", default="",

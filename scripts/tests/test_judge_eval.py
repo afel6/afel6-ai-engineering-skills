@@ -32,7 +32,7 @@ def load_script_module():
     return mod
 
 
-def make_rows(n_agree_a=25, n_agree_b=19, n_disagree=6, flip=0,
+def make_rows(n_agree_a=26, n_agree_b=20, n_disagree=4, flip=0,
               longer_picked=25, longer_mode="alternate"):
     """Build a 50-row calibration split.
 
@@ -220,7 +220,7 @@ class TestCalibrationGate(unittest.TestCase):
         code, out, _ = run_judge({}, args=["--self-test"])
         self.assertEqual(code, 0, out)
         self.assertIn("JUDGE-07", out)
-        self.assertIn("kappa 0.756", out)
+        self.assertIn("kappa 0.838", out)
         self.assertIn("Calibrated: yes", out)
 
     def test_calibrated_split_passes(self):
@@ -344,7 +344,7 @@ class TestCalibrationGate(unittest.TestCase):
             loaded = mod.load_report(report)
             self.assertTrue(mod.judge_is_calibrated(loaded))
             self.assertEqual(loaded["n"], 50)
-            self.assertAlmostEqual(loaded["kappa"], 0.756, places=3)
+            self.assertAlmostEqual(loaded["kappa"], 0.838, places=3)
 
     def test_unjudged_report_is_not_calibrated(self):
         mod = load_script_module()

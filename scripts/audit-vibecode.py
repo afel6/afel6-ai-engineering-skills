@@ -139,7 +139,16 @@ TOKEN_WORDS = r"token|auth|session|jwt|access|refresh|secret|password|passwd|otp
 # NEXT_PUBLIC_ / VITE_ prefix. A Firebase web API key is a public client
 # identifier (restricted by API rules, not by secrecy); a *_PUBLIC_KEY is
 # a cryptographic public key, which is meant to be public.
-PUBLIC_KEY_NAMES = {"FIREBASE_API_KEY"}
+PUBLIC_KEY_NAMES = {
+    "FIREBASE_API_KEY",
+    "STRIPE_PUBLISHABLE_KEY",
+    "SUPABASE_ANON_KEY",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "POSTHOG_KEY",
+    "ALGOLIA_SEARCH_KEY",
+    "MAPBOX_ACCESS_TOKEN",
+    "SENTRY_DSN",
+}
 
 CHECKS = {
     "VIB-01": ("FAIL", "auth token in localStorage / sessionStorage"),
@@ -568,8 +577,8 @@ def check_vib03(path, text):
     """
     findings = []
     lines = text.splitlines()
-    # $queryRawUnsafe with ${...} interpolation: genuinely unsafe.
-    for m in re.finditer(r"\$queryRawUnsafe\s*`[^`]*\$\{", text, re.DOTALL):
+    # $queryRawUnsafe with ${...} interpolation (both tagged template and call form): genuinely unsafe.
+    for m in re.finditer(r"\$queryRawUnsafe\s*\(?\s*`[^`]*\$\{", text, re.DOTALL):
         line_no = text.count("\n", 0, m.start()) + 1
         if ignored(lines[line_no - 1], "VIB-03"):
             continue
@@ -590,10 +599,13 @@ def check_vib03(path, text):
     # several lines is read as one statement with the line it starts
     # on.
     if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
-        sql_in_string = re.compile(r"""['"`][^'"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b""", re.IGNORECASE)
+        sql_in_string = re.compile(
+            r"""['"`][^'"`]*(?:\bSELECT\b[^'"`]*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[A-Za-z_"][A-Za-z0-9_".]*\s+SET\b|\bDELETE\s+FROM\b)""",
+            re.IGNORECASE,
+        )
         for stmt in normalize_js_statements(text):
-            if "$queryRaw" in stmt.text:
-                continue  # the tagged template parameterises; $queryRawUnsafe is handled above
+            if "$queryRaw" in stmt.text and "$queryRawUnsafe" not in stmt.text:
+                continue  # the tagged template parameterises; $queryRawUnsafe is unsafe and handled above/below
             if not sql_in_string.search(stmt.text):
                 continue
             code = strip_js_strings(stmt.text)
@@ -1005,7 +1017,7 @@ def artifact_checks(root, traversal_errors):
                     text = read_text(fpath)
                     if text and "sourceMappingURL=data:" in text:
                         findings["VIB-07"].append((0, "inline source map shipped in build output — do not ship source maps to production", redact_evidence(fpath)))
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d == ".git"]
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d in OUTPUT_DIRS or d == ".git"]
     if map_count > 5:
         findings["VIB-07"].append((0, f"...and {map_count - 5} more .map files", ""))
     return findings
@@ -1121,6 +1133,12 @@ def apply_waivers(found, waivers):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Audit a codebase against the greppable checks in the vibecode-security skill."
     )
@@ -1265,4 +1283,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

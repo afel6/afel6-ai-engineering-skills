@@ -303,6 +303,20 @@ def validate(data):
                         add("LGC-07", field,
                             f"two-tenant test step {step_id} has no expected and observed result",
                             "record the expected result before the run and the observed result after it")
+                    elif expected == "refused" and not any(
+                        w in step["expected"].lower()
+                        for w in ("refus", "deni", "deny", "403", "404", "401", "forbid", "block", "reject")
+                    ):
+                        add("LGC-07", f"{field}.expected",
+                            f"two-tenant test step {step_id} must expect refusal, not {step['expected']!r}",
+                            "set expected to a refusal outcome (e.g. 'refused' or '403 denied') and verify the storage rules deny cross-tenant access")
+                    elif expected == "unchanged" and not any(
+                        w in step["expected"].lower()
+                        for w in ("unchang", "intact", "same", "identical", "match")
+                    ):
+                        add("LGC-07", f"{field}.expected",
+                            f"two-tenant test step {step_id} must expect unchanged data, not {step['expected']!r}",
+                            "verify the original tenant record is unchanged after the denied write")
                     elif step["observed"] != step["expected"]:
                         add("LGC-07", f"{field}.observed",
                             f"two-tenant test step {step_id} observed {step['observed']!r}, expected {step['expected']!r}",
@@ -346,6 +360,12 @@ def validate(data):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Validate a launch-gate.json record against the launch-security-checklist skill."
     )
@@ -407,4 +427,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)
