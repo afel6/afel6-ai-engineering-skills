@@ -1,5 +1,0 @@
-name: "harness2"
-title: "Harness2 Self-Grading Improvement Loop"
-description: "Use when running a Harness2 self-grading improvement loop: freeze the scoring set first, let a small editor propose deterministic patches in reversible staging, score each candidate, and keep only the winner (parallel or sequential Propose-Probe-Compose). Not for choosing post-training rungs (prompt-compilation-and-post-training) or live state mutations (deterministic-agent-harness)."
-category: "Work and knowledge"
-include_in_prompt: true

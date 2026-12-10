@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
-"""Validate a Harness2 self-grading improvement loop run record.
+"""Validate a recursive self-grading harness improvement loop run record.
 
-Checks (H2-01 through H2-06):
-    H2-01  Scoring set frozen before round 1 with 64-hex SHA-256 and disjoint
-           edit_ids, select_ids, and holdout_ids (select_ids non-empty).
-    H2-02  Every candidate patch targets an allowlisted path on editable_surface
-           with no path escape ('..', leading '/', drive prefix) and no reserved
-           runner file (read_doc.py, pack.py, unpack.py).
-    H2-03  Every round stages edits in a staging_dir distinct from
-           live_harness_dir with a 64-hex base_snapshot_sha256; every candidate
-           records a 64-hex staged_sha256, reversible=true, and
-           restored_to_base=true when not promoted.
-    H2-04  Every candidate is scored on every item in select_ids; at most one
-           candidate per round is promoted, and only when score strictly exceeds
-           base_score + min_margin; ties and regressions keep the incumbent.
-    H2-05  No candidate patch or experience note contains grader-verdict leakage
-           markers (RUBRICS.json, reference_answer.txt, grader_verdict,
-           ground_truth_score); spent must not exceed budget_ceiling (WARN if
-           budget_ceiling is omitted).
-    H2-06  When final_eval is present, holdout_read_during_search must be false,
-           item_count must equal len(holdout_ids), and baseline_score and
-           winner_score must be numeric.
+Checks (RIL-01 through RIL-06):
+    RIL-01  Scoring set frozen before round 1 with 64-hex SHA-256 and disjoint
+            edit_ids, select_ids, and holdout_ids (select_ids non-empty).
+    RIL-02  Every candidate patch targets an allowlisted path on editable_surface
+            with no path escape ('..', leading '/', drive prefix) and no reserved
+            runner file (read_doc.py, pack.py, unpack.py).
+    RIL-03  Every round stages edits in a staging_dir distinct from
+            live_harness_dir with a 64-hex base_snapshot_sha256; every candidate
+            records a 64-hex staged_sha256, reversible=true, and
+            restored_to_base=true when not promoted.
+    RIL-04  Every candidate is scored on every item in select_ids; at most one
+            candidate per round is promoted, and only when score strictly exceeds
+            base_score + min_margin; ties and regressions keep the incumbent.
+    RIL-05  No candidate patch or experience note contains grader-verdict leakage
+            markers (RUBRICS.json, reference_answer.txt, grader_verdict,
+            ground_truth_score); spent must not exceed budget_ceiling (WARN if
+            budget_ceiling is omitted).
+    RIL-06  When final_eval is present, holdout_read_during_search must be false,
+            item_count must equal len(holdout_ids), and baseline_score and
+            winner_score must be numeric.
 
 Usage:
-    python harness2-check.py path/to/run.json
-    python harness2-check.py path/to/run_dir --strict --json
-    python harness2-check.py --self-test
+    python recursive-improvement-check.py path/to/run.json
+    python recursive-improvement-check.py path/to/run_dir --strict --json
+    python recursive-improvement-check.py --self-test
 
 Exit codes:
     0  No failing checks (and no warnings under --strict).
@@ -109,12 +109,12 @@ def _add(
 
 
 def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
-    """Validate a parsed Harness2 run record dict. Returns shared-format findings."""
+    """Validate a parsed recursive improvement loop run record dict. Returns shared-format findings."""
     findings: list[dict[str, Any]] = []
     if not isinstance(record, dict):
         _add(
             findings,
-            "H2-01",
+            "RIL-01",
             "FAIL",
             rel_file,
             "run record root must be a JSON object",
@@ -123,14 +123,14 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
         )
         return findings
 
-    # --- H2-01: Frozen disjoint scoring set ---
+    # --- RIL-01: Frozen disjoint scoring set ---
     ss = record.get("scoring_set")
     select_ids: list[str] = []
     holdout_ids: list[str] = []
     if not isinstance(ss, dict):
         _add(
             findings,
-            "H2-01",
+            "RIL-01",
             "FAIL",
             rel_file,
             "scoring_set is missing or not an object",
@@ -141,7 +141,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
         if not isinstance(ss.get("path"), str) or not ss["path"].strip():
             _add(
                 findings,
-                "H2-01",
+                "RIL-01",
                 "FAIL",
                 rel_file,
                 "scoring_set.path is missing or empty",
@@ -151,7 +151,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
         if not _is_hex64(ss.get("sha256")):
             _add(
                 findings,
-                "H2-01",
+                "RIL-01",
                 "FAIL",
                 rel_file,
                 "scoring_set.sha256 must be a 64-character hex SHA-256 digest",
@@ -161,7 +161,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
         if ss.get("frozen_before_round_1") is not True:
             _add(
                 findings,
-                "H2-01",
+                "RIL-01",
                 "FAIL",
                 rel_file,
                 "scoring_set.frozen_before_round_1 must be true",
@@ -174,7 +174,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
                 _add(
                     findings,
-                    "H2-01",
+                    "RIL-01",
                     "FAIL",
                     rel_file,
                     f"scoring_set.{key} must be a list of non-empty item IDs",
@@ -189,7 +189,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
         if not select_ids:
             _add(
                 findings,
-                "H2-01",
+                "RIL-01",
                 "FAIL",
                 rel_file,
                 "scoring_set.select_ids must be non-empty",
@@ -201,7 +201,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if overlap:
                 _add(
                     findings,
-                    "H2-01",
+                    "RIL-01",
                     "FAIL",
                     rel_file,
                     f"scoring_set.{a} and {b} overlap ({len(overlap)} shared ID(s))",
@@ -215,7 +215,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
     if not isinstance(raw_surface, list) or not raw_surface:
         _add(
             findings,
-            "H2-02",
+            "RIL-02",
             "FAIL",
             rel_file,
             "editable_surface must be a non-empty list of allowed relative paths",
@@ -228,7 +228,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if norm is None:
                 _add(
                     findings,
-                    "H2-02",
+                    "RIL-02",
                     "FAIL",
                     rel_file,
                     f"editable_surface contains an invalid or escaping path: {item!r}",
@@ -243,7 +243,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
     if live_dir is None:
         _add(
             findings,
-            "H2-03",
+            "RIL-03",
             "FAIL",
             rel_file,
             "live_harness_dir must be a clean relative path",
@@ -251,13 +251,13 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             "Record the live_harness_dir so staging isolation can be verified.",
         )
 
-    # --- Budget ceiling (H2-05) ---
+    # --- Budget ceiling (RIL-05) ---
     ceiling = record.get("budget_ceiling")
     spent = record.get("spent")
     if ceiling is None:
         _add(
             findings,
-            "H2-05",
+            "RIL-05",
             "WARN",
             rel_file,
             "budget_ceiling is not set on the run record",
@@ -267,7 +267,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
     elif not _is_number(ceiling) or ceiling <= 0:
         _add(
             findings,
-            "H2-05",
+            "RIL-05",
             "FAIL",
             rel_file,
             "budget_ceiling must be a positive number",
@@ -277,7 +277,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
     elif not _is_number(spent) or spent < 0:
         _add(
             findings,
-            "H2-05",
+            "RIL-05",
             "FAIL",
             rel_file,
             "spent must be a non-negative number when budget_ceiling is set",
@@ -287,7 +287,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
     elif spent > ceiling:
         _add(
             findings,
-            "H2-05",
+            "RIL-05",
             "FAIL",
             rel_file,
             f"spent ({spent}) exceeds budget_ceiling ({ceiling})",
@@ -295,12 +295,12 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             "Stop the loop before a round that would exceed budget_ceiling.",
         )
 
-    # --- Rounds: H2-02, H2-03, H2-04, H2-05 ---
+    # --- Rounds: RIL-02, RIL-03, RIL-04, RIL-05 ---
     rounds = record.get("rounds")
     if not isinstance(rounds, list) or not rounds:
         _add(
             findings,
-            "H2-04",
+            "RIL-04",
             "FAIL",
             rel_file,
             "rounds must be a non-empty list",
@@ -312,7 +312,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not isinstance(rnd, dict):
                 _add(
                     findings,
-                    "H2-04",
+                    "RIL-04",
                     "FAIL",
                     rel_file,
                     f"rounds[{r_idx - 1}] must be an object",
@@ -322,12 +322,12 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 continue
             r_label = f"round {rnd.get('round', r_idx)}"
 
-            # H2-03: reversible staging
+            # RIL-03: reversible staging
             stage_dir = _norm_posix(rnd.get("staging_dir", "")) if isinstance(rnd.get("staging_dir"), str) else None
             if stage_dir is None:
                 _add(
                     findings,
-                    "H2-03",
+                    "RIL-03",
                     "FAIL",
                     rel_file,
                     f"{r_label}: staging_dir is missing or unsafe",
@@ -337,7 +337,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             elif live_dir is not None and stage_dir == live_dir:
                 _add(
                     findings,
-                    "H2-03",
+                    "RIL-03",
                     "FAIL",
                     rel_file,
                     f"{r_label}: staging_dir equals live_harness_dir (in-place mutation)",
@@ -347,7 +347,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not _is_hex64(rnd.get("base_snapshot_sha256")):
                 _add(
                     findings,
-                    "H2-03",
+                    "RIL-03",
                     "FAIL",
                     rel_file,
                     f"{r_label}: base_snapshot_sha256 must be a 64-character hex digest",
@@ -359,7 +359,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not _is_number(base_score):
                 _add(
                     findings,
-                    "H2-04",
+                    "RIL-04",
                     "FAIL",
                     rel_file,
                     f"{r_label}: base_score must be a number",
@@ -370,7 +370,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not _is_number(min_margin) or min_margin < 0:
                 _add(
                     findings,
-                    "H2-04",
+                    "RIL-04",
                     "FAIL",
                     rel_file,
                     f"{r_label}: min_margin must be a non-negative number",
@@ -383,7 +383,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not isinstance(candidates, list) or not candidates:
                 _add(
                     findings,
-                    "H2-04",
+                    "RIL-04",
                     "FAIL",
                     rel_file,
                     f"{r_label}: candidates must be a non-empty list",
@@ -397,7 +397,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 if not isinstance(cand, dict):
                     _add(
                         findings,
-                        "H2-04",
+                        "RIL-04",
                         "FAIL",
                         rel_file,
                         f"{r_label}: candidates[{c_idx}] must be an object",
@@ -407,12 +407,12 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     continue
                 cid_label = str(cand.get("id", f"cand-{c_idx}"))
 
-                # H2-02: deterministic patches on editable_surface
+                # RIL-02: deterministic patches on editable_surface
                 patches = cand.get("patches")
                 if not isinstance(patches, list) or not patches:
                     _add(
                         findings,
-                        "H2-02",
+                        "RIL-02",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': patches must be a non-empty list",
@@ -424,7 +424,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                         if not isinstance(patch, dict):
                             _add(
                                 findings,
-                                "H2-02",
+                                "RIL-02",
                                 "FAIL",
                                 rel_file,
                                 f"{r_label} candidate '{cid_label}': patches[{p_idx}] must be an object",
@@ -437,7 +437,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                         if p_norm is None:
                             _add(
                                 findings,
-                                "H2-02",
+                                "RIL-02",
                                 "FAIL",
                                 rel_file,
                                 f"{r_label} candidate '{cid_label}': unsafe or escaping patch path {p_raw!r}",
@@ -448,7 +448,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                             if PurePosixPath(p_norm).name in RESERVED_FILES:
                                 _add(
                                     findings,
-                                    "H2-02",
+                                    "RIL-02",
                                     "FAIL",
                                     rel_file,
                                     f"{r_label} candidate '{cid_label}': patch targets reserved runner file '{p_norm}'",
@@ -458,20 +458,20 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                             elif allowed_surface and p_norm not in allowed_surface:
                                 _add(
                                     findings,
-                                    "H2-02",
+                                    "RIL-02",
                                     "FAIL",
                                     rel_file,
                                     f"{r_label} candidate '{cid_label}': patch path '{p_norm}' is outside editable_surface",
                                     p_norm,
                                     "Restrict candidate edits strictly to paths declared in editable_surface.",
                                 )
-                        # H2-05: leak markers in patch payload
+                        # RIL-05: leak markers in patch payload
                         patch_blob = json.dumps(patch, ensure_ascii=False).lower()
                         for marker in LEAK_MARKERS:
                             if marker in patch_blob:
                                 _add(
                                     findings,
-                                    "H2-05",
+                                    "RIL-05",
                                     "FAIL",
                                     rel_file,
                                     f"{r_label} candidate '{cid_label}': patch references grader-leak marker '{marker}'",
@@ -479,11 +479,11 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                                     "Keep grader verdicts, rubrics, and reference answers out of candidate patches.",
                                 )
 
-                # H2-03: candidate staging hash & reversibility
+                # RIL-03: candidate staging hash & reversibility
                 if not _is_hex64(cand.get("staged_sha256")):
                     _add(
                         findings,
-                        "H2-03",
+                        "RIL-03",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': staged_sha256 must be a 64-character hex digest",
@@ -493,7 +493,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 if cand.get("reversible") is not True:
                     _add(
                         findings,
-                        "H2-03",
+                        "RIL-03",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': reversible must be true",
@@ -505,7 +505,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 if not isinstance(promoted, bool):
                     _add(
                         findings,
-                        "H2-04",
+                        "RIL-04",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': promoted must be a boolean",
@@ -516,7 +516,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 if not promoted and cand.get("restored_to_base") is not True:
                     _add(
                         findings,
-                        "H2-03",
+                        "RIL-03",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': rejected candidate must set restored_to_base=true",
@@ -524,14 +524,14 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                         "Revert rejected candidate staging back to base_snapshot_sha256 and record restored_to_base=true.",
                     )
 
-                # H2-04: scoring and winner-only promotion
+                # RIL-04: scoring and winner-only promotion
                 scored_count = cand.get("scored_count")
                 if isinstance(scored_count, bool) or not isinstance(scored_count, int) or (
                     select_ids and scored_count != len(select_ids)
                 ):
                     _add(
                         findings,
-                        "H2-04",
+                        "RIL-04",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': scored_count ({scored_count}) != len(select_ids) ({len(select_ids)})",
@@ -542,7 +542,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 if not _is_number(score):
                     _add(
                         findings,
-                        "H2-04",
+                        "RIL-04",
                         "FAIL",
                         rel_file,
                         f"{r_label} candidate '{cid_label}': score must be numeric",
@@ -554,7 +554,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     if _is_number(base_score) and not (score > base_score + min_margin):
                         _add(
                             findings,
-                            "H2-04",
+                            "RIL-04",
                             "FAIL",
                             rel_file,
                             f"{r_label} candidate '{cid_label}': promoted with score {score} <= base_score + min_margin ({base_score + min_margin})",
@@ -565,7 +565,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if len(promoted_ids) > 1:
                 _add(
                     findings,
-                    "H2-04",
+                    "RIL-04",
                     "FAIL",
                     rel_file,
                     f"{r_label}: {len(promoted_ids)} candidates promoted (at most 1 allowed)",
@@ -575,7 +575,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if not promoted_ids and rnd.get("kept_base") is not True:
                 _add(
                     findings,
-                    "H2-04",
+                    "RIL-04",
                     "FAIL",
                     rel_file,
                     f"{r_label}: no candidate promoted but kept_base is not true",
@@ -583,7 +583,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     "When no candidate beats the incumbent, set kept_base=true.",
                 )
 
-            # H2-05: experience note leak check
+            # RIL-05: experience note leak check
             exp = rnd.get("experience")
             if exp is not None:
                 exp_blob = json.dumps(exp, ensure_ascii=False).lower()
@@ -591,7 +591,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     if marker in exp_blob:
                         _add(
                             findings,
-                            "H2-05",
+                            "RIL-05",
                             "FAIL",
                             rel_file,
                             f"{r_label}: experience note references grader-leak marker '{marker}'",
@@ -599,13 +599,13 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                             "Write lessons from behavioural contrasts only, never from grader verdicts or rubrics.",
                         )
 
-    # --- H2-06: Holdout evaluation untouched during search ---
+    # --- RIL-06: Holdout evaluation untouched during search ---
     final_eval = record.get("final_eval")
     if final_eval is not None:
         if not isinstance(final_eval, dict):
             _add(
                 findings,
-                "H2-06",
+                "RIL-06",
                 "FAIL",
                 rel_file,
                 "final_eval must be a JSON object",
@@ -616,7 +616,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if final_eval.get("holdout_read_during_search") is not False:
                 _add(
                     findings,
-                    "H2-06",
+                    "RIL-06",
                     "FAIL",
                     rel_file,
                     "final_eval.holdout_read_during_search must be false",
@@ -627,7 +627,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             if isinstance(ic, bool) or not isinstance(ic, int) or (holdout_ids and ic != len(holdout_ids)):
                 _add(
                     findings,
-                    "H2-06",
+                    "RIL-06",
                     "FAIL",
                     rel_file,
                     f"final_eval.item_count ({ic}) != len(holdout_ids) ({len(holdout_ids)})",
@@ -638,7 +638,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 if not _is_number(final_eval.get(key)):
                     _add(
                         findings,
-                        "H2-06",
+                        "RIL-06",
                         "FAIL",
                         rel_file,
                         f"final_eval.{key} must be numeric",
@@ -718,31 +718,31 @@ def _self_test() -> int:
         },
     }
     bad = json.loads(json.dumps(good))
-    bad["scoring_set"]["select_ids"] = ["e1", "s2"]  # overlaps edit_ids -> H2-01
-    bad["rounds"][0]["staging_dir"] = "harness/live"  # equals live_harness_dir -> H2-03
-    bad["rounds"][0]["candidates"][0]["patches"][0]["path"] = "../escape.py"  # H2-02
-    bad["rounds"][0]["candidates"][0]["score"] = 0.5  # tie promoted -> H2-04
-    bad["rounds"][0]["experience"]["lesson"] = "read RUBRICS.json"  # H2-05
-    bad["final_eval"]["holdout_read_during_search"] = True  # H2-06
+    bad["scoring_set"]["select_ids"] = ["e1", "s2"]  # overlaps edit_ids -> RIL-01
+    bad["rounds"][0]["staging_dir"] = "harness/live"  # equals live_harness_dir -> RIL-03
+    bad["rounds"][0]["candidates"][0]["patches"][0]["path"] = "../escape.py"  # RIL-02
+    bad["rounds"][0]["candidates"][0]["score"] = 0.5  # tie promoted -> RIL-04
+    bad["rounds"][0]["experience"]["lesson"] = "read RUBRICS.json"  # RIL-05
+    bad["final_eval"]["holdout_read_during_search"] = True  # RIL-06
 
     good_findings = validate_record(good, "self-test-good.json")
     bad_findings = validate_record(bad, "self-test-bad.json")
     bad_ids = {f["id"] for f in bad_findings}
-    expected_bad = {"H2-01", "H2-02", "H2-03", "H2-04", "H2-05", "H2-06"}
+    expected_bad = {"RIL-01", "RIL-02", "RIL-03", "RIL-04", "RIL-05", "RIL-06"}
     if good_findings or bad_ids != expected_bad:
         print(
-            f"harness2-check.py: self-test failed (good={len(good_findings)}, bad_ids={sorted(bad_ids)})",
+            f"recursive-improvement-check.py: self-test failed (good={len(good_findings)}, bad_ids={sorted(bad_ids)})",
             file=sys.stderr,
         )
         return 2
-    print("harness2-check.py: self-test OK (6/6 rules verified)")
+    print("recursive-improvement-check.py: self-test OK (6/6 rules verified)")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="harness2-check.py",
-        description="Validate a Harness2 self-grading improvement loop run record.",
+        prog="recursive-improvement-check.py",
+        description="Validate a recursive self-grading harness improvement loop run record.",
     )
     parser.add_argument("target", nargs="?", help="Path to run.json or a directory containing run.json")
     parser.add_argument("--json", action="store_true", help="Emit findings as JSON")
@@ -753,14 +753,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return _self_test()
     if not args.target:
-        print("harness2-check.py: missing required target path (or pass --self-test)", file=sys.stderr)
+        print("recursive-improvement-check.py: missing required target path (or pass --self-test)", file=sys.stderr)
         return 2
 
     try:
         file_path, rel_file = _resolve_target(args.target)
         record = _load_json_strict(file_path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
-        print(f"harness2-check.py: cannot read run record: {exc}", file=sys.stderr)
+        print(f"recursive-improvement-check.py: cannot read run record: {exc}", file=sys.stderr)
         return 2
 
     findings = validate_record(record, rel_file)
@@ -786,7 +786,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{f['severity']}] {f['id']} {f['file']}:{f['line']} {f['message']} ({f['evidence']})")
             print(f"  Remediation: {f['remediation']}")
         status = "FAIL" if failed else "PASS"
-        print(f"harness2-check.py: {status} (scanned 1 file, 0 unreadable; {len(fails)} FAIL, {len(warns)} WARN)")
+        print(f"recursive-improvement-check.py: {status} (scanned 1 file, 0 unreadable; {len(fails)} FAIL, {len(warns)} WARN)")
         print("Note: a passing run checks only the recorded loop invariants, not live egress blocking or rubric quality.")
 
     return 1 if failed else 0

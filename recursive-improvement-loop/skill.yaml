@@ -1,0 +1,5 @@
+name: "recursive-improvement-loop"
+title: "Recursive Improvement Loop"
+description: "Use when running a recursive self-grading harness improvement loop: freeze disjoint scoring splits first, let a small editor propose deterministic patches in reversible staging, score each candidate, and keep only a strict winner. Not for choosing post-training rungs (prompt-compilation-and-post-training) or live state mutations (deterministic-agent-harness)."
+category: "Work and knowledge"
+include_in_prompt: true

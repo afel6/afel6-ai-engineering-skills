@@ -1,9 +1,9 @@
 ---
-name: harness2
-description: "Use when running a Harness2 self-grading improvement loop: freeze the scoring set first, let a small editor propose deterministic patches in reversible staging, score each candidate, and keep only the winner (parallel or sequential Propose-Probe-Compose). Not for choosing post-training rungs (prompt-compilation-and-post-training) or live state mutations (deterministic-agent-harness)."
+name: recursive-improvement-loop
+description: "Use when running a recursive self-grading harness improvement loop: freeze disjoint scoring splits first, let a small editor propose deterministic patches in reversible staging, score each candidate, and keep only a strict winner. Not for choosing post-training rungs (prompt-compilation-and-post-training) or live state mutations (deterministic-agent-harness)."
 ---
 
-# Harness2 Self-Grading Improvement Loop
+# Recursive Improvement Loop
 
 Run a self-grading harness improvement loop while keeping model weights fixed: freeze the scoring set before round one, let a small editor propose deterministic patches against an allowlisted harness tree inside reversible staging, score every candidate on the same selection set, and promote only a strict winner.
 
@@ -50,14 +50,14 @@ Read the code before running it, and keep benchmark runs inside a network-restri
 Run the bundled checker on your loop's `run.json` (or run directory) before accepting a promoted harness:
 
 ```bash
-python "${CLAUDE_SKILL_DIR}/scripts/harness2-check.py" path/to/run.json
-python "${CLAUDE_SKILL_DIR}/scripts/harness2-check.py" path/to/run.json --strict --json
-python "${CLAUDE_SKILL_DIR}/scripts/harness2-check.py" --self-test
+python "${CLAUDE_SKILL_DIR}/scripts/recursive-improvement-check.py" path/to/run.json
+python "${CLAUDE_SKILL_DIR}/scripts/recursive-improvement-check.py" path/to/run.json --strict --json
+python "${CLAUDE_SKILL_DIR}/scripts/recursive-improvement-check.py" --self-test
 ```
 
-The checker enforces `H2-01` through `H2-06` (frozen disjoint scoring splits, allowlisted deterministic patches, reversible staging with base snapshot hashes, winner-only promotion on the same selection set, no grader-verdict leakage plus budget ceiling, and untouched holdout evaluation). It exits `0` on pass, `1` on a failing check, and `2` with one clean error line on bad input.
+The checker enforces `RIL-01` through `RIL-06` (frozen disjoint scoring splits, allowlisted deterministic patches, reversible staging with base snapshot hashes, winner-only promotion on the same selection set, no grader-verdict leakage plus budget ceiling, and untouched holdout evaluation). It exits `0` on pass, `1` on a failing check, and `2` with one clean error line on bad input.
 
-Read `references/run-schema.md` for the `run.json` format, the full `H2-01`–`H2-06` rule table, and what a passing check does not prove.
+Read `references/run-schema.md` for the `run.json` format, the full `RIL-01`–`RIL-06` rule table, and what a passing check does not prove.
 
 ## Where this skill stops
 

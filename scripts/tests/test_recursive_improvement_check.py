@@ -1,4 +1,4 @@
-"""Tests for scripts/harness2-check.py (H2-01 through H2-06)."""
+"""Tests for scripts/recursive-improvement-check.py (RIL-01 through RIL-06)."""
 
 import copy
 import json
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "harness2-check.py"
+SCRIPT = REPO_ROOT / "scripts" / "recursive-improvement-check.py"
 
 
 def _valid_record():
@@ -91,9 +91,9 @@ def _run(args, cwd=None):
     )
 
 
-class TestHarness2Check(unittest.TestCase):
+class TestRecursiveImprovementCheck(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="h2-test-")).resolve()
+        self.tmp = Path(tempfile.mkdtemp(prefix="ril-test-")).resolve()
         self.addCleanup(shutil.rmtree, str(self.tmp), True)
 
     def _write(self, record, name="run.json"):
@@ -118,16 +118,16 @@ class TestHarness2Check(unittest.TestCase):
         self.assertEqual(data["status"], "PASS")
         self.assertEqual(data["findings"], [])
 
-    def test_h2_01_overlapping_splits_fail(self):
+    def test_ril_01_overlapping_splits_fail(self):
         rec = _valid_record()
         rec["scoring_set"]["holdout_ids"] = ["s1", "h2"]
         p = self._write(rec)
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
         ids = {f["id"] for f in json.loads(proc.stdout)["findings"]}
-        self.assertIn("H2-01", ids)
+        self.assertIn("RIL-01", ids)
 
-    def test_h2_01_unfrozen_or_bad_sha_fail(self):
+    def test_ril_01_unfrozen_or_bad_sha_fail(self):
         rec = _valid_record()
         rec["scoring_set"]["frozen_before_round_1"] = False
         rec["scoring_set"]["sha256"] = "not-a-hash"
@@ -135,9 +135,9 @@ class TestHarness2Check(unittest.TestCase):
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
         findings = json.loads(proc.stdout)["findings"]
-        self.assertGreaterEqual(sum(1 for f in findings if f["id"] == "H2-01"), 2)
+        self.assertGreaterEqual(sum(1 for f in findings if f["id"] == "RIL-01"), 2)
 
-    def test_h2_02_patch_escape_and_reserved_and_off_surface_fail(self):
+    def test_ril_02_patch_escape_and_reserved_and_off_surface_fail(self):
         rec = _valid_record()
         rec["rounds"][0]["candidates"][0]["patches"] = [
             {"op": "replace", "path": "../outside.py"},
@@ -147,10 +147,10 @@ class TestHarness2Check(unittest.TestCase):
         p = self._write(rec)
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
-        h2_02 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "H2-02"]
+        h2_02 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "RIL-02"]
         self.assertEqual(len(h2_02), 3)
 
-    def test_h2_02_windows_backslash_patch_path_normalised(self):
+    def test_ril_02_windows_backslash_patch_path_normalised(self):
         rec = _valid_record()
         rec["rounds"][0]["candidates"][0]["patches"] = [
             {"op": "replace", "path": r"scripts_dir\summarize.py"}
@@ -159,17 +159,17 @@ class TestHarness2Check(unittest.TestCase):
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 0, proc.stdout)
 
-    def test_h2_03_in_place_staging_and_unrestored_rejected_fail(self):
+    def test_ril_03_in_place_staging_and_unrestored_rejected_fail(self):
         rec = _valid_record()
         rec["rounds"][0]["staging_dir"] = "harness/live"
         rec["rounds"][0]["candidates"][1]["restored_to_base"] = False
         p = self._write(rec)
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
-        h2_03 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "H2-03"]
+        h2_03 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "RIL-03"]
         self.assertGreaterEqual(len(h2_03), 2)
 
-    def test_h2_04_tie_promoted_or_multiple_winners_fail(self):
+    def test_ril_04_tie_promoted_or_multiple_winners_fail(self):
         rec = _valid_record()
         rec["rounds"][0]["candidates"][0]["score"] = 0.55  # equals base + min_margin, not strictly greater
         rec["rounds"][0]["candidates"][1]["promoted"] = True
@@ -177,10 +177,10 @@ class TestHarness2Check(unittest.TestCase):
         p = self._write(rec)
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
-        h2_04 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "H2-04"]
+        h2_04 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "RIL-04"]
         self.assertGreaterEqual(len(h2_04), 2)
 
-    def test_h2_04_kept_base_round_passes(self):
+    def test_ril_04_kept_base_round_passes(self):
         rec = _valid_record()
         rec["rounds"][0]["kept_base"] = True
         for cand in rec["rounds"][0]["candidates"]:
@@ -191,17 +191,17 @@ class TestHarness2Check(unittest.TestCase):
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 0, proc.stdout)
 
-    def test_h2_05_leak_marker_and_budget_overrun_fail(self):
+    def test_ril_05_leak_marker_and_budget_overrun_fail(self):
         rec = _valid_record()
         rec["spent"] = 9.5
         rec["rounds"][0]["experience"]["lesson"] = "Copied from RUBRICS.json"
         p = self._write(rec)
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
-        h2_05 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "H2-05"]
+        h2_05 = [f for f in json.loads(proc.stdout)["findings"] if f["id"] == "RIL-05"]
         self.assertGreaterEqual(len(h2_05), 2)
 
-    def test_h2_05_missing_budget_warns_and_strict_fails(self):
+    def test_ril_05_missing_budget_warns_and_strict_fails(self):
         rec = _valid_record()
         del rec["budget_ceiling"]
         p = self._write(rec)
@@ -210,14 +210,14 @@ class TestHarness2Check(unittest.TestCase):
         proc_strict = _run([str(p), "--strict"])
         self.assertEqual(proc_strict.returncode, 1)
 
-    def test_h2_06_holdout_touched_during_search_fails(self):
+    def test_ril_06_holdout_touched_during_search_fails(self):
         rec = _valid_record()
         rec["final_eval"]["holdout_read_during_search"] = True
         p = self._write(rec)
         proc = _run([str(p), "--json"])
         self.assertEqual(proc.returncode, 1)
         ids = {f["id"] for f in json.loads(proc.stdout)["findings"]}
-        self.assertIn("H2-06", ids)
+        self.assertIn("RIL-06", ids)
 
     def test_fail_closed_exit_2_on_missing_or_malformed_or_deep_json(self):
         missing = _run([str(self.tmp / "nope.json")])
@@ -241,7 +241,7 @@ class TestHarness2Check(unittest.TestCase):
         self.assertNotIn("Traceback", no_arg.stderr)
 
     def test_paths_reported_with_forward_slashes_from_other_cwd(self):
-        other_cwd = Path(tempfile.mkdtemp(prefix="h2-cwd-")).resolve()
+        other_cwd = Path(tempfile.mkdtemp(prefix="ril-cwd-")).resolve()
         self.addCleanup(shutil.rmtree, str(other_cwd), True)
         rec = _valid_record()
         rec["scoring_set"]["frozen_before_round_1"] = False

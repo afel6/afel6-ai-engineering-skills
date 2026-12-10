@@ -1,6 +1,6 @@
-# Harness2 Run Record Schema and Checker Reference
+# Recursive Improvement Loop — Run Record Schema and Checker Reference
 
-This reference documents the `run.json` record validated by `${CLAUDE_SKILL_DIR}/scripts/harness2-check.py` (`H2-01`–`H2-06`) and maps each check back to the upstream `google-research/harness2` implementation.
+This reference documents the `run.json` record validated by `${CLAUDE_SKILL_DIR}/scripts/recursive-improvement-check.py` (`RIL-01`–`RIL-06`) and maps each check back to the upstream `google-research/harness2` implementation.
 
 ## Minimal valid `run.json`
 
@@ -77,16 +77,16 @@ This reference documents the `run.json` record validated by `${CLAUDE_SKILL_DIR}
 }
 ```
 
-## Check catalogue (`H2-01`–`H2-06`)
+## Check catalogue (`RIL-01`–`RIL-06`)
 
 | ID | Severity | What it checks | Upstream Harness² anchor |
 | --- | --- | --- | --- |
-| `H2-01` | FAIL | `scoring_set` has non-empty `path`, 64-hex `sha256`, `frozen_before_round_1: true`, non-empty `select_ids`, and disjoint `edit_ids`, `select_ids`, `holdout_ids`. | `split_tasks.py` (`docs/EXPERIMENTS.md`) |
-| `H2-02` | FAIL | Every candidate `patch` targets a normalised relative path on `editable_surface`, with no `..`, no leading `/`, no drive prefix, and no reserved runner filename (`read_doc.py`, `pack.py`, `unpack.py`). | `SurfaceSpec`, `normalize_rel`, `RESERVED_SCRIPTS` (`harness2/core/tree.py`) |
-| `H2-03` | FAIL | Every round uses a `staging_dir` distinct from `live_harness_dir`, records a 64-hex `base_snapshot_sha256`, and every candidate has a 64-hex `staged_sha256`, `reversible: true`, and `restored_to_base: true` when not promoted. | Omitted-is-inherited staging and fallback (`harness2/core/recursion.py`, `tree.py`) |
-| `H2-04` | FAIL | Every candidate is scored on all `select_ids` (`scored_count == len(select_ids)`) with a numeric `score`; at most one candidate per round is `promoted: true`, and only when `score > base_score + min_margin`; ties and regressions keep the incumbent (`kept_base: true`). | Blind selection and incumbent retention (`harness2/core/selection.py`, `recursion.py`) |
-| `H2-05` | FAIL / WARN | No candidate patch or `experience` entry contains grader-verdict leakage markers (`RUBRICS.json`, `reference_answer.txt`, `grader_verdict`, `ground_truth_score`); if `budget_ceiling` is set, `spent <= budget_ceiling` (missing `budget_ceiling` emits a `WARN`). | `assert_tree_has_no_grader_verdicts`, `leak_globs` (`harness2/core/context.py`, `library.py`) |
-| `H2-06` | FAIL | When `final_eval` is present, `holdout_read_during_search` must be `false`, `item_count` must equal `len(holdout_ids)`, and both `baseline_score` and `winner_score` must be numeric. | Held-out evaluation and `--bases` comparison (`docs/EXPERIMENTS.md`) |
+| `RIL-01` | FAIL | `scoring_set` has non-empty `path`, 64-hex `sha256`, `frozen_before_round_1: true`, non-empty `select_ids`, and disjoint `edit_ids`, `select_ids`, `holdout_ids`. | `split_tasks.py` (`docs/EXPERIMENTS.md`) |
+| `RIL-02` | FAIL | Every candidate `patch` targets a normalised relative path on `editable_surface`, with no `..`, no leading `/`, no drive prefix, and no reserved runner filename (`read_doc.py`, `pack.py`, `unpack.py`). | `SurfaceSpec`, `normalize_rel`, `RESERVED_SCRIPTS` (`harness2/core/tree.py`) |
+| `RIL-03` | FAIL | Every round uses a `staging_dir` distinct from `live_harness_dir`, records a 64-hex `base_snapshot_sha256`, and every candidate has a 64-hex `staged_sha256`, `reversible: true`, and `restored_to_base: true` when not promoted. | Omitted-is-inherited staging and fallback (`harness2/core/recursion.py`, `tree.py`) |
+| `RIL-04` | FAIL | Every candidate is scored on all `select_ids` (`scored_count == len(select_ids)`) with a numeric `score`; at most one candidate per round is `promoted: true`, and only when `score > base_score + min_margin`; ties and regressions keep the incumbent (`kept_base: true`). | Blind selection and incumbent retention (`harness2/core/selection.py`, `recursion.py`) |
+| `RIL-05` | FAIL / WARN | No candidate patch or `experience` entry contains grader-verdict leakage markers (`RUBRICS.json`, `reference_answer.txt`, `grader_verdict`, `ground_truth_score`); if `budget_ceiling` is set, `spent <= budget_ceiling` (missing `budget_ceiling` emits a `WARN`). | `assert_tree_has_no_grader_verdicts`, `leak_globs` (`harness2/core/context.py`, `library.py`) |
+| `RIL-06` | FAIL | When `final_eval` is present, `holdout_read_during_search` must be `false`, `item_count` must equal `len(holdout_ids)`, and both `baseline_score` and `winner_score` must be numeric. | Held-out evaluation and `--bases` comparison (`docs/EXPERIMENTS.md`) |
 
 ## What a passing check does not prove
 
