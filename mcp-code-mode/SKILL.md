@@ -7,7 +7,24 @@ description: "Use when an agent talks to MCP servers with many tools and schemas
 
 This skill turns MCP tools into typed files the agent opens on demand, filters outputs in code, and keeps private data and keys out of the prompt.
 
-The worked example comes from Anthropic's engineering post "Code execution with MCP". The post says a standard client pushes every tool schema into context. In its example, context shrank from 150,000 to 2,000 tokens, 98.7 percent less, as the post reports. Those numbers are the example, not a promise for every setup. Copy the method, not the numbers.
+The design combines Anthropic's file-tree shape ("Code execution with MCP", 2025-11-04: MCP servers exposed as typed code files under `./servers/`, plus `search_tools` with `name`/`description`/`full` detail levels) with Cloudflare's single run-tool shape ("Code Mode", Sep 2025). Anthropic's post reports one worked example (Google Drive transcript into Salesforce) shrinking from 150,000 to 2,000 tokens (98.7% less); treat that as one example, not a promised saving — measure before and after on your own fixed task. Note Anthropic's caveat too: code execution adds sandboxing, resource-limit, and monitoring overhead that direct calls avoid, so use it only when the measured saving or privacy boundary justifies that cost.
+
+## Default workflow: use the `codemode` CLI bridge
+
+Run the zero-dependency Node bridge shipped with this skill (`node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs"`) from the shell in either Claude Code or Antigravity:
+
+- **Discover on demand:**
+  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" list` — tool names only (`<server>/<tool>`).
+  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" search <query> --detail name|description|full` — progressive disclosure; open full schemas only when needed.
+- **Generate and pin schemas:**
+  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" generate` — build typed `./servers/<server>/<tool>.ts` files from configured MCP servers.
+  - `python "${CLAUDE_SKILL_DIR}/scripts/mcp-schema-check.py" <project-dir>` — validate every `.ts` file statically before loading (exit 0 required).
+  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" pin` and `verify` — SHA-256 pin every tool schema and fail closed (exit 2) with a hash-drift report if any description or schema changes.
+- **Call and filter inside the keyless sandbox:**
+  - `node "${CLAUDE_SKILL_DIR}/scripts/codemode.mjs" call <server> <tool> --args '<json>'` — verifies the pin and authorisation policy, executes inside a fresh keyless child process with time (`--timeout-ms`, default/max 300000 ms) and memory (`--memory-mb`, default 128 MB) caps, tokenises private fields (`[EMAIL_1]`, `[PHONE_1]`) at the CLI boundary, and prints count + top 5 rows by default.
+  - Use `--filter '<js-expr>'` to fetch records past the 5-row preview inside the sandbox, or `--full` when the task requires every record.
+  - Use `exec --code '<js>'` (or `--file <path>`) for multi-step scripts and `pollUntil()` loops with a hard deadline; `callMCP()` untokenises privacy tokens inside the host between tool calls so real values never reach stdout or the model.
+  - Every usage, cap, pin-drift, auth-denial, or privacy-leak failure fails closed with one clean line on stderr and exit code 2.
 
 ## Check native tool search first
 

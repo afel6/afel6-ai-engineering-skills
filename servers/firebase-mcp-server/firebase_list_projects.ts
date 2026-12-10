@@ -1,0 +1,19 @@
+export const firebase_list_projects = {
+  name: "firebase_list_projects",
+  description: "Use this to retrieve a list of Firebase Projects that the signed-in user has access to.",
+  inputSchema: {
+    type: "object",
+    properties: {
+        "page_size": {
+            "default": 20,
+            "description": "the number of projects to list per page (defaults to 1000)",
+            "minimum": 1,
+            "type": "number"
+        },
+        "page_token": {
+            "description": "the page token to start listing from",
+            "type": "string"
+        }
+    },
+  },
+};

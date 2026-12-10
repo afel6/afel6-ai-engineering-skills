@@ -1,0 +1,19 @@
+export const firebase_get_security_rules = {
+  name: "firebase_get_security_rules",
+  description: "Use this to retrieve the security rules for a specified Firebase service. If there are multiple instances of that service in the product, the rules for the default instance are returned.",
+  inputSchema: {
+    type: "object",
+    properties: {
+        "type": {
+            "description": "The service to get rules for.",
+            "enum": [
+                "firestore",
+                "rtdb",
+                "storage"
+            ],
+            "type": "string"
+        }
+    },
+    required: ["type"],
+  },
+};

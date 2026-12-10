@@ -208,7 +208,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 | `harness-prompt` | `scripts/harness-prompt-lint.py`, `scripts/harness-orchestrate.py` |
 | `recursive-improvement-loop` | `scripts/recursive-improvement-check.py` |
 | `deterministic-agent-harness` | `scripts/patch-harness-check.py` |
-| `mcp-code-mode` | `scripts/mcp-schema-check.py` |
+| `mcp-code-mode` | `scripts/mcp-schema-check.py`, `scripts/codemode.mjs` |
 | `token-economics-and-caching` | `scripts/cost-check.py` |
 | `air-gapped-deployment` | `scripts/airgap-check.py` |
 | `data-pipelines` | `scripts/pipeline-check.py` |
@@ -223,7 +223,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1174 tests when 0.25.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1176 tests when 0.25.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux
