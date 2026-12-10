@@ -5,6 +5,14 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.26.0 — 2026-12-10
+
+One new skill with its executable standard, 32 → 33: `terse-agent-chat` and `scripts/terse-chat-check.py`. The suite grew from 1174 to 1187 tests.
+
+- `terse-agent-chat` and `scripts/terse-chat-check.py`. Keeps agent chat minimal during work (short structured bullets for decisions, exact verified numbers, file paths, blockers, and next step; zero greetings or prose filler) while keeping every working line intact as the append-only record, then expands into a full text-and-diagram explainer artifact only at the end (`references/end-mode-demo.md`). `scripts/terse-chat-check.py` enforces `TAC-01`–`TAC-06` (working-mode format and filler check, zero dropped decisions/blockers/numbers, exact verified numbers without rounding, monotonic intact turn IDs, end-mode diagram + walkthrough + specialist detail completeness, and recomputed before/after line/word counts), fails closed with exit 2, and reports Windows-safe POSIX paths.
+- Tests. 1174 → 1187: `test_terse_chat_check.py` adds 13 tests covering `TAC-01`–`TAC-06`, `--measure`, `--json`, `--self-test`, fail-closed exit 2, and verifying the demo artifact.
+- Docs. `VERSION`, `README.md`, `scripts/README.md`, `prompts/build-a-system.md`, and `SOURCES.md` updated to 0.26.0, 33 skills, and 1187 tests.
+
 ## 0.25.0 — 2026-12-10
 
 One new skill with its executable standard, 31 → 32: `recursive-improvement-loop` and `scripts/recursive-improvement-check.py`. The suite grew from 1160 to 1174 tests.
