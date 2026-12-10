@@ -300,10 +300,11 @@ def numeric_claims(answer, query):
     is a numeric claim, and the skill says numbers must come from the
     retrieved snippets, so it needs a citation.
     """
+    query_nums = {m.group(0) for m in NUMBER_RE.finditer(query or "")}
     found = []
     for m in NUMBER_RE.finditer(answer or ""):
         token = m.group(0)
-        if token not in (query or ""):
+        if token not in query_nums:
             found.append(token)
     return found
 

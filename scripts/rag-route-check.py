@@ -304,11 +304,11 @@ def validate(record):
         gain = c["correct"] - b["correct"]
         findings.append(finding(
             "ROUTE-06", "PASS",
-            f"routing record is complete: baseline {b['pattern']} "
+            f"routing record is complete: baseline {b.get('pattern', '(unnamed)')} "
             f"{b['correct']}/{b['n_questions']} correct at "
             f"{b['latency_p50_ms']} ms p50 and "
             f"${b['cost_per_query_usd']} per query; candidate "
-            f"{c['pattern']} {c['correct']}/{c['n_questions']} "
+            f"{c.get('pattern', '(unnamed)')} {c['correct']}/{c['n_questions']} "
             f"correct at {c['latency_p50_ms']} ms p50 and "
             f"${c['cost_per_query_usd']} per query; gain {gain} "
             f"correct answers; decision '{decision}'",

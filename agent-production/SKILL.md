@@ -98,3 +98,7 @@ Read references/worked-example.md when you want one project's measured budgets a
 - The handoff message is written and tested.
 - The release notes state what the agent cannot do and what it will not do without approval.
 - These checks are human checks: open the trace, read the state machine, run the golden tests.
+
+## Pre-deploy evaluation loop
+
+- Before promoting a prompt, model, or tool change to production, run a deterministic pre-deploy evaluation loop against a frozen task suite: compare pass rate, latency, and error budget against the incumbent, and block promotion on any regression or unapproved cost increase.

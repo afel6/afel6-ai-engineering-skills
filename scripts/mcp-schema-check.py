@@ -30,8 +30,9 @@ Usage:
     python3 mcp-schema-check.py /path/to/project --json
 
 The project directory must hold a servers/ directory. Exit code 0
-means every tool file passed; 1 means at least one check failed; 2
-means the servers directory could not be read. Standard library only.
+means every tool file passed; 1 means at least one check failed
+(including a missing or empty servers/ directory); 2 means the project
+path is not a directory or could not be read. Standard library only.
 
 What this proves: every tool file on disk has the required shape.
 What it does not prove: that the schema is honest (a tool can declare

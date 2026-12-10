@@ -138,14 +138,14 @@ def wilson_interval(p_hat, n, z=Z_95):
 def paired_difference_ci(a, b, c, d, z=Z_95):
     """Newcombe (1998) method 10: 95% CI for the paired difference.
 
-    Robert G. Newcombe, "Two-sided confidence intervals for the single
-    proportion: comparison of seven methods", Statistics in Medicine
-    17(8):857-872 (1998), method 10, as implemented for paired
-    proportions by StatsDirect and by statsmodels'
+    Robert G. Newcombe, "Improved confidence intervals for the difference
+    between binomial proportions based on paired data", Statistics in
+    Medicine 17(22):2635-2650 (1998), method 10, as implemented for
+    paired proportions by StatsDirect and by statsmodels'
     confint_proportions_paired (method "newcomb"), and recommended for
     paired data by Fagerland, Lydersen and Laake, "The McNemar test for
     binary matched-pairs data: mid-p and asymptotic are better than
-    exact conditional", BMC Medical Research Methodology 14:135 (2014).
+    exact conditional", BMC Medical Research Methodology 13:91 (2013).
 
     a = both right, b = baseline wrong / candidate right,
     c = baseline right / candidate wrong, d = both wrong, n = a+b+c+d.

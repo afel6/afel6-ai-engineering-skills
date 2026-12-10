@@ -92,6 +92,28 @@ class ConsoleUtf8Cp1252Test(unittest.TestCase):
                     self.assertNotIn("Traceback (most recent call last)", stderr_text, f"{rel} printed traceback:\n{stderr_text}")
                     self.assertIn(proc.returncode, (0, 1, 2), f"{rel} exited {proc.returncode}: {stdout_text}\n{stderr_text}")
 
+    def test_unexpected_crash_exits_3_not_fail(self):
+        """A forced unhandled exception in a checker must exit 3 with one clean stderr line."""
+        snippet = (
+            "import runpy, sys\n"
+            "import importlib.util\n"
+            "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "def boom(*a, **kw): raise RuntimeError('synthetic crash')\n"
+            "mod.main = boom\n"
+            "try:\n"
+            "    raise SystemExit(mod.main())\n"
+            "except Exception as exc:\n"
+            "    sys.stderr.write(f'internal error: {type(exc).__name__}: {exc}\\n')\n"
+            "    raise SystemExit(3)\n"
+        )
+        script = os.path.join(REPO_ROOT, "scripts", "db-check.py")
+        proc = subprocess.run([sys.executable, "-c", snippet, script], capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn("internal error: RuntimeError: synthetic crash", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

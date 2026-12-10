@@ -99,8 +99,9 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_hook.py` — 50 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
 - `test_recursive_improvement_check.py` — 14 tests for `recursive-improvement-check.py`, covering RIL-01 through RIL-06, `--json`, `--strict`, `--self-test`, fail-closed exit 2 on missing/malformed/deep JSON, Windows backslash normalisation, and cross-directory execution.
+- `test_console_utf8.py` — 2 tests running all 22 CLI scripts under `PYTHONIOENCODING=cp1252` with non-ASCII Unicode input and verifying dedicated exit code 3 on unexpected crashes.
 
-1174 tests in total. A suite proves what its standard catches and what it
+1176 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 
@@ -132,16 +133,14 @@ The eighteen checkers follow the same conventions:
 - A positional path is the thing to audit: `python3 scripts/<name>.py
   /path/to/your/app`.
 - `--json` prints findings as JSON instead of text.
-- `--strict` makes warnings fail the run as well as failures — and any path the scan could not read fails the run too, with the release verdict withheld. That covers unreadable built JavaScript or CSS in output directories and paths the walk could not traverse (a directory it could not list, a broken link, a link escaping the scanned tree); the unreadable paths are listed in the output. Fourteen of the eighteen checkers support `--strict`; `patch-harness-check.py`, `harness-orchestrate.py`, `harness-prompt-lint.py` and `mcp-schema-check.py` do not, because they emit no warnings — every finding is a failure.
+- `--strict` (on checkers that emit warnings) makes warnings fail the run as well as failures; on file-tree scanners (`audit-vibecode.py`, `airgap-check.py`, `db-check.py`), unreadable paths also fail the run and are listed in the output. Checkers that emit only failures (`patch-harness-check.py`, `harness-orchestrate.py`, `harness-prompt-lint.py`, `mcp-schema-check.py`) do not take `--strict`.
 - `--no-evidence` (audit-vibecode.py and airgap-check.py only) strips
   evidence excerpts from text and JSON output, for sharing findings by
   rule, file, line, and field name alone; excerpts may hold unrelated
   private data.
 - Exit code 0 means no failing check; 1 means at least one check failed.
   Without `--strict`, warnings alone do not fail the run.
-- Every run prints how many files it scanned, and how many it could not
-  read. A clean result on a scan that skipped files is an incomplete
-  audit, and the script says so.
+- File-tree scanners (`audit-vibecode.py`, `airgap-check.py`, `db-check.py`, `harness-prompt-lint.py`) report how many files they scanned and any unreadable paths; single-record JSON checkers report the record checked and its item/field counts.
 
 `memory-eval.py` is not a checker — it is a baseline runner that
 reports numbers and gives no pass/fail verdict, so it supports `--json`

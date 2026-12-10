@@ -141,7 +141,7 @@ def validate_manifest(manifest):
         if field not in manifest:
             problems.append(f"manifest has no '{field}' field")
     for field in INT_FIELDS:
-        if field in manifest and not isinstance(manifest[field], int):
+        if field in manifest and (isinstance(manifest[field], bool) or not isinstance(manifest[field], int)):
             problems.append(f"'{field}' is not an integer")
         elif field in manifest and manifest[field] < 0:
             problems.append(f"'{field}' is negative")
@@ -166,7 +166,7 @@ def validate_manifest(manifest):
             if check.get("status") not in ("pass", "fail", "warn"):
                 problems.append(f"check {i} has status {check.get('status')!r}, expected 'pass', 'fail' or 'warn'")
             for field in ("rows_checked", "failures"):
-                if field in check and not isinstance(check[field], int):
+                if field in check and (isinstance(check[field], bool) or not isinstance(check[field], int)):
                     problems.append(f"check {i} '{field}' is not an integer")
     if "supersessions" in manifest:
         entries = manifest["supersessions"]

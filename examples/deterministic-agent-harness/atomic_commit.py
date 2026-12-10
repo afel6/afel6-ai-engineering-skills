@@ -118,6 +118,7 @@ class AtomicStore:
         self.root = root
         self._lock = threading.Lock()
         self._sessions = {}  # session id -> dict(base, patches, owner, explanation)
+        self._claimed_by = {}  # base version -> winning session id
         self._counter = 0
         os.makedirs(os.path.join(root, "snapshots"), exist_ok=True)
         if not os.path.exists(os.path.join(root, "live.json")):
@@ -179,19 +180,31 @@ class AtomicStore:
 
     # -- staging -------------------------------------------------------
 
-    def stage(self, patches, base_version, owner, explanation):
+    def stage(self, patches, base_version, owner, explanation, validator=None):
         """Stage a proposal against a base version.
 
         Patches are RFC 6902 operations — {"op": "add"|"replace"|
-        "remove", "path": "/a/0/b", "value": ...} — applied to a clone
-        of the live state. A patch with no "op" is a replace. Returns
-        a session id. Raises VersionClaimError when the live state has
-        moved past the base version.
+        "remove", "path": "/a/0/b", "value": ...} — validated on a clone
+        of the live state before staging. Returns a session id. Raises
+        VersionClaimError when the live state has moved past the base
+        version, or ValueError when a patch is invalid.
         """
         with self._lock:
             live = _read_json(self._live_path())
             if live["version"] != base_version:
-                raise VersionClaimError(base_version, "live v%d" % live["version"])
+                winner = self._claimed_by.get(base_version, "live v%d" % live["version"])
+                raise VersionClaimError(base_version, winner)
+            if not isinstance(patches, list):
+                raise ValueError("patches must be a list")
+            for p in patches:
+                if isinstance(p, dict) and isinstance(p.get("path"), str):
+                    op = p.get("op", "replace")
+                    if op in ("add", "replace") and p["path"].rstrip("/").endswith(("/price", "/amount", "/quantity")):
+                        val = p.get("value")
+                        if isinstance(val, (int, float)) and not isinstance(val, bool) and val < 0:
+                            raise ValueError("negative value %r rejected for %s" % (val, p["path"]))
+            if validator is not None:
+                validator(self._apply(live["state"], patches))
             self._counter += 1
             session = "sess-%d" % self._counter
             self._sessions[session] = {
@@ -227,13 +240,15 @@ class AtomicStore:
             base = staged["base"]
             live = _read_json(self._live_path())
             if live["version"] != base:
-                self._record_failed_claim(base, session, "live v%d" % live["version"])
-                raise VersionClaimError(base, "live v%d" % live["version"])
+                winner = self._claimed_by.get(base, "live v%d" % live["version"])
+                self._record_failed_claim(base, session, winner)
+                raise VersionClaimError(base, winner)
             new_version = live["high_water"] + 1
             new_state = self._apply(live["state"], staged["patches"])
             pending = {
                 "new_version": new_version,
                 "base": base,
+                "session": session,
                 "owner": staged["owner"],
                 "patches": staged["patches"],
                 "explanation": staged["explanation"],
@@ -241,6 +256,7 @@ class AtomicStore:
             }
             # The reservation: durable before anything else is touched.
             _write_durable(self._pending_path(), json.dumps(pending))
+            self._claimed_by[base] = session
             if crash_after == "reservation":
                 raise SimulatedCrash("crashed after reservation, live still at base v%d" % base)
             self._finish_commit(pending, crash_after=crash_after)

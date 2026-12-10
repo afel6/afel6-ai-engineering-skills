@@ -102,3 +102,8 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 Read references/template.md when you need the copy-paste harness prompt.
 
 Related: agent-harness-audit, agent-harness-safety, evals-and-testing, agent-production.
+
+## Plan-first and verification-before-completion discipline
+
+- Write and confirm a concrete step-by-step plan before editing code on multi-file changes: list exact target files, invariants, and verification commands upfront.
+- Never claim a step or sprint is complete until the verification command has run in the current session and its fresh output is recorded in `checks.md` (no "TBD" or cached assertions).

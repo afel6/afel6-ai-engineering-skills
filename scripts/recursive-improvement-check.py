@@ -601,7 +601,27 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
 
     # --- RIL-06: Holdout evaluation untouched during search ---
     final_eval = record.get("final_eval")
-    if final_eval is not None:
+    if not holdout_ids:
+        _add(
+            findings,
+            "RIL-06",
+            "FAIL",
+            rel_file,
+            "scoring_set.holdout_ids is empty — a held-out evaluation split is required",
+            "holdout_ids=[]",
+            "Freeze a non-empty disjoint holdout_ids split before running the improvement loop.",
+        )
+    if final_eval is None:
+        _add(
+            findings,
+            "RIL-06",
+            "FAIL",
+            rel_file,
+            "final_eval is missing — the winner must be evaluated on the untouched holdout split",
+            "final_eval=None",
+            "Evaluate baseline and winner once on holdout_ids and record final_eval.",
+        )
+    elif final_eval is not None:
         if not isinstance(final_eval, dict):
             _add(
                 findings,

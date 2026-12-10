@@ -42,6 +42,7 @@ write your own claims, one per number your README commits to.
 
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -100,12 +101,19 @@ def run_claim(claim, timeout, base_dir):
     """Run one claim's command. Returns a result dict."""
     command = claim["command"]
     if isinstance(command, str):
-        argv = shlex.split(command)
+        is_posix = os.name != "nt"
+        raw_argv = shlex.split(command, posix=is_posix)
+        if is_posix:
+            argv = raw_argv
+        else:
+            argv = [
+                tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"') else tok
+                for tok in raw_argv
+            ]
     else:
         argv = [str(part) for part in command]
     cwd = base_dir
     if claim.get("cwd"):
-        import os
         cwd = os.path.join(base_dir, claim["cwd"])
     try:
         proc = subprocess.run(argv, capture_output=True, text=True,

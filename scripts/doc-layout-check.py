@@ -391,20 +391,25 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
             (c, _bbox(c)) for c in captions
             if isinstance(c, dict) and _bbox(c) is not None
         ]
+        used_captions = set()
         for figure in page.get("figures") or []:
             n_figures += 1
             figure_box = _bbox(figure)
             linked = False
             if figure_box is not None:
-                for caption, caption_box in caption_boxes:
+                for cap_idx, (caption, caption_box) in enumerate(caption_boxes):
+                    if cap_idx in used_captions:
+                        continue
                     if caption.get("id") is not None and \
                             caption.get("id") == figure.get("caption_id"):
                         linked = True
+                        used_captions.add(cap_idx)
                         break
                     if not CAPTION_RE.match(caption.get("text", "")):
                         continue
                     if _gap(figure_box, caption_box) <= caption_distance:
                         linked = True
+                        used_captions.add(cap_idx)
                         break
             if not linked:
                 findings.append(finding(

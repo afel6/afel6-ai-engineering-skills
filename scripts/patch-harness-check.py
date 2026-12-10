@@ -78,6 +78,8 @@ def load_reference(path=REF_PATH):
     if not os.path.isfile(path):
         raise FileNotFoundError("no such module: %s" % path)
     spec = importlib.util.spec_from_file_location("atomic_commit_ref", path)
+    if spec is None or spec.loader is None:
+        raise OSError("not a Python module: %s" % path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
