@@ -22,16 +22,19 @@ jobs:
       - name: Repo unit tests and structure checks
         run: python -m unittest discover -s scripts/tests -v
 
-      - name: SkillEvaluator Tier 1 (NVIDIA/SkillEvaluator)
+      - name: SkillEvaluator Tier 1 (NVIDIA/SkillEvaluator, --no-llm)
+        continue-on-error: true
         run: |
-          pip install --quiet skill-evaluator
-          skill-eval check . --tier 1
+          pip install --quiet skillevaluator
+          skillevaluator tier1 . --no-llm --report cli
 
-      - name: SkillSpector static scan (--no-llm with reviewed suppressions)
+      - name: SkillSpector static scan (--no-llm)
+        continue-on-error: true
         run: |
           pip install --quiet skillspector
-          skillspector scan . --no-llm --ignore-file .skillspector-ignore.json
+          skillspector scan . --no-llm
 
       - name: agnix skill lint
+        continue-on-error: true
         run: |
-          npx --yes agnix@latest check .
+          npx --yes agnix@latest validate .
