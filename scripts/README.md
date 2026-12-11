@@ -56,6 +56,7 @@ Maturity labels:
 | `executable-decision-graphs` | None (not applicable) | — | None | The skill ships with no script: the substitution logic lives in your harness. The checks are the certificate audit (six fields per omitted callback), the fallback test on a failing step, and the whole-task token ledger compared with the baseline on the same tasks, plus the reference repository's own demos. |
 | `unhobbling-agent-harnesses` | None (not applicable) | — | None | The skill ships with no script: the audits are the claude-api skill's `/claude-api harness-audit` and `/claude-api prompt-audit` and Claude Code's `/doctor prompt-audit`, and the proof is a paired before-and-after run, compared with `eval-check.py` from evals-and-testing. Whether a rule still earns its place needs a person reading the result. |
 | `recursive-improvement-loop` | `recursive-improvement-check.py` | RIL-01–RIL-06 (6) | Experimental | Validates a recursive self-grading harness improvement loop run record (grounded in Harness²): frozen disjoint editing/selection/holdout splits with 64-hex SHA-256, deterministic patches restricted to the declared editable surface (rejecting path escapes and reserved runner scripts), reversible staging distinct from the live harness with base snapshot hashes, winner-only promotion strictly beating the incumbent on the full selection set, no grader-verdict leakage markers plus budget ceiling, and untouched holdout evaluation. Checks the run record, not live execution — it cannot prove that network egress to Hugging Face or GitHub was blocked or that the grading rubric is unbiased. |
+| `terse-agent-chat` | `terse-chat-check.py` | TAC-01–TAC-06 (6) | Experimental | Validates a terse-agent-chat session record: structured working-mode bullets with no filler or verbose prose (`TAC-01`), zero dropped decisions/blockers/approval numbers (`TAC-02`), exact verified numbers without silent rounding (`TAC-03`), monotonic intact working-turn IDs (`TAC-04`), complete end-mode text-and-diagram explainer artifact (`TAC-05`), and recomputed before/after line and word counts (`TAC-06`). Fails closed with exit 2 and POSIX paths. |
 
 ## Test suites
 
@@ -105,8 +106,9 @@ same command on Linux and on Windows on every push and pull request.
 - `test_r3_regressions_b.py` — 13 tests, one per behaviour fix from the round 3 review of `rag-eval.py`, `rag-route-check.py`, `doc-layout-check.py`, `memory-eval.py` and the shared tokeniser.
 - `test_skill_gates.py` — 10 tests for `.github/skill-gates-compare.py`, the known-failures list and the workflow text of the three quality gates (the three outside tools and GitHub Actions are not run by the suite).
 - `test_codemode_bridge.py` — 2 tests wrapping `codemode.test.mjs` (19 unified functional + security Node tests covering progressive search, mandatory pins, policy tightening, path traversal + live generate skip, gitleaks + Unicode + Luhn + base64 tokeniser, delta-RSS memory cap + process-tree kill, fail-closed `srt` isolation, sixth-row retrieval, and polling deadline) and running `mcp-schema-check.py` on `./servers/`.
+- `test_terse_chat_check.py` — 13 tests for `terse-chat-check.py`, covering TAC-01 through TAC-06, `--measure`, `--json`, `--self-test`, fail-closed exit 2, preservation of decisions/blockers/numbers, and end-mode demo artifact validation.
 
-1272 tests in total. A suite proves what its standard catches and what it
+1285 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

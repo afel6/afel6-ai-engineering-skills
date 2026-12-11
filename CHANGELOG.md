@@ -5,6 +5,14 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.26.0 — 2026-12-10
+
+One new skill with its executable standard, 32 → 33: `terse-agent-chat` and `scripts/terse-chat-check.py`. The suite grew from 1272 to 1285 tests.
+
+- `terse-agent-chat` and `scripts/terse-chat-check.py`. Keeps agent chat minimal during work (short structured bullets for decisions, exact verified numbers, file paths, blockers, and next step; targeted reads, minimal diffs, verbatim code/errors, zero greetings or prose filler) while keeping every working line intact as the append-only record, with an opt-in text-and-diagram explainer artifact only when the user requests a deliverable (`references/end-mode-demo.md`). `scripts/terse-chat-check.py` enforces `TAC-01`–`TAC-06` (working-mode format and filler check, zero dropped decisions/blockers/numbers, exact verified numbers without rounding, monotonic intact turn IDs, opt-in end-mode diagram + walkthrough + specialist detail completeness, and recomputed before/after line/word counts), fails closed with exit 2, and reports Windows-safe POSIX paths.
+- Tests. 1272 → 1285: `test_terse_chat_check.py` adds 13 tests covering `TAC-01`–`TAC-06`, `--measure`, `--json`, `--self-test`, fail-closed exit 2, and verifying the demo artifact.
+- Docs. `VERSION`, `README.md`, `scripts/README.md`, `prompts/build-a-system.md`, and `SOURCES.md` updated to 0.26.0, 33 skills, and 1285 tests.
+
 ## 0.25.1 — 2026-12-10
 
 Hardening and correctness release implementing Duet's Phase 4 ranked fix list (Ranks 1–14) across the 32 skills and their executable standards. The suite grew from 1174 to 1272 tests: `test_console_utf8.py` adds Windows `cp1252` non-ASCII and crash-exit-code checks over all 22 CLI scripts (2 tests), and the bullets below account for the rest.
