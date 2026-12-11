@@ -23,6 +23,8 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 python "${CLAUDE_SKILL_DIR}/scripts/cost-check.py" --before before.json --after after.json --method cache --prices-file prices.json
 ```
 
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+
 ## Use prompt caching where it helps
 
 - Caching stores a shared prompt prefix (system prompt, retrieved context, few-shot examples) so later calls do not pay full price for it.
@@ -39,6 +41,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/cost-check.py" --before before.json --after 
 
 - Write down a budget before you build the prompt, and load context on demand.
 - Filter tool outputs in code and send a count plus the top rows (see mcp-code-mode).
+- Adopt `headroom` (context-compression proxy/library) as the "how to save" tool for shrinking repeated prompts and tool payloads before they hit the model, then verify the actual before/after bill with `${CLAUDE_SKILL_DIR}/scripts/cost-check.py` rather than trusting headline compression percentages. Do not rebuild a custom compressor when `headroom` already fits.
 - Compact history with a short summary when it passes its share of the budget.
 - Prefer a few well-ranked snippets over many weak ones (see rag-quality).
 - Define what happens over budget: refuse, truncate the lowest-priority content, or escalate to a human. Log it, and test it with a long input. Never let a call exceed its budget silently.

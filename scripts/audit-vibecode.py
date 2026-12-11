@@ -139,7 +139,16 @@ TOKEN_WORDS = r"token|auth|session|jwt|access|refresh|secret|password|passwd|otp
 # NEXT_PUBLIC_ / VITE_ prefix. A Firebase web API key is a public client
 # identifier (restricted by API rules, not by secrecy); a *_PUBLIC_KEY is
 # a cryptographic public key, which is meant to be public.
-PUBLIC_KEY_NAMES = {"FIREBASE_API_KEY"}
+PUBLIC_KEY_NAMES = {
+    "FIREBASE_API_KEY",
+    "STRIPE_PUBLISHABLE_KEY",
+    "SUPABASE_ANON_KEY",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "POSTHOG_KEY",
+    "ALGOLIA_SEARCH_KEY",
+    "MAPBOX_ACCESS_TOKEN",
+    "SENTRY_DSN",
+}
 
 CHECKS = {
     "VIB-01": ("FAIL", "auth token in localStorage / sessionStorage"),
@@ -358,7 +367,9 @@ def check_vib01(path, text):
         re.IGNORECASE,
     )
     prop = re.compile(
-        r"(localStorage|sessionStorage)\s*\.\s*(token|accessToken|refreshToken|authToken|jwt)\b"
+        r"(localStorage|sessionStorage)\s*(?:\.\s*(token|accessToken|refreshToken|authToken|jwt)\b"
+        r"|\[\s*['\"][^'\"]*(" + TOKEN_WORDS + r")[^'\"]*['\"]\s*\])",
+        re.IGNORECASE,
     )
     for i, line in enumerate(text.splitlines(), 1):
         if ignored(line, "VIB-01"):
@@ -540,19 +551,69 @@ def _regex_python_sql_findings(lines):
     return findings
 
 
-def _template_sql_interpolation(text):
-    """True when a template literal holds SQL with an interpolated value.
+_JS_SQL_SHAPE_RE = re.compile(
+    r"(?:^|[(;]|__X__)\s*(?:EXPLAIN\s+(?:ANALYZE\s+)?)?(?:"
+    r"(SELECT)\b.*?\b(FROM)\b"
+    r"|(INSERT)\s+(INTO)\b"
+    r"|(UPDATE)\s+(?:ONLY\s+)?[A-Za-z_\"][A-Za-z0-9_\".]*(?:\s+(?:AS\s+)?[A-Za-z_]\w*)?\s+(SET)\b"
+    r"|(DELETE)\s+(FROM)\b)",
+    re.IGNORECASE | re.DOTALL,
+)
 
-    A static template literal is the query text a parameterised call
-    needs, so it is not flagged; a ${...} inside it builds the query
-    from a value. A template literal nested inside another template's
-    ${...} ends the match early, so that shape is not followed.
+
+def _case_style(word):
+    return "upper" if word.isupper() else "lower" if word.islower() else "mixed"
+
+
+def _looks_like_sql(sql_text):
+    """True when text reads as a SQL statement, not an English sentence.
+
+    The statement must start the text (or follow an opening bracket, a
+    semicolon or an interpolated value), and its keywords must share one
+    case style: SELECT..FROM, select..from or Select..From. A UI string
+    such as "Select a plan from the list" or "Delete from cart" mixes a
+    capitalised verb with a lower-case "from", so it is not SQL.
     """
-    for m in re.finditer(r"`(?:[^`\\]|\\.)*`", text, re.DOTALL):
-        lit = m.group(0)
-        if "${" in lit and _SQL_KEYWORD_RE.search(lit):
+    for m in _JS_SQL_SHAPE_RE.finditer(sql_text):
+        if len({_case_style(g) for g in m.groups() if g}) == 1:
             return True
     return False
+
+
+def _js_literal_body(text, code, start, end):
+    """Text of one string literal, each ${...} replaced by __X__."""
+    body = "".join(
+        text[i] if code[i].isspace() or text[i].isspace() else "\0"
+        for i in range(start + 1, end - 1)
+    )
+    return re.sub("\0+", " __X__ ", body)
+
+
+def _js_sql_literals(text, code):
+    """(joined, template_sql) for one joined statement.
+
+    joined is the statement's string literals read as one string:
+    literals joined by + alone are glued together, anything else
+    between two literals becomes __X__, so SQL split over several
+    literals ("SELECT id " + "FROM users") or around a variable
+    ("UPDATE " + table + " SET ...") is still read as one statement.
+    template_sql is True when a template literal holds SQL with an
+    interpolated ${...} value.
+    """
+    parts = []
+    template_sql = False
+    prev_end = None
+    for start, end in sorted(js_string_spans(text)):
+        if prev_end is not None and start < prev_end:
+            continue  # a literal nested inside a template's ${...}
+        if prev_end is not None:
+            parts.append("" if not code[prev_end:start].strip(" \t\r\n+()") else " __X__ ")
+        body = _js_literal_body(text, code, start, end)
+        if text[start] == "`" and "__X__" in body and _looks_like_sql(body):
+            template_sql = True
+        parts.append(body)
+        prev_end = end
+    return "".join(parts), template_sql
 
 
 def check_vib03(path, text):
@@ -568,8 +629,8 @@ def check_vib03(path, text):
     """
     findings = []
     lines = text.splitlines()
-    # $queryRawUnsafe with ${...} interpolation: genuinely unsafe.
-    for m in re.finditer(r"\$queryRawUnsafe\s*`[^`]*\$\{", text, re.DOTALL):
+    # $queryRawUnsafe with ${...} interpolation (both tagged template and call form): genuinely unsafe.
+    for m in re.finditer(r"\$queryRawUnsafe\s*\(?\s*`[^`]*\$\{", text, re.DOTALL):
         line_no = text.count("\n", 0, m.start()) + 1
         if ignored(lines[line_no - 1], "VIB-03"):
             continue
@@ -590,23 +651,23 @@ def check_vib03(path, text):
     # several lines is read as one statement with the line it starts
     # on.
     if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
-        sql_in_string = re.compile(r"""['"`][^'"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b""", re.IGNORECASE)
         for stmt in normalize_js_statements(text):
-            if "$queryRaw" in stmt.text:
-                continue  # the tagged template parameterises; $queryRawUnsafe is handled above
-            if not sql_in_string.search(stmt.text):
-                continue
+            if "$queryRaw" in stmt.text and "$queryRawUnsafe" not in stmt.text:
+                continue  # the tagged template parameterises; $queryRawUnsafe is unsafe and handled above/below
             code = strip_js_strings(stmt.text)
+            sql_text, template_sql = _js_sql_literals(stmt.text, code)
+            if not _looks_like_sql(sql_text):
+                continue
             message = None
             if re.search(r"\+\s*[A-Za-z_$]", code):
                 message = "SQL built by string concatenation — use parameterised queries"
-            elif _template_sql_interpolation(stmt.text):
+            elif template_sql:
                 message = "SQL built by template-literal interpolation — use parameterised queries"
             if message is None:
                 continue
             if any(ignored(lines[n - 1], "VIB-03") for n in range(stmt.first_line, stmt.end_line + 1)):
                 continue
-            if not any(f[0] == stmt.start_line for f in findings):
+            if not any(stmt.start_line <= f[0] <= stmt.end_line for f in findings):
                 findings.append((stmt.start_line, message, redact_evidence(lines[stmt.start_line - 1].strip())))
     # Python: parse the file; fall back to the line regex on a syntax error.
     if path.endswith(".py"):
@@ -845,30 +906,36 @@ def _js_secret_findings(path, text):
     lines = text.splitlines()
     for stmt in normalize_js_statements(text):
         code = strip_js_strings(stmt.text)
-        target = None
-        value_at = None
-        for m in _JS_ASSIGN_RE.finditer(code):
-            if _SENSITIVE_NAME_RE.search(m.group(1)):
-                target, value_at = m.group(1), m.end()
-                break
-        if target is None:
-            # Quoted keys are blanked in stripped code, so the key
-            # pattern runs on the raw text — and a match whose opening
-            # brace or comma sits inside a string (JSON text in a
-            # string, for example) is not a key at all, so it is
-            # skipped. A quoted key is fine: its brace is code, even
-            # though its name sits in quotes.
-            spans = js_string_spans(stmt.text)
-            for m in _JS_KEY_RE.finditer(stmt.text):
-                if any(s <= m.start() < e for s, e in spans):
-                    continue
-                if _SENSITIVE_NAME_RE.search(m.group(1)):
-                    target, value_at = m.group(1), m.end()
-                    break
-        if target is None:
+        # Every sensitive-named assignment or object key in the statement
+        # is a candidate; the first one whose value is a string expression
+        # is checked. Quoted keys are blanked in stripped code, so the key
+        # pattern runs on the raw text — and a match whose opening brace
+        # or comma sits inside a string (JSON text in a string, for
+        # example) is not a key at all, so it is skipped.
+        candidates = [
+            m.end() for m in _JS_ASSIGN_RE.finditer(code)
+            if _SENSITIVE_NAME_RE.search(m.group(1))
+        ]
+        spans = js_string_spans(stmt.text)
+        candidates += [
+            m.end() for m in _JS_KEY_RE.finditer(stmt.text)
+            if not any(s <= m.start() < e for s, e in spans)
+            and _SENSITIVE_NAME_RE.search(m.group(1))
+        ]
+        raw_value = None
+        for value_at in candidates:
+            code_value = code[value_at:]
+            value_code = code_value[:_js_value_end(code_value)]
+            # A hardcoded secret is a string expression: string literals,
+            # optionally joined by + and wrapped in parentheses. An
+            # object, array, call, ternary or lookup that merely contains
+            # strings (a schema, a field list, an allowlist) is not one.
+            if re.sub(r"\bas\s+(?:const|string)\b", "", value_code).strip(" \t\r\n+()"):
+                continue
+            raw_value = stmt.text[value_at:value_at + len(value_code)]
+            break
+        if raw_value is None:
             continue
-        code_value = code[value_at:]
-        raw_value = stmt.text[value_at:value_at + _js_value_end(code_value)]
         if re.search(r"process\.env|getenv\(|os\.environ", raw_value):
             continue
         literals = _JS_STRING_RE.findall(raw_value)
@@ -1005,7 +1072,7 @@ def artifact_checks(root, traversal_errors):
                     text = read_text(fpath)
                     if text and "sourceMappingURL=data:" in text:
                         findings["VIB-07"].append((0, "inline source map shipped in build output — do not ship source maps to production", redact_evidence(fpath)))
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d == ".git"]
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS or d in OUTPUT_DIRS or d == ".git"]
     if map_count > 5:
         findings["VIB-07"].append((0, f"...and {map_count - 5} more .map files", ""))
     return findings
@@ -1121,6 +1188,12 @@ def apply_waivers(found, waivers):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Audit a codebase against the greppable checks in the vibecode-security skill."
     )
@@ -1265,4 +1338,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

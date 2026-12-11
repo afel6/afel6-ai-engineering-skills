@@ -59,6 +59,27 @@ import sys
 
 MAX_FENCE_LINES = 50
 VERDICTS = ("pass", "fail", "unresolved")
+PLACEHOLDER_EVIDENCE = {"tbd", "todo", "tba", "n/a", "na", "none", "pending", "-", "--", "...", "?"}
+# A cell that opens with one of these is a placeholder whatever follows
+# ("TBD - later", "pending review", "n/a (trivial)").
+PLACEHOLDER_PREFIXES = ("tbd", "todo", "tba", "n/a", "pending", "to be done", "to be decided",
+                        "to be determined", "to be added", "see above", "see below", "will add",
+                        "fill in", "later")
+# A cell that only repeats the verdict is not evidence for it.
+VERDICT_ECHOES = {"ok", "okay", "done", "yes", "y", "pass", "passed", "works", "fine", "good",
+                  "\u2705", "\u2713", "\u2714", "\u2714\ufe0f"}
+
+
+def _is_placeholder(text, echoes=False):
+    """True when text is empty or only a placeholder once markdown
+    decoration, HTML comments and closing punctuation are taken off."""
+    t = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+    t = re.sub(r"^[\s`*_~\[\](){}<>\-]+|[\s`*_~\[\](){}<>.!?:;,\-]+$", "", t).lower()
+    if not t or t in PLACEHOLDER_EVIDENCE:
+        return True
+    if echoes and t in VERDICT_ECHOES:
+        return True
+    return any(t == p or (t.startswith(p) and not (t[len(p)].isalnum() or t[len(p)] in "-_/.")) for p in PLACEHOLDER_PREFIXES)
 
 # progress.md sections, as heading text to look for (case-insensitive,
 # substring match on a heading line). The plan entry may be the review
@@ -131,9 +152,10 @@ def lint_checks(path, findings):
             _fail(findings, "HPL-03", path, idx + 1, "row names no step")
         if not cells[req_i].strip():
             _fail(findings, "HPL-03", path, idx + 1, "row names no requirement")
-        if verdict == "pass" and not cells[ev_i].strip():
+        ev_val = cells[ev_i].strip()
+        if verdict == "pass" and _is_placeholder(ev_val, echoes=True):
             _fail(findings, "HPL-03", path, idx + 1,
-                  "pass verdict with no evidence — a claim without evidence is not a pass")
+                  "pass verdict with no real evidence (%r) — a claim without evidence is not a pass" % ev_val)
 
 
 def lint_progress(path, findings):
@@ -158,16 +180,28 @@ def lint_progress(path, findings):
     next_found = False
     for idx, line in enumerate(lines):
         lowered = line.lower()
-        if "next action" not in lowered:
+        # Only a heading or a label line counts ("## Next action",
+        # "**Next action:** ..."); a sentence that mentions the words
+        # elsewhere in the file does not.
+        if not re.match(r"^\s*(#{1,6}\s+|[-*+]\s+)?[*_`]*next action", lowered):
             continue
-        # Content on the same line after the phrase counts ("Next
-        # action: run step 2"); a bare heading does not — the action
-        # itself must be written down, either there or on the lines
-        # that follow.
-        after = lowered.split("next action", 1)[1].lstrip("#: ").strip()
-        following = " ".join(lines[idx + 1:idx + 3]).strip()
-        if after or following:
+        after = re.sub(r"^(s\b)?[#:\s*_`]*", "", lowered.split("next action", 1)[1]).strip()
+        if not _is_placeholder(after):
             next_found = True
+            break
+        rest = lines[idx + 1:]
+        for j, follow in enumerate(rest):
+            s = follow.strip()
+            if not s or re.match(r"^<!--.*-->$", s):
+                continue
+            if re.match(r"^#{1,6}\s+", s):
+                break  # hit next heading before any content
+            if j + 1 < len(rest) and re.match(r"^(=+|-+)\s*$", rest[j + 1].strip()) and rest[j + 1].strip():
+                break  # a setext heading ("Title" over "====") is the next section
+            cleaned = re.sub(r"^([-*+]|\d+[.)])\s+(\[[ xX]?\]\s*)?", "", s)
+            if not _is_placeholder(cleaned):
+                next_found = True
+            break
     if not next_found:
         _fail(findings, "HPL-05", path, len(lines),
               "progress.md names no next action — the handoff ends with the next ready step")
@@ -196,6 +230,12 @@ def lint_progress(path, findings):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Lint checks.md and progress.md against the harness-prompt skill format.")
     parser.add_argument("directory", nargs="?", default=".",
@@ -219,12 +259,15 @@ def main(argv=None):
         print("cannot read %s: %s" % (progress_path, err), file=sys.stderr)
         return 2
 
+    files_scanned = [checks_path.replace("\\", "/"), progress_path.replace("\\", "/")]
     if args.json:
-        print(json.dumps({"failed": len(findings), "findings": findings}, indent=2))
+        print(json.dumps({"files_scanned": files_scanned, "failed": len(findings), "findings": findings}, indent=2))
         return 1 if findings else 0
     if not findings:
+        print("Files scanned (2): %s, %s" % (files_scanned[0], files_scanned[1]))
         print("harness prompt lint — %s, %s: all checks passed" % (checks_path, progress_path))
         return 0
+    print("Files scanned (2): %s, %s" % (files_scanned[0], files_scanned[1]))
     for f in findings:
         print("FAIL  %s  %s:%d  %s" % (f["id"], f["file"], f["line"], f["message"]))
     print("\n%d failed check(s)." % len(findings))
@@ -232,4 +275,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

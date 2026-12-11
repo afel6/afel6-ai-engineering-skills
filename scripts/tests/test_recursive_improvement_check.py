@@ -219,6 +219,33 @@ class TestRecursiveImprovementCheck(unittest.TestCase):
         ids = {f["id"] for f in json.loads(proc.stdout)["findings"]}
         self.assertIn("RIL-06", ids)
 
+    def test_ril_06_empty_holdout_or_missing_final_eval_fails(self):
+        for change in ("empty_holdout", "no_final_eval", "null_final_eval"):
+            with self.subTest(change=change):
+                rec = _valid_record()
+                if change == "empty_holdout":
+                    rec["scoring_set"]["holdout_ids"] = []
+                    rec["final_eval"]["item_count"] = 0
+                elif change == "no_final_eval":
+                    del rec["final_eval"]
+                else:
+                    rec["final_eval"] = None
+                proc = _run([str(self._write(rec)), "--json"])
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                ids = {f["id"] for f in json.loads(proc.stdout)["findings"]}
+                self.assertIn("RIL-06", ids)
+
+    def test_ril_01_repeated_or_case_variant_ids_fail(self):
+        for holdout in (["h1", "h1"], ["S1", "h2"], ["s1 ", "h2"]):
+            with self.subTest(holdout=holdout):
+                rec = _valid_record()
+                rec["scoring_set"]["holdout_ids"] = holdout
+                rec["final_eval"]["item_count"] = len(holdout)
+                proc = _run([str(self._write(rec)), "--json"])
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                ids = {f["id"] for f in json.loads(proc.stdout)["findings"]}
+                self.assertIn("RIL-01", ids)
+
     def test_fail_closed_exit_2_on_missing_or_malformed_or_deep_json(self):
         missing = _run([str(self.tmp / "nope.json")])
         self.assertEqual(missing.returncode, 2)

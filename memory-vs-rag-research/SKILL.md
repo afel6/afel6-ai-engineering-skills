@@ -51,6 +51,7 @@ AtlasKV has an official code release, linked from the paper: https://github.com/
 - Commit a fixed question set, with expected answers and supporting sources, before you run anything.
 - Select questions before the baseline runs, never by its result. A question the baseline fails stays in and counts against it.
 - Run the keyword floor first: `python "${CLAUDE_SKILL_DIR}/scripts/memory-eval.py" facts.jsonl`. It ranks facts by Jaccard keyword overlap and joins the top-k. It has no BM25 or dense retriever and no generator, so it is a minimum bar, not a RAG system.
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - Run your real RAG pipeline (its own retriever and generator) on the same frozen held-out questions. Have it return the documents it used, and score each answer with score_generated_answer in `${CLAUDE_SKILL_DIR}/scripts/memory-eval.py`. Without this arm, report the result as "beats a keyword floor", never "beats RAG".
 - Score every arm with the same three results: answer correctness, source coverage, joint success. The command line scores only the keyword floor; references/eval-protocol.md shows how to call score_generated_answer for the memory model and your RAG pipeline.
 - Score on the held-out split only.

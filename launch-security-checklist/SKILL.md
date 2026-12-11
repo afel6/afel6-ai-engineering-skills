@@ -94,4 +94,6 @@ A pass needs the denied write as well as the denied read. The database-design sk
 
 Record the result as `launch-gate.json`: surfaces, one status per item, the two-tenant steps and the launch-night checks. Check it with `python "${CLAUDE_SKILL_DIR}/scripts/launch-gate-check.py" launch-gate.json` (options: `--json`, `--strict`). The launch is blocked until it passes. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+
 Read references/launch-gate-schema.md when writing or fixing the record.

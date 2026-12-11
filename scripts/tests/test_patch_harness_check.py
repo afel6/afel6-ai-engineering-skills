@@ -158,6 +158,24 @@ class ReferenceEdgeTest(unittest.TestCase):
         for token in ("finishCommit", "recover", "VersionClaimError", "NeedsHuman"):
             self.assertIn(token, text, "TypeScript port is missing %s" % token)
 
+    def test_typescript_port_refuses_a_negative_price(self):
+        # Round 3 decision 5: the port validates the whole staged state the way the Python reference does. The demo is
+        # run when this machine's Node.js can run a .ts file directly; on an older Node.js the test is skipped.
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        ts_path = os.path.join(os.path.dirname(REF), "atomic_commit.ts")
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run([node, ts_path], capture_output=True, text=True, timeout=120, cwd=tmp,
+                                  encoding="utf-8", errors="replace")
+        if "ERR_UNKNOWN_FILE_EXTENSION" in proc.stderr:
+            self.skipTest("this Node.js does not run TypeScript files directly")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertEqual([line for line in lines if not line.endswith(": PASS")], [])
+        for label in ("commit", "negative price refused", "own validator used", "validator off"):
+            self.assertIn(label + ": PASS", lines)
+
 
 class ReferencePatchTest(unittest.TestCase):
     """Array paths, add/remove ops and rollback against the reference:
@@ -270,26 +288,23 @@ class ReferencePatchTest(unittest.TestCase):
     def test_unsupported_op_fails_before_reservation(self):
         with tempfile.TemporaryDirectory() as root:
             store = ref.AtomicStore(root)
-            session = store.stage([{"op": "move", "path": "/a", "value": 1}], 1, "w", "bad op")
             with self.assertRaises(ValueError):
-                store.approve(session)
+                store.stage([{"op": "move", "path": "/a", "value": 1}], 1, "w", "bad op")
             self.assertEqual(store.live_version(), 1)
             self.assertFalse(store.has_pending())
 
     def test_replace_missing_list_index_raises(self):
         with tempfile.TemporaryDirectory() as root:
             store = self._seeded_store(root)
-            session = store.stage([{"path": "/products/9/price", "value": 1}], 2, "w", "bad index")
             with self.assertRaises(ValueError):
-                store.approve(session)
+                store.stage([{"path": "/products/9/price", "value": 1}], 2, "w", "bad index")
             self.assertEqual(store.live_version(), 2)
 
     def test_remove_missing_key_raises(self):
         with tempfile.TemporaryDirectory() as root:
             store = ref.AtomicStore(root)
-            session = store.stage([{"op": "remove", "path": "/nope"}], 1, "w", "bad remove")
-            with self.assertRaises(KeyError):
-                store.approve(session)
+            with self.assertRaises(ValueError):
+                store.stage([{"op": "remove", "path": "/nope"}], 1, "w", "bad remove")
             self.assertEqual(store.live_version(), 1)
 
 
@@ -356,6 +371,47 @@ class InstalledLayoutTest(unittest.TestCase):
                 [sys.executable, os.path.join(scripts_dir, "patch-harness-check.py")],
                 capture_output=True, text=True, cwd=elsewhere, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class StageValidationTest(unittest.TestCase):
+    """stage() validates the whole resulting state and names the winner."""
+
+    def _store(self, root):
+        store = ref.AtomicStore(root)
+        seed = [{"op": "add", "path": "/products", "value": [{"id": "p1", "price": 65, "quantity": 4}]},
+                {"op": "add", "path": "/shipping", "value": {"fee": 5}}]
+        store.approve(store.stage(seed, 1, "seed", "seed"))
+        return store
+
+    def test_invalid_numbers_are_refused_at_stage(self):
+        bad = ([{"path": "/products/0/price", "value": -5}], [{"path": "/products/0/price", "value": "-5"}],
+               [{"path": "/products/0/price", "value": -0.01}], [{"path": "/products/0/price", "value": None}],
+               [{"path": "/products/0/quantity", "value": -1}], [{"path": "/shipping/fee", "value": -5}],
+               [{"path": "/products/0", "value": {"id": "p1", "price": -5, "quantity": 1}}],
+               [{"op": "add", "path": "/products/-", "value": {"id": "p2", "price": -5, "quantity": 1}}])
+        for patches in bad:
+            with self.subTest(patches=patches), tempfile.TemporaryDirectory() as root:
+                store = self._store(root)
+                with self.assertRaises(ValueError):
+                    store.stage(patches, 2, "w", "bad")
+                self.assertEqual(store.live_version(), 2)
+
+    def test_valid_and_custom_validated_patches_stage(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._store(root)
+            store.stage([{"path": "/products/0/price", "value": 0}], 2, "w", "free")
+            store.stage([{"path": "/shipping/fee", "value": -5}], 2, "w", "credit", validator=False)
+
+    def test_loser_error_names_the_winning_session(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self._store(root)
+            first = store.stage([{"path": "/products/0/price", "value": 60}], 2, "a", "a")
+            second = store.stage([{"path": "/products/0/price", "value": 61}], 2, "b", "b")
+            store.approve(first)
+            with self.assertRaises(ref.VersionClaimError) as caught:
+                store.approve(second)
+            self.assertEqual(caught.exception.winner, first)
+            self.assertIn(first, str(caught.exception))
 
 
 if __name__ == "__main__":

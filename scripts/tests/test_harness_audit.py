@@ -1002,5 +1002,58 @@ class TestOsErrors(unittest.TestCase):
             self.assertNotIn("Traceback", buf.getvalue())
 
 
+class TestVendoredAndBypass(unittest.TestCase):
+    """HAR-10 and HAR-11 look at the project's own files only, and
+    HAR-07 does not pass a settings file that turns the prompts off."""
+
+    def test_check_script_inside_a_virtualenv_or_node_modules_does_not_count(self):
+        for vendored in (".venv/lib/python3.12/site-packages/pip/_internal/operations/check.py",
+                         "node_modules/eslint/bin/check-something.js", "venv/bin/check.sh"):
+            with self.subTest(path=vendored):
+                files = dict(COMPLETE)
+                del files["scripts/check.sh"]
+                files[vendored] = "print('not ours')\n"
+                code, out = run_audit(files)
+                self.assertEqual(findings_of(out).get("HAR-11"), "MISSING", out)
+                self.assertNotIn(vendored.split("/")[0] + "/", out)
+
+    def test_progress_file_inside_node_modules_does_not_count(self):
+        files = dict(COMPLETE)
+        del files["PROGRESS.md"]
+        files["node_modules/some-lib/PROGRESS.md"] = "# not ours\n"
+        code, out = run_audit(files)
+        self.assertEqual(findings_of(out).get("HAR-10"), "MISSING", out)
+
+    def test_own_check_script_still_counts(self):
+        files = dict(COMPLETE)
+        files[".venv/lib/check.py"] = "x = 1\n"
+        code, out = run_audit(files)
+        self.assertEqual(code, 0, out)
+        self.assertIn("scripts/check.sh".replace("/", os.sep), out)
+
+    def test_bypass_permissions_fails_har07(self):
+        for mode in ("bypassPermissions", "BypassPermissions "):
+            with self.subTest(mode=mode):
+                files = dict(COMPLETE)
+                settings = json.loads(files[".claude/settings.json"])
+                settings["permissions"]["defaultMode"] = mode
+                files[".claude/settings.json"] = json.dumps(settings)
+                code, out = run_audit(files)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(findings_of(out).get("HAR-07"), "MISSING", out)
+                self.assertIn("bypassPermissions", out)
+
+    def test_other_permission_modes_still_pass_har07(self):
+        for mode in ("default", "acceptEdits", "plan"):
+            with self.subTest(mode=mode):
+                files = dict(COMPLETE)
+                settings = json.loads(files[".claude/settings.json"])
+                settings["permissions"]["defaultMode"] = mode
+                files[".claude/settings.json"] = json.dumps(settings)
+                code, out = run_audit(files)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(findings_of(out).get("HAR-07"), "PRESENT", out)
+
+
 if __name__ == "__main__":
     unittest.main()

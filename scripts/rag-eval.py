@@ -85,6 +85,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -292,6 +293,32 @@ def precision_at_k(retrieved, relevant, k):
     return len(set(relevant) & set(top)) / k
 
 
+_GROUPING_COMMA_RE = re.compile(r",(?=\d{3}(?!\d))")
+
+
+def normalize_number(token):
+    """One spelling per number, so "2020," equals "2020", "20%" equals
+    "20", "1,000" equals "1000" and Arabic-Indic digits equal ASCII
+    digits. Whole tokens only: "20" never equals "2020"."""
+    ascii_digits = "".join(
+        str(unicodedata.digit(ch)) if ch.isdigit() and not ch.isascii() else ch
+        for ch in token)
+    ascii_digits = ascii_digits.rstrip("%").rstrip(",")
+    return _GROUPING_COMMA_RE.sub("", ascii_digits)
+
+
+def numbers_missing_from(claim_text, passage_text):
+    """Numbers stated in the claim that the passage never states
+    (whole-number comparison after normalize_number)."""
+    passage_nums = {normalize_number(m.group(0))
+                    for m in NUMBER_RE.finditer(passage_text or "")}
+    missing = []
+    for m in NUMBER_RE.finditer(claim_text or ""):
+        if normalize_number(m.group(0)) not in passage_nums:
+            missing.append(m.group(0).rstrip(","))
+    return missing
+
+
 def numeric_claims(answer, query):
     """Numbers in the answer that do not also appear in the query.
 
@@ -300,11 +327,13 @@ def numeric_claims(answer, query):
     is a numeric claim, and the skill says numbers must come from the
     retrieved snippets, so it needs a citation.
     """
+    query_nums = {normalize_number(m.group(0))
+                  for m in NUMBER_RE.finditer(query or "")}
     found = []
     for m in NUMBER_RE.finditer(answer or ""):
         token = m.group(0)
-        if token not in (query or ""):
-            found.append(token)
+        if normalize_number(token) not in query_nums:
+            found.append(token.rstrip(","))
     return found
 
 
@@ -480,6 +509,18 @@ def check_claim_support(usable, nli=None, min_coverage=0.2,
                     "message": f"lexical claim-coverage proxy {coverage:.2f} is below the pre-registered floor {min_coverage:.2f} — the cited passage does not even mention what the claim is about (proxy, not entailment)",
                     "evidence": f"claim: {text[:120]}",
                     "remediation": "Cite a passage that actually contains the claim, or drop the claim. A proxy failure is not proof the claim is false — only that the cited passage does not carry it.",
+                })
+            missing_numbers = numbers_missing_from(text, passage)
+            if missing_numbers and coverage >= min_coverage:
+                n_proxy_failed += 1
+                findings.append({
+                    "id": "RAG-08",
+                    "severity": "FAIL",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": f"claim states number(s) {missing_numbers[:3]} that do not appear in its cited passage (whole-number match, not a substring)",
+                    "evidence": f"claim: {text[:120]}",
+                    "remediation": "Quote the number exactly as the cited passage states it, cite the passage that carries it, or drop the claim.",
                 })
             if nli is not None:
                 try:
@@ -894,6 +935,12 @@ def print_text(findings, summary, worst_rows, scanned, unreadable):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Evaluate retrieval metrics and citation mechanics for a RAG run."
     )
@@ -1040,4 +1087,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

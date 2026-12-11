@@ -42,6 +42,7 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
   ```
 
 - A record missing the baseline, the paired cost and latency table, or the pre-registered thresholds fails the check. A decision of "adopt" also fails when the candidate's correct count minus the baseline's correct count is below min_quality_gain, or when the candidate's p50 latency or cost per query is above its pre-registered maximum. The check compares raw counts against thresholds only. It does not test significance, so a pass is not the paired per-question evidence a real decision needs. Before adopting, run the exact McNemar test from evals-and-testing on the per-question outcomes of both patterns, and record b, c and p beside the decision.
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - Define the failure in words before changing the pattern, and name the questions the current pattern gets wrong.
 - Move up only when a measured failure proves the simpler pattern cannot do the job.
 - Change one thing at a time, and re-measure after each change.

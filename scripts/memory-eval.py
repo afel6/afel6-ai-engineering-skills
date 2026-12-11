@@ -182,13 +182,34 @@ NUMERIC_ANSWER_RE = re.compile(
     r"^\s*([$])?\s*([+-])?\s*(\d+(?:\.\d+)?)\s*([a-z%]+)?\s*$",
     re.IGNORECASE,
 )
-NEGATION_WORDS = {"not", "no", "never"}
+NEGATION_WORDS = {
+    "not", "no", "never", "neither", "nor", "cannot",
+    # Arabic: la, laysa (and its feminine and first-person forms),
+    # lam, lan, ghayr.
+    "\u0644\u0627", "\u0644\u064a\u0633", "\u0644\u064a\u0633\u062a",
+    "\u0644\u0633\u062a", "\u0644\u0645", "\u0644\u0646",
+    "\u063a\u064a\u0631",
+}
+# Numerals and separators written the Arabic or the European way,
+# rewritten to the one spelling the number patterns below read.
+_NUMERAL_TABLE = {0x066B: ".", 0x066C: ",", 0x066A: "%", 0x2019: "'"}
+_NUMERAL_TABLE.update({0x0660 + i: str(i) for i in range(10)})
+_NUMERAL_TABLE.update({0x06F0 + i: str(i) for i in range(10)})
+# A comma between digits that is followed by one or two digits only
+# is a decimal comma ("3,5"); a comma followed by exactly three
+# digits stays a thousands separator ("10,000").
+_DECIMAL_COMMA_RE = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")
+
+
+def normalize_numerals(text):
+    """One spelling for numbers: ASCII digits, "." for decimals."""
+    return _DECIMAL_COMMA_RE.sub(".", text.translate(_NUMERAL_TABLE))
 # Clause boundaries for the negation check: sentence ends, and
 # commas — except a comma between two digits, which is a
 # thousands separator inside one number, not a boundary. "10,000"
 # stays one clause so the number survives the split; "10, not 20"
 # still splits, so the negation belongs to the 20, not the 10.
-CLAUSE_SPLIT_RE = re.compile(r"[.!?;\n:]+|(?<!\d),|,(?!\d)")
+CLAUSE_SPLIT_RE = re.compile(r"[.!?;\n:\u061f\u061b\u06d4]+|(?<!\d)[,\u060c]|[,\u060c](?!\d)")
 
 
 def _parse_expected_number(text):
@@ -207,7 +228,7 @@ def _parse_expected_number(text):
     unit: it must match exactly, it never converts. A $ prefix is
     the unit; a word after a $ number is ignored.
     """
-    text = re.sub(r"(?<=\d),(?=\d)", "", text)
+    text = re.sub(r"(?<=\d),(?=\d)", "", normalize_numerals(text))
     match = NUMERIC_ANSWER_RE.match(text)
     if not match:
         return None
@@ -320,7 +341,7 @@ def _match_clauses(output, expected_answer, expected):
     else:
         expected_norm = normalize(expected_answer)
         for clause in clauses:
-            if expected_norm and expected_norm in normalize(clause):
+            if expected_norm and f" {expected_norm} " in f" {normalize(clause)} ":
                 matched.append(clause)
     return matched
 
@@ -426,13 +447,16 @@ def answer_matches(output, expected_answer):
     """
     if _unscorable(expected_answer):
         raise ValueError(f"expected {_unscorable_reason(expected_answer)}")
+    output = normalize_numerals(output)
+    expected_answer = normalize_numerals(expected_answer)
     expected = _parse_expected_number(expected_answer)
     if expected is not None:
         matched = any(
             _number_matches(n, expected) for n in _extract_numbers(output)
         )
     else:
-        matched = normalize(expected_answer) in normalize(output)
+        # Whole tokens, not characters: "Ali" is not in "quality".
+        matched = f" {normalize(expected_answer)} " in f" {normalize(output)} "
     if not matched:
         return False
     return not _is_negated(output, expected_answer, expected)
@@ -550,6 +574,30 @@ def _documents_problem(docs):
     return None
 
 
+def _answer_placement_problem(obj):
+    """Why the answer sits in the wrong place for the kind of
+    question, or None. A multi-document question whose answer one
+    fact carries whole is a single-document question: a retriever
+    passes it without combining anything. A single-document question
+    whose answer no fact carries scores 0 whatever is retrieved."""
+    carriers = [f for f in obj["facts"] if answer_matches(f, obj["answer"])]
+    if is_multi_doc(obj):
+        if carriers:
+            return (
+                f"multi-document question, but one fact alone carries the "
+                f"answer {obj['answer']!r}: {carriers[0][:80]!r}; rewrite the "
+                f"facts so only the combination gives the answer, or list "
+                f"it as a single-document question"
+            )
+    elif not carriers:
+        return (
+            f"single-document question, but no fact carries the answer "
+            f"{obj['answer']!r}; the answer must appear in one of its facts "
+            f"(with its unit, and not negated)"
+        )
+    return None
+
+
 def _read_factset(path):
     items = []
     with open(path, "r", encoding="utf-8") as f:
@@ -566,6 +614,9 @@ def _read_factset(path):
                 raise SystemExit(f"{path}:{line_no}: {problem}")
             if "documents" in obj:
                 obj["facts"] = [fact for d in obj["documents"] for fact in d["facts"]]
+            problem = _answer_placement_problem(obj)
+            if problem:
+                raise SystemExit(f"{path}:{line_no}: {problem}")
             obj["_line"] = line_no
             items.append(obj)
     if not items:
@@ -795,6 +846,12 @@ def held_out_every_value(text):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Run the keyword-retrieval baseline for the memory-vs-rag-research comparison."
     )
@@ -869,4 +926,10 @@ def _fmt(value):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

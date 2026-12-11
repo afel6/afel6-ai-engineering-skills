@@ -56,6 +56,7 @@ required only when the product has user storage.
 
 import argparse
 import json
+import re
 import sys
 from datetime import date
 
@@ -123,6 +124,31 @@ CHECKS = {
     "LGC-08": ("FAIL", "launch-night field missing or false"),
     "LGC-09": ("WARN", "unknown item id or top-level field"),
 }
+
+
+# How a two-tenant step's free-text result is read. A result states an
+# outcome only when it names it and nothing in it says the opposite:
+# "200 OK (not refused)" and "unblocked" do not state a refusal, and a
+# status code counts only as a whole number ("1404 bytes" is not a 404).
+_REFUSAL_RE = re.compile(
+    r"(?<![a-z])(?:refus|deni|deny|forbid|block|reject|unauthori)|(?<!\d)(?:401|403|404)(?!\d)"
+)
+_ALLOWED_RE = re.compile(
+    r"(?<![a-z])(?:allow|permit|grant|succe|ok(?![a-z]))|(?<!\d)2\d\d(?!\d)"
+)
+_UNCHANGED_RE = re.compile(r"(?<![a-z])(?:unchang|intact|identical|same(?![a-z])|match(?:es|ed)?(?![a-z]))")
+_NEGATION_RE = re.compile(r"(?<![a-z])(?:not|no|never|without)(?![a-z])|n't|(?<![a-z])(?:differ|mismatch|modif|changed|delet)")
+
+
+def _states(text, outcome):
+    """True when a free-text step result states the outcome and nothing contrary."""
+    low = " ".join(text.lower().split())
+    if outcome == "refused":
+        return bool(_REFUSAL_RE.search(low)) and not _ALLOWED_RE.search(low) and not _NEGATION_RE.search(low)
+    if outcome == "unchanged":
+        return bool(_UNCHANGED_RE.search(low)) and not _NEGATION_RE.search(low)
+    # allowed: any wording, as long as it does not state a refusal
+    return not _REFUSAL_RE.search(low)
 
 
 def _is_text(value):
@@ -290,6 +316,11 @@ def validate(data):
                 by_id = {}
                 for j, step in enumerate(steps):
                     if isinstance(step, dict) and _is_text(step.get("id")):
+                        if step["id"] in by_id:
+                            add("LGC-07", f"two_tenant_test.steps[{j}].id",
+                                f"two-tenant test step {step['id']} appears twice",
+                                "record each step once, with the result of the final run")
+                            continue
                         by_id[step["id"]] = (j, step)
                 for step_id, expected in TWO_TENANT_STEPS:
                     if step_id not in by_id:
@@ -303,7 +334,14 @@ def validate(data):
                         add("LGC-07", field,
                             f"two-tenant test step {step_id} has no expected and observed result",
                             "record the expected result before the run and the observed result after it")
-                    elif step["observed"] != step["expected"]:
+                    elif not _states(step["expected"], expected):
+                        add("LGC-07", f"{field}.expected",
+                            f"two-tenant test step {step_id} must expect {expected!r}, not {step['expected']!r}",
+                            f"set expected to {expected!r} (a status code may follow, e.g. 'refused (403)'); the skill fixes this step's expected result")
+                    elif not _states(step["observed"], expected) or (
+                        expected == "allowed"
+                        and " ".join(step["observed"].lower().split()) != " ".join(step["expected"].lower().split())
+                    ):
                         add("LGC-07", f"{field}.observed",
                             f"two-tenant test step {step_id} observed {step['observed']!r}, expected {step['expected']!r}",
                             "fix the storage rules so the step matches its expected result, then re-run the test")
@@ -346,6 +384,12 @@ def validate(data):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Validate a launch-gate.json record against the launch-security-checklist skill."
     )
@@ -355,10 +399,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        with open(args.file, "r", encoding="utf-8") as f:
+        with open(args.file, "r", encoding="utf-8-sig") as f:
             raw = f.read()
     except OSError as exc:
         print(f"cannot read {args.file}: {exc}", file=sys.stderr)
+        return 2
+    except UnicodeDecodeError as exc:
+        print(f"{args.file}: not UTF-8 text (save the record as UTF-8): {exc}", file=sys.stderr)
         return 2
     try:
         data = json.loads(raw)
@@ -407,4 +454,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

@@ -1,0 +1,62 @@
+name: Skill Quality Gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  skill-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Repo unit tests and structure checks
+        run: python -m unittest discover -s scripts/tests -v
+
+      - name: Install the skills the way a user does
+        run: python install.py --target "$RUNNER_TEMP/skills" --skills all
+
+      - name: Install the gate tools (pinned)
+        run: pip install --quiet skillevaluator==1.3.1 skillspector==2.13.8 agnix==0.66.0
+
+      # Each tool takes ONE skill folder, so loop over the installed skills.
+      # All three gates block a merge. agnix blocks on any error. SkillEvaluator
+      # and SkillSpector did not pass every skill when they were switched on, so
+      # they block on change: .github/skill-gates-known-failures.txt lists the
+      # skills that did not pass then, and the step fails when a skill outside
+      # the list fails or a skill on the list passes (remove its line). Each
+      # gate runs even when an earlier step failed, so one run shows all three.
+      - name: SkillEvaluator Tier 1, one skill at a time
+        if: success() || failure()
+        run: |
+          failed=""
+          for d in "$RUNNER_TEMP"/skills/*/; do
+            name=$(basename "$d")
+            skillevaluator validate "$d" --tiers 1 --report cli > "se-$name.txt" 2>&1 || failed="$failed $name"
+          done
+          echo "SkillEvaluator tier 1 did not pass:${failed:- none}"
+          python .github/skill-gates-compare.py skillevaluator $failed --log "se-{name}.txt"
+
+      - name: SkillSpector static scan, one skill at a time
+        if: success() || failure()
+        run: |
+          failed=""
+          for d in "$RUNNER_TEMP"/skills/*/; do
+            name=$(basename "$d")
+            skillspector scan "$d" --no-llm > "ss-$name.txt" 2>&1 || failed="$failed $name"
+          done
+          echo "SkillSpector DO NOT INSTALL:${failed:- none}"
+          python .github/skill-gates-compare.py skillspector $failed --log "ss-{name}.txt"
+
+      - name: agnix skill lint
+        if: success() || failure()
+        run: agnix "$RUNNER_TEMP/skills"

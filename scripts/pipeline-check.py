@@ -84,6 +84,7 @@ run means only that the implemented checks passed.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -120,10 +121,12 @@ SUPERSESSION_FIELDS = (
 def load_manifest(path):
     """Read a manifest file. Returns (manifest, problems)."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             manifest = json.load(f)
     except OSError as exc:
         return None, [f"cannot read file: {exc}"]
+    except UnicodeDecodeError as exc:
+        return None, [f"not UTF-8 text (save the manifest as UTF-8): {exc}"]
     except json.JSONDecodeError as exc:
         return None, [f"not valid JSON: {exc}"]
     if not isinstance(manifest, dict):
@@ -141,14 +144,14 @@ def validate_manifest(manifest):
         if field not in manifest:
             problems.append(f"manifest has no '{field}' field")
     for field in INT_FIELDS:
-        if field in manifest and not isinstance(manifest[field], int):
+        if field in manifest and (isinstance(manifest[field], bool) or not isinstance(manifest[field], int)):
             problems.append(f"'{field}' is not an integer")
         elif field in manifest and manifest[field] < 0:
             problems.append(f"'{field}' is negative")
     if "row_count_tolerance" in manifest:
         tol = manifest["row_count_tolerance"]
-        if not isinstance(tol, (int, float)) or isinstance(tol, bool):
-            problems.append("'row_count_tolerance' is not a number")
+        if not isinstance(tol, (int, float)) or isinstance(tol, bool) or not math.isfinite(tol):
+            problems.append("'row_count_tolerance' is not a finite number")
         elif tol < 0 or tol > 1:
             problems.append("'row_count_tolerance' is outside 0 to 1")
     if "status" in manifest and manifest["status"] not in ("success", "failed"):
@@ -166,8 +169,10 @@ def validate_manifest(manifest):
             if check.get("status") not in ("pass", "fail", "warn"):
                 problems.append(f"check {i} has status {check.get('status')!r}, expected 'pass', 'fail' or 'warn'")
             for field in ("rows_checked", "failures"):
-                if field in check and not isinstance(check[field], int):
+                if field in check and (isinstance(check[field], bool) or not isinstance(check[field], int)):
                     problems.append(f"check {i} '{field}' is not an integer")
+                elif field in check and check[field] < 0:
+                    problems.append(f"check {i} '{field}' is negative")
     if "supersessions" in manifest:
         entries = manifest["supersessions"]
         if not isinstance(entries, list):
@@ -194,7 +199,9 @@ def evaluate(manifest):
     """
     findings = []
     checks = manifest.get("checks", [])
-    n_checks = len(checks) if isinstance(checks, list) else 0
+    if not isinstance(checks, list):
+        checks = []
+    n_checks = len(checks)
     n_rows = manifest.get("rows_read", 0) if isinstance(manifest.get("rows_read"), int) else 0
     summary = {"n_rows_read": n_rows, "n_checks": n_checks}
 
@@ -226,7 +233,10 @@ def evaluate(manifest):
             "evidence": "row_count_tolerance field missing",
             "remediation": "Declare the tolerance in the manifest before the run, beside the reason it was chosen.",
         })
-    elif all(isinstance(manifest.get(f), int) for f in INT_FIELDS):
+    elif (all(isinstance(manifest.get(f), int) and not isinstance(manifest.get(f), bool) for f in INT_FIELDS)
+          and isinstance(manifest["row_count_tolerance"], (int, float))
+          and not isinstance(manifest["row_count_tolerance"], bool)
+          and math.isfinite(manifest["row_count_tolerance"])):
         read = manifest["rows_read"]
         written = manifest["rows_written"]
         expected = read - manifest["rows_deduped"] - manifest["rows_quarantined"]
@@ -295,7 +305,7 @@ def evaluate(manifest):
             "evidence": "schema_version field missing",
             "remediation": "Record the schema version in the manifest for every run.",
         })
-    elif not isinstance(manifest["schema_version"], int):
+    elif isinstance(manifest["schema_version"], bool) or not isinstance(manifest["schema_version"], int):
         findings.append({
             "id": "PIP-06",
             "severity": "FAIL",
@@ -599,6 +609,12 @@ def print_text(findings, summary, scanned, unreadable):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Validate a pipeline run manifest: rows in vs out, checks, and schema version."
     )
@@ -685,4 +701,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

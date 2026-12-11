@@ -1,0 +1,1 @@
+{"query": "What was revenue?", "retrieved": ["d1", "d2", "d3", "d4", "d5"], "relevant": ["d1"], "answer": "Revenue was 5.2 billion [d1].", "cited": ["d1"], "claims": [{"text": "Revenue was 5.2 billion", "cited": ["d1"]}], "passages": {"d1": "Revenue was 7.9 billion."}}

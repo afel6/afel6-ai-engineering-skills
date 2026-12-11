@@ -224,6 +224,8 @@ CALL_PATTERNS = (
     re.compile(r"\baiohttp\b"),
     re.compile(r"\bopenai\s*\.\s*(ChatCompletion|Completion|Embedding|Audio|images|chat)\b"),
     re.compile(r"\banthropic\s*\.\s*(messages|completions)\b"),
+    re.compile(r"\blitellm\s*\.\s*a?(?:completion|embedding)\s*\("),
+    re.compile(r"\binit_chat_model\s*\("),
     re.compile(r"\bfetch\s*\("),
     re.compile(r"\baxios\s*\.\s*(get|post|put|delete|patch|request)\s*\("),
     re.compile(r"\baxios\s*\("),
@@ -237,6 +239,39 @@ CALL_PATTERNS = (
     re.compile(r"\bcurl\s+"),
     re.compile(r"\bwget\s+"),
 )
+
+# SDK client constructors. A hosted SDK client reaches its provider's
+# host unless the constructor is given another base URL, so the
+# constructor is the call site: with no URL in the statement the call
+# goes to the default host below. A constructor given a literal URL
+# (base_url="http://localhost:11434/v1") is read by that URL like any
+# other call; one given a base URL the scanner cannot read stays a
+# dynamic-URL warning.
+SDK_DEFAULT_HOSTS = (
+    (re.compile(r"\b(?:Async)?AzureOpenAI\s*\(|\bAzureChatOpenAI\s*\(|\bAzureOpenAIEmbeddings\s*\("), "openai.azure.com"),
+    (re.compile(r"\b(?:Async)?OpenAI\s*\(|\bChatOpenAI\s*\(|\bOpenAIEmbeddings\s*\("), "api.openai.com"),
+    (re.compile(r"\b(?:Async)?Anthropic\s*\(|\bChatAnthropic\s*\("), "api.anthropic.com"),
+    (re.compile(r"\bChatGoogleGenerativeAI\s*\(|\bgenai\s*\.\s*(?:GenerativeModel|Client)\s*\("), "generativelanguage.googleapis.com"),
+    (re.compile(r"\b(?:Async)?Groq\s*\(|\bChatGroq\s*\("), "api.groq.com"),
+    (re.compile(r"\bMistral(?:Client)?\s*\(|\bChatMistralAI\s*\("), "api.mistral.ai"),
+    (re.compile(r"\bcohere\s*\.\s*(?:Async)?Client(?:V2)?\s*\(|\bChatCohere\s*\("), "api.cohere.com"),
+)
+_SDK_BASE_URL_RE = re.compile(r"\b(?:base_url|baseURL|azure_endpoint|endpoint|api_base|openai_api_base)\b")
+# A method call on a client built elsewhere (client.chat.completions.create).
+# Reported only in a file with no SDK constructor of its own, where the
+# constructor finding cannot stand in for it.
+SDK_METHOD_RE = re.compile(
+    r"\b\w+\s*\.\s*(?:chat\s*\.\s*completions|responses|embeddings)\s*\.\s*(?:create|parse|stream)\s*\("
+)
+
+
+def _sdk_default_host(code_text):
+    """Default host of an SDK constructor in the code, or None."""
+    for pattern, host in SDK_DEFAULT_HOSTS:
+        if pattern.search(code_text):
+            return host
+    return None
+
 
 URL_RE = re.compile(r"https?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
 WSS_RE = re.compile(r"wss?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
@@ -271,27 +306,99 @@ def _test_references_opt_in(node):
     return False
 
 
+_FALSY_CONSTS = (False, 0, "", "0", "false", "False", "no", "off", None)
+_TRUTHY_CONSTS = (True, 1, "1", "true", "True", "yes", "on")
+
+
+def _opt_in_polarity(node):
+    """Which branch of an if is reached only with the opt-in flag on.
+
+    Returns "body" when the condition can only be true with the flag on
+    (if USE_HOSTED:, if USE_HOSTED and consent:), "else" when it can only
+    be false with the flag on (if not USE_HOSTED:, if offline or not
+    USE_HOSTED:, if FLAG == "0":, if FLAG in ("0", "false"):), "none"
+    when the condition names the flag but neither branch is tied to it
+    (if consent and not USE_HOSTED:), and None when it does not name
+    the flag at all.
+    """
+    if not _test_references_opt_in(node):
+        return None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        inner = _opt_in_polarity(node.operand)
+        return {"body": "else", "else": "body"}.get(inner, inner)
+    if isinstance(node, ast.BoolOp):
+        parts = [_opt_in_polarity(v) for v in node.values]
+        if isinstance(node.op, ast.And):
+            return "body" if "body" in parts else "none"
+        if "else" in parts:
+            return "else"
+        return "body" if all(p == "body" for p in parts) else "none"
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and _test_references_opt_in(node.left):
+        op, comp = node.ops[0], node.comparators[0]
+        values = None
+        if isinstance(comp, ast.Constant):
+            values = [comp.value]
+        elif isinstance(comp, (ast.Tuple, ast.List, ast.Set)) and all(
+            isinstance(e, ast.Constant) for e in comp.elts
+        ):
+            values = [e.value for e in comp.elts]
+        if values:
+            falsy = all(any(v is c or (type(v) is type(c) and v == c) for c in _FALSY_CONSTS) for v in values)
+            truthy = all(any(v is c or (type(v) is type(c) and v == c) for c in _TRUTHY_CONSTS) for v in values)
+            if isinstance(op, (ast.Eq, ast.Is, ast.In)):
+                return "else" if falsy else "body"
+            if isinstance(op, (ast.NotEq, ast.IsNot, ast.NotIn)):
+                return "body" if falsy else ("else" if truthy else "none")
+    return "body"
+
+
+def _terminates(stmts):
+    """True when a block always leaves the enclosing function or loop."""
+    return bool(stmts) and isinstance(stmts[-1], (ast.Return, ast.Raise, ast.Continue, ast.Break))
+
+
 def guarded_lines_for_python(text):
     """Line numbers covered by an opt-in-guarded if body, or None.
 
     Parses the file and returns the set of lines that sit inside the
     body of an if whose condition names an opt-in flag — the body only,
-    not the else branch, which runs when the flag is off. Returns None
-    when the file cannot be parsed, so the caller can fall back to the
-    file-text check. What this does not recognise: a guard by early
-    return (if not FLAG: return, then the call below it) — the call is
-    not lexically inside an if, so it is reported unguarded. Restructure
-    it as a wrapping if, or waive it in writing.
+    not the else branch, which runs when the flag is off. An inverted
+    guard (if not FLAG:) is unguarded in its body (only its else branch
+    runs when the flag is on). Returns None when the file cannot be
+    parsed, so the caller can fall back to the file-text check.
     """
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return None
     guarded = set()
+
+    def mark(stmts):
+        for stmt in stmts:
+            guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.If) and _test_references_opt_in(node.test):
-            for stmt in node.body:
-                guarded.update(range(stmt.lineno, (stmt.end_lineno or stmt.lineno) + 1))
+        if isinstance(node, ast.If):
+            polarity = _opt_in_polarity(node.test)
+            if polarity == "body":
+                mark(node.body)
+            elif polarity == "else":
+                mark(node.orelse)
+        # A guard by early exit: "if not FLAG: return ..." with no else
+        # guards every statement after it in the same block.
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if not isinstance(block, list):
+                continue
+            for i, stmt in enumerate(block):
+                if (
+                    isinstance(stmt, ast.If)
+                    and not stmt.orelse
+                    and _opt_in_polarity(stmt.test) == "else"
+                    and _terminates(stmt.body)
+                ):
+                    mark(block[i + 1:])
+                    break
     return guarded
 
 
@@ -1065,6 +1172,9 @@ def scan(root, allow_hosts):
             local_runtime = True
 
         units, is_js, stripped_lines = _call_units(path, text)
+        file_has_sdk_client = _sdk_default_host(
+            strip_js_strings(text) if is_js else "\n".join(stripped_lines) if stripped_lines is not None else text
+        ) is not None
         if rel.endswith(".py"):
             file_guards[rel] = guarded_lines_for_python(text)
             constants = _module_constants_py(text)
@@ -1091,6 +1201,11 @@ def scan(root, allow_hosts):
             else:
                 code_text = unit_text
             is_call = any(p.search(code_text) for p in CALL_PATTERNS)
+            sdk_host = _sdk_default_host(code_text)
+            if sdk_host:
+                is_call = True
+            elif not is_call and SDK_METHOD_RE.search(code_text) and not file_has_sdk_client:
+                is_call = True
             if not is_call and _URL_ASSIGN_RE.match(unit_text):
                 continue  # a named URL constant definition, not a call site
             has_url = bool(URL_RE.search(unit_text) or WSS_RE.search(unit_text))
@@ -1110,6 +1225,8 @@ def scan(root, allow_hosts):
                     req_name = _urlopen_request_arg(code_text)
                     if req_name is not None and req_name in request_vars:
                         host, kind = request_vars[req_name], "literal"
+                    elif sdk_host and not has_url and not _SDK_BASE_URL_RE.search(code_text):
+                        host, kind = sdk_host, "literal"
             evidence = redact_evidence(lines[line_no - 1].strip())[:160]
             if kind == "relative":
                 continue  # same-origin path, not an outbound call
@@ -1263,6 +1380,12 @@ def scan(root, allow_hosts):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Check what leaves the machine: list outbound call sites and flag hosted-model calls."
     )
@@ -1332,4 +1455,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

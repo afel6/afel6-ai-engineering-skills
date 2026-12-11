@@ -35,10 +35,11 @@ def run_rag(files, args=None, env=None):
         for rel, content in files.items():
             path = os.path.join(root, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
         cmd = [sys.executable, SCRIPT, root] + (args or [])
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=env,
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=env,
                               timeout=script_runs.RUN_TIMEOUT_SECONDS)
         return proc.returncode, proc.stdout, proc.stderr
 
@@ -49,7 +50,8 @@ def run_rag_file(content, args=None, env=None):
 
 def run_self_test(args=None):
     cmd = [sys.executable, SCRIPT, "--self-test"] + (args or [])
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
     return proc.returncode, proc.stdout, proc.stderr
 
 

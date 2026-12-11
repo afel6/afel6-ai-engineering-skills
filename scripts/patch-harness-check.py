@@ -78,6 +78,8 @@ def load_reference(path=REF_PATH):
     if not os.path.isfile(path):
         raise FileNotFoundError("no such module: %s" % path)
     spec = importlib.util.spec_from_file_location("atomic_commit_ref", path)
+    if spec is None or spec.loader is None:
+        raise OSError("not a Python module: %s" % path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -261,6 +263,12 @@ def run_all(ref_path=REF_PATH):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Run the four required concurrency and crash tests for the deterministic-agent-harness atomic commit.")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
@@ -290,4 +298,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

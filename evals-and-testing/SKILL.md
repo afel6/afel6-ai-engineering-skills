@@ -34,6 +34,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/eval-check.py" <dir> [--baseline FILE] [--ca
 ```
 
   `<dir>` holds `baseline.jsonl` and `candidate.jsonl` (and optionally `golden.jsonl`), one row per case: `{"id": "q-001", "correct": true}`. Run `--help` for the rest. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - Re-run the full set after every fix. Confirm the fix helped the failing cases without hurting the others.
 
 ## Keep the evaluator independent

@@ -21,6 +21,8 @@ import {
   CONTRAST_NORMAL,
   CONTRAST_LARGE,
   CONTRAST_NON_TEXT,
+  NON_TEXT_MANUAL,
+  blendOver,
 } from "./wcag-deslop-check.mjs";
 
 test("parseColor reads hex and rgb forms", () => {
@@ -155,4 +157,22 @@ test("de-slop passes a clean snapshot and keeps taste manual", () => {
     assert.equal(byId[id].status, "manual", id);
   }
   assert.equal(results.filter((r) => r.status === "fail").length, 0);
+});
+
+test("semi-transparent text is blended over its background before the ratio", () => {
+  const faint = checkContrastElement({ text: "muted", selector: "p.muted", fg: "rgba(0, 0, 0, 0.3)",
+    bg: "rgb(255, 255, 255)", fontSizePx: 16, fontWeight: "400" });
+  assert.equal(faint.status, "fail");
+  assert.ok(faint.ratio < 3, `ratio was ${faint.ratio}`);
+  const solid = checkContrastElement({ text: "solid", selector: "p", fg: "rgba(0, 0, 0, 1)",
+    bg: "rgb(255, 255, 255)", fontSizePx: 16, fontWeight: "400" });
+  assert.equal(solid.status, "pass");
+  assert.equal(Math.round(solid.ratio), 21);
+  assert.deepEqual(blendOver({ r: 0, g: 0, b: 0, a: 0.5 }, { r: 255, g: 255, b: 255, a: 1 }),
+    { r: 127.5, g: 127.5, b: 127.5, a: 1 });
+});
+
+test("non-text contrast is reported as manual, never as a pass", () => {
+  assert.equal(NON_TEXT_MANUAL.status, "manual");
+  assert.equal(NON_TEXT_MANUAL.id, "contrast-non-text");
 });

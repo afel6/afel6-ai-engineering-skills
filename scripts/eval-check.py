@@ -138,14 +138,14 @@ def wilson_interval(p_hat, n, z=Z_95):
 def paired_difference_ci(a, b, c, d, z=Z_95):
     """Newcombe (1998) method 10: 95% CI for the paired difference.
 
-    Robert G. Newcombe, "Two-sided confidence intervals for the single
-    proportion: comparison of seven methods", Statistics in Medicine
-    17(8):857-872 (1998), method 10, as implemented for paired
-    proportions by StatsDirect and by statsmodels'
+    Robert G. Newcombe, "Improved confidence intervals for the difference
+    between binomial proportions based on paired data", Statistics in
+    Medicine 17(22):2635-2650 (1998), method 10, as implemented for
+    paired proportions by StatsDirect and by statsmodels'
     confint_proportions_paired (method "newcomb"), and recommended for
     paired data by Fagerland, Lydersen and Laake, "The McNemar test for
     binary matched-pairs data: mid-p and asymptotic are better than
-    exact conditional", BMC Medical Research Methodology 14:135 (2014).
+    exact conditional", BMC Medical Research Methodology 13:91 (2013).
 
     a = both right, b = baseline wrong / candidate right,
     c = baseline right / candidate wrong, d = both wrong, n = a+b+c+d.
@@ -899,6 +899,12 @@ def print_text(findings, summary, scanned, unreadable):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Compare two paired evaluation runs on the same golden set."
     )
@@ -1006,4 +1012,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

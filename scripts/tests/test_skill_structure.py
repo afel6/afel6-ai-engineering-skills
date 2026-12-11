@@ -5,7 +5,7 @@ at run time. Run from the repo root:
 
     python3 -m unittest discover -s scripts/tests -p "test_skill_structure.py" -v
 
-The "rule N:" labels in failure messages refer to these seven rules:
+The "rule N:" labels in failure messages refer to these eight rules:
 
 1. SKILL.md has closed frontmatter.
 2. The name equals the folder name and the skill.yaml name (quotes removed).
@@ -15,6 +15,10 @@ The "rule N:" labels in failure messages refer to these seven rules:
 6. No .md file contains "muse.connector_search".
 7. scripts/ and examples/ paths appear only as ${CLAUDE_SKILL_DIR}/...
    (or inside the skill's installed copy, .../skills/<skill>/...).
+8. A references/worked-checks.md, the file a trimmed SKILL.md points to with
+   "(Full detail in `references/worked-checks.md`.)", has one "## " section
+   per SKILL.md section it covers, in SKILL.md's order, so the full text of
+   a shortened rule is found under the heading the rule has in SKILL.md.
 """
 
 import os
@@ -180,6 +184,22 @@ class SkillStructureTest(unittest.TestCase):
                 self.check_md_lines(
                     skill, lambda line, s=skill: unanchored_paths(line, s),
                     "rule 7: path not under ${CLAUDE_SKILL_DIR}/")
+
+    def test_worked_checks_sections_follow_skill_md(self):
+        checked = 0
+        for skill in self.skills():
+            path = os.path.join(REPO_ROOT, skill, "references", "worked-checks.md")
+            if not os.path.isfile(path):
+                continue
+            checked += 1
+            with self.subTest(skill=skill):
+                heading = re.compile(r"^## (.+)$", re.MULTILINE)
+                own = heading.findall(read_text(path))
+                in_skill = heading.findall(read_text(os.path.join(REPO_ROOT, skill, "SKILL.md")))
+                self.assertEqual(sorted(set(own)), sorted(own), "rule 8: a section heading is repeated")
+                self.assertEqual([h for h in own if h not in in_skill], [], "rule 8: heading not in SKILL.md")
+                self.assertEqual(own, [h for h in in_skill if h in own], "rule 8: sections not in SKILL.md order")
+        self.assertGreaterEqual(checked, 6, "expected the six trimmed skills to carry references/worked-checks.md")
 
     def test_path_matcher_on_literals(self):
         ok = ['python "${CLAUDE_SKILL_DIR}/scripts/x.py"', "transcripts/",

@@ -127,7 +127,7 @@ SELF_TEST = {
     "cache_calls": 0.8,      # ...on 80 percent of calls
     "cache_read_multiplier": 0.1,    # a cache read costs 0.1x the input price
     "cache_write_multiplier": 1.25,  # a cache write costs 1.25x the input price
-    "routing_share": 0.30,   # 30 percent of output moves to a free local model
+    "routing_share": 0.30,   # 30 percent of calls move to a free local model
     "filter_cut": 0.25,      # filtering cuts input tokens by a quarter
     "expected": {"baseline": 3500.0, "after_cache": 2830.0,
                  "after_routing": 1981.0, "after_filtering": 1748.25},
@@ -150,7 +150,7 @@ def price_number(key, value):
 def load_prices(args):
     prices = dict(DEFAULT_PRICES)
     if args.prices_file:
-        with open(args.prices_file, "r", encoding="utf-8") as f:
+        with open(args.prices_file, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("prices file must hold a JSON object")
@@ -174,7 +174,7 @@ def local_rate_text(prices):
 def load_log(path):
     """Return (rows, error). Accepts a JSON list or {"rows": [...]}."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
     except (OSError, ValueError) as e:
         return None, f"cannot read {path}: {e}"
@@ -303,12 +303,34 @@ def cache_economics(rows, prices, free_models):
     }
 
 
-def close_enough(expected, stated):
-    # A recomputation past the float range is inf: no stated cost matches it.
-    return math.isfinite(expected) and abs(expected - stated) <= max(0.01, abs(expected) * 0.001)
+REL_TOLERANCE = 0.005   # 0.5 percent, per row and for the log total
 
 
-def check_rows(rows, source, prices, free_models, verbose):
+def close_enough(expected, stated, cost_decimals=None):
+    # Relative tolerance (0.5%) with a tiny float-rounding floor so sub-cent
+    # rows cannot be under-reported by 40% and still pass. A log that
+    # rounds each cost to N decimals (--cost-decimals N) is allowed half
+    # a unit of the last decimal per row; the log total is still held
+    # to 0.5% (see total_mismatch), so rounding cannot hide a drift.
+    allowed = max(1e-6, abs(expected) * REL_TOLERANCE)
+    if cost_decimals is not None:
+        allowed = max(allowed, 0.5 * 10 ** (-cost_decimals) + 1e-12)
+    return math.isfinite(expected) and abs(expected - stated) <= allowed
+
+
+def total_mismatch(expected_total, stated_total):
+    """True when the stated log total is more than 0.5% from the recomputed one."""
+    return abs(expected_total - stated_total) > max(1e-6, abs(expected_total) * REL_TOLERANCE)
+
+
+def fmt_cost(value):
+    """Two decimals for amounts of 1 or more, four significant digits below."""
+    if value == 0 or abs(value) >= 1:
+        return f"{value:.2f}"
+    return f"{value:.4g}"
+
+
+def check_rows(rows, source, prices, free_models, verbose, cost_decimals=None):
     """Return (findings, totals, by_task, by_model, checked, skipped)."""
     findings = []
     by_task = {}
@@ -348,10 +370,10 @@ def check_rows(rows, source, prices, free_models, verbose):
                 f"-> expected {expected:.4f} (stated {stated:.4f}, diff {stated - expected:+.4f}, "
                 f"cache-write cost {cache_write_cost(row, prices, free_models):.4f})"
             )
-        if not close_enough(expected, stated):
+        if not close_enough(expected, stated, cost_decimals):
             findings.append({
                 "id": "COST-01", "severity": "FAIL", "file": source, "line": n,
-                "message": f"row {n} ({task}/{model}): stated cost {stated} does not match recomputation {expected:.4f}",
+                "message": f"row {n} ({task}/{model}): stated cost {stated} does not match recomputation {expected:.6g}",
                 "evidence": json.dumps(row)[:160],
                 "remediation": "fix the logged cost or the token counts; re-run with --verbose to see the arithmetic",
             })
@@ -728,6 +750,12 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Verify cost arithmetic: recompute logged costs from tokens and prices."
     )
@@ -742,6 +770,8 @@ def main(argv=None):
                         help="the saving method being claimed; the script refuses the claim if its inputs did not change")
     parser.add_argument("--self-test", action="store_true", help="recompute the skill's worked example and assert 1,748.25")
     parser.add_argument("--verbose", action="store_true", help="print the recomputation for each row")
+    parser.add_argument("--cost-decimals", type=int, default=None, metavar="N",
+                        help="the log rounds each cost to N decimals: allow half a unit of the last decimal per row (the log total must still be within 0.5 percent)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
     args = parser.parse_args(argv)
@@ -810,13 +840,13 @@ def main(argv=None):
         rows, err = load_log(source)
         if err:
             findings.append({
-                "id": "COST-05", "severity": "WARN", "file": source, "line": 0,
+                "id": "COST-05", "severity": "FAIL", "file": source, "line": 0,
                 "message": err, "evidence": "",
                 "remediation": "fix the log file so it holds a JSON list of rows",
             })
             continue
         all_rows.extend(rows)
-        f, t, m, c, s = check_rows(rows, source, prices, free_models, args.verbose)
+        f, t, m, c, s = check_rows(rows, source, prices, free_models, args.verbose, args.cost_decimals)
         findings.extend(f)
         checked += c
         skipped += s
@@ -864,6 +894,15 @@ def main(argv=None):
     # 1.25x premium — and it is a warning here, because a single log
     # makes no saving claim to fail.
     if totals is not None and not (args.before and args.after):
+        if totals["cached_tokens"] > 0 and totals["cache_write_tokens"] == 0 \
+                and prices.get("cache_write_per_1k", 0.0) > prices["input_per_1k"]:
+            findings.append({
+                "id": "COST-06", "severity": "WARN",
+                "file": sources[0] if sources else ".", "line": 0,
+                "message": f"cached reads present ({totals['cached_tokens']:.0f} tokens) but no cache-write tokens recorded — the write premium ({prices.get('cache_write_per_1k', 0.0)} per 1k, above the plain input rate {prices['input_per_1k']}) is unaccounted for",
+                "evidence": f"cache_write_tokens is 0 across {totals['rows']} rows",
+                "remediation": "log cache_write_tokens per invocation or set cache_write_per_1k to the input rate if writes are free",
+            })
         if totals["cache_write_cost"] > totals["cache_read_saving"] + 1e-9:
             findings.append({
                 "id": "COST-06", "severity": "WARN",
@@ -876,9 +915,23 @@ def main(argv=None):
                 "remediation": "raise the hit rate so each write is read more than once, or drop caching for this task — the write premium is real money, not an accounting detail",
             })
 
+    total_cost = sum(v["cost"] for v in by_task.values())
+    recomputed_total = totals["cost"] if totals else 0.0
+    # Only when every row passed on its own: a row that already failed
+    # COST-01 explains the gap, and one finding per cause is enough.
+    row_failed = any(f["id"] == "COST-01" for f in findings)
+    if totals is not None and not (args.before and args.after) and not row_failed \
+            and total_mismatch(recomputed_total, total_cost):
+        findings.append({
+            "id": "COST-01", "severity": "FAIL",
+            "file": sources[0] if sources else ".", "line": 0,
+            "message": f"log total: stated costs sum to {total_cost:.6g} but the rows recompute to {recomputed_total:.6g} "
+                       f"({(total_cost - recomputed_total) / recomputed_total * 100 if recomputed_total else 0.0:+.2f}%, allowed 0.5%)",
+            "evidence": f"{checked} rows checked",
+            "remediation": "log each cost unrounded, or fix the prices; rows inside the per-row tolerance can still drift the total",
+        })
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
-    total_cost = sum(v["cost"] for v in by_task.values())
     top_drivers = sorted(by_task.items(), key=lambda kv: kv[1]["cost"], reverse=True)[:5]
 
     if args.json:
@@ -887,6 +940,7 @@ def main(argv=None):
             "rows_checked": checked,
             "rows_skipped": skipped,
             "total_cost": total_cost,
+            "recomputed_total_cost": recomputed_total,
             "completed": totals["completed"] if totals else 0,
             "completed_measured": totals["completed_measured"] if totals else 0,
             "completed_assumed": totals["completed_assumed"] if totals else 0,
@@ -921,7 +975,7 @@ def main(argv=None):
     if top_drivers:
         print("\nTop cost drivers (by task):")
         for task, agg in top_drivers:
-            print(f"  {task}: {agg['cost']:.2f} over {agg['rows']} rows")
+            print(f"  {task}: {fmt_cost(agg['cost'])} over {agg['rows']} rows")
     if savings is not None:
         print(f"\nSavings: before {savings['before_cost']:.2f} -> after {savings['after_cost']:.2f} "
               f"({savings['saving']:+.2f}, {savings['saving_pct']:+.1f}%)")
@@ -942,7 +996,7 @@ def main(argv=None):
               f"{savings['cache_net_after']:+.2f}")
     if totals is not None:
         cpc = totals["cost_per_completed"]
-        cpc_text = f"{cpc:.2f}" if cpc is not None else "cannot be computed (no completed tasks)"
+        cpc_text = fmt_cost(cpc) if cpc is not None else "cannot be computed (no completed tasks)"
         print(f"Cost per completed task: {cpc_text} "
               f"(completed: {totals['completed_measured']} measured + "
               f"{totals['completed_assumed']} assumed (missing field))")
@@ -951,7 +1005,8 @@ def main(argv=None):
                   f"({totals['cache_write_tokens']:.0f} tokens written); "
                   f"cached reads saved {totals['cache_read_saving']:.2f} "
                   f"(net {totals['cache_net']:+.2f})")
-    print(f"\nChecked {checked} rows ({skipped} skipped), total cost {total_cost:.2f}.")
+    print(f"\nChecked {checked} rows ({skipped} skipped), total cost {fmt_cost(total_cost)} stated, "
+          f"{fmt_cost(recomputed_total)} recomputed.")
     print(f"{failed} failed, {warned} warnings.")
     print("A passing run means only that the arithmetic in these logs checks out")
     print("against these prices. It does not prove the system is cheap, the")
@@ -962,4 +1017,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

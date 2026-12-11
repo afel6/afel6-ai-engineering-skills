@@ -3,9 +3,11 @@
 // This is the executable half of the real-world-testing skill's
 // accessibility and de-slop sections. It loads a page in Playwright,
 // computes WCAG contrast ratios for visible text against the thresholds
-// the skill states (4.5:1 normal text, 3:1 large text, 3:1 non-text
-// components), and runs the automatable half of the skill's 20 de-slop
-// checks against the live DOM.
+// the skill states (4.5:1 normal text, 3:1 large text), blending
+// semi-transparent text over its background first, and runs the
+// automatable half of the skill's 20 de-slop checks against the live
+// DOM. The 3:1 threshold for non-text components is NOT automated: it
+// is printed as a manual line on every run.
 //
 // What it does NOT do: the de-slop checks that need human taste stay
 // MANUAL — "say what the product actually does", "make each card say
@@ -118,6 +120,22 @@ export function contrastRatio(fg, bg) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// A colour with alpha below 1 is drawn blended over what is behind it, so
+// the colour the eye sees is the blend, not the declared one. Pure.
+export function blendOver(fg, bg) {
+  const a = typeof fg.a === "number" ? Math.min(Math.max(fg.a, 0), 1) : 1;
+  if (a >= 1) return fg;
+  return { r: fg.r * a + bg.r * (1 - a), g: fg.g * a + bg.g * (1 - a), b: fg.b * a + bg.b * (1 - a), a: 1 };
+}
+
+// The 3:1 threshold for non-text parts (input borders, icons, focus rings)
+// is not collected from the page, so it is reported as manual on every run
+// and never as a pass.
+export const NON_TEXT_MANUAL = {
+  id: "contrast-non-text", name: "WCAG non-text contrast (3:1)", status: "manual",
+  detail: "not automated: check input and button borders, icons and focus rings against 3:1 by hand",
+};
+
 // WCAG large text: 18pt (24px) or larger, or 14pt (18.66px) bold and larger.
 export function isLargeText(fontSizePx, fontWeight) {
   if (fontSizePx >= 24) return true;
@@ -138,7 +156,7 @@ export function checkContrastElement(el) {
     return { id: "contrast", name: "WCAG contrast", status: "manual",
       detail: `could not parse colours for ${el.selector || el.text} (fg ${el.fg}, bg ${el.bg})` };
   }
-  const ratio = contrastRatio(fg, bg);
+  const ratio = contrastRatio(blendOver(fg, bg), bg);
   const threshold = contrastThreshold(el);
   const label = `${el.selector || el.text.slice(0, 40)}: ${ratio.toFixed(2)}:1, needs ${threshold}:1`;
   return {
@@ -470,7 +488,7 @@ async function main(argv) {
   try {
     ({ chromium } = await import("playwright"));
   } catch {
-    console.error("Playwright is not installed. Run: npm install playwright && npx playwright install chromium");
+    console.error("Playwright cannot be imported from this script's folder. Run: npm install --prefix <the skill folder> playwright, then npx playwright install chromium (a plain npm install in your project is not found when the skill lives outside it).");
     return 2;
   }
   let browser;
@@ -492,6 +510,7 @@ async function main(argv) {
         detail: `${textEls.length} text elements checked, all meet their WCAG AA threshold (4.5:1 normal, 3:1 large)` });
     }
     for (const r of contrastResults.filter((x) => x.status === "manual")) results.push(r);
+    results.push(NON_TEXT_MANUAL);
     results.push(...checkDeslop(snapshot));
     printResults(results, asJson);
     return results.some((r) => r.status === "fail") ? 1 : 0;

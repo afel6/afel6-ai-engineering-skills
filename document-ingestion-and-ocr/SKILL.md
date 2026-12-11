@@ -18,6 +18,7 @@ This skill checks that an ingested PDF or scanned page can be trusted before its
 ## Catch layout parsing failures first
 
 - Run the layout check on every ingested document before the text enters any index: run `python "${CLAUDE_SKILL_DIR}/scripts/doc-layout-check.py" layout.json` and read the DOC-01 to DOC-07 findings in the output, which name the page, the blocks and the reason. Add `--json` for machine output; `--self-test` runs the checker on one clean and one broken built-in layout. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - Treat two text blocks printed on top of each other as a failed parse, never as a real layout: the checker flags them as DOC-01 when their overlap covers more than 10 percent of the smaller block, and you fix the parser for that page or drop the page instead of indexing both texts.
 - Treat a block with no usable bounding box as a failed parse, because no later check can trust geometry it cannot see: the checker flags it as DOC-06, and you give every block x0, y0, x1 and y1 with x1 greater than x0 and y1 greater than y0 before you trust anything else on the page.
 - Treat a document with no pages, or a page with no blocks, as a failed gate, not a pass: the checker flags it as DOC-06, because there is nothing to check and a pass would be a lie.

@@ -1,6 +1,7 @@
 ---
 name: ship-and-signal
 description: "Use when someone builds a portfolio project to get hired in AI engineering: pick one industry and problem, scope one end-to-end project, back every README number with a recompute script, then a demo and interview story. A career skill. Not for production deploys (safe-deployment) or product launches (launch-security-checklist)."
+disable-model-invocation: true
 ---
 
 # Ship and Signal

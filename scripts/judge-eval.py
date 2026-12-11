@@ -491,7 +491,7 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
             })
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
-    if failed == 0:
+    if failed == 0 and kappa_low >= min_kappa:
         summary["calibrated"] = True
         def show(value):
             return "skipped" if value is None else f"{value:.3f}"
@@ -500,7 +500,7 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
             "severity": "PASS",
             "file": "calibration.jsonl",
             "line": 0,
-            "message": f"judge calibrated on {len(usable)} items: kappa {kappa:.3f}, flip rate {show(summary['flip_rate'])}, verbosity win rate {show(summary['verbosity_win_rate'])}, self-enhancement gap {show(summary['self_enhancement_gap'])}",
+            "message": f"judge calibrated on {len(usable)} items: kappa {kappa:.3f} (lower bound {kappa_low:.3f}), flip rate {show(summary['flip_rate'])}, verbosity win rate {show(summary['verbosity_win_rate'])}, self-enhancement gap {show(summary['self_enhancement_gap'])}",
             "evidence": "a passing run means only that the implemented checks passed on this split — recalibrate when the judge prompt or model changes",
             "remediation": "No action.",
         })
@@ -529,7 +529,17 @@ def judge_is_calibrated(report):
     """
     if not isinstance(report, dict):
         return False
-    return report.get("calibrated") is True
+    if report.get("calibrated") is not True:
+        return False
+    # Defence in depth: a report written before v0.25.1, or edited by
+    # hand, can say calibrated with a lower bound under its own floor.
+    low = report.get("kappa_low")
+    thresholds = report.get("thresholds")
+    floor = thresholds.get("min_kappa") if isinstance(thresholds, dict) else None
+    if isinstance(low, (int, float)) and isinstance(floor, (int, float)) \
+            and not isinstance(low, bool) and low < floor:
+        return False
+    return True
 
 
 def print_text(findings, summary):
@@ -563,7 +573,7 @@ def print_text(findings, summary):
 def self_test():
     """Check the script on a synthetic calibrated judge.
 
-    50 items: the judge agrees with the human on 44, disagrees on 6,
+    50 items: the judge agrees with the human on 46, disagrees on 4,
     with both verdicts on both sides so kappa is defined; no verdict
     flips when the order swaps; the judge picks the longer answer
     about half the time; and it agrees with humans equally on its own
@@ -572,11 +582,11 @@ def self_test():
     a copied number.
     """
     rows = []
-    # 25 rows where both say "a", 19 where both say "b": 44 agreements.
-    # 3 rows where the human says "a" and the judge says "b", 3 where
-    # the human says "b" and the judge says "a": 6 disagreements.
-    plan = ([("a", "a")] * 25 + [("b", "b")] * 19
-            + [("a", "b")] * 3 + [("b", "a")] * 3)
+    # 26 rows where both say "a", 20 where both say "b": 46 agreements.
+    # 2 rows where the human says "a" and the judge says "b", 2 where
+    # the human says "b" and the judge says "a": 4 disagreements (kappa_low >= 0.6).
+    plan = ([("a", "a")] * 26 + [("b", "b")] * 20
+            + [("a", "b")] * 2 + [("b", "a")] * 2)
     for i, (human, judge) in enumerate(plan):
         swapped = MIRROR[judge]
         # Alternate which answer is longer so the judge picks the
@@ -596,6 +606,12 @@ def self_test():
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Calibrate an automated judge against human labels."
     )
@@ -654,8 +670,14 @@ def main(argv=None):
                           "failed": failed, "warnings": warned}, indent=2))
     else:
         print_text(findings, summary)
-    return 1 if failed or (args.strict and warned) else 0
+    return 1 if failed or (args.strict and warned) or not summary["calibrated"] else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

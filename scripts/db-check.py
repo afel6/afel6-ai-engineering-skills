@@ -281,11 +281,20 @@ def ignored(lines, line_no, check_id):
 def check_db01(line_no, stmt, lines):
     findings = []
     m = re.search(r"\bDROP\s+(COLUMN|TABLE)\b", stmt, re.IGNORECASE)
+    if not m:
+        m = re.search(
+            r"\bALTER\s+TABLE\b[^;]*\bDROP\s+(?:IF\s+EXISTS\s+)?(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|IDENTITY\b|EXPRESSION\b|INDEX\b|KEY\b|FOREIGN\s+KEY\b|PRIMARY\s+KEY\b|CHECK\b|PARTITION\b)((?:[^\W\d]|\")[\w$\"]*)",
+            stmt,
+            re.IGNORECASE | re.DOTALL,
+        )
+        kind = "COLUMN"
+    else:
+        kind = m.group(1).upper()
     if m and not ignored(lines, line_no, "DB-01"):
         findings.append((
             "DB-01",
             line_no,
-            f"destructive DROP {m.group(1).upper()} in a migration — confirm the column "
+            f"destructive DROP {kind} in a migration — confirm the column "
             "or table was deprecated and unused in a prior release, and ship the "
             "drop in a separate deploy after the old code is gone",
             stmt.splitlines()[0].strip()[:160] if stmt else "",
@@ -401,14 +410,17 @@ def check_db06(statements, lines):
 def check_db08(line_no, stmt, lines):
     findings = []
     if (
-        re.search(r"\bADD\b.*\bFOREIGN\s+KEY\b", stmt, re.IGNORECASE | re.DOTALL)
-        and "NOT VALID" not in stmt.upper()
+        (
+            re.search(r"\bADD\b.*\bFOREIGN\s+KEY\b", stmt, re.IGNORECASE | re.DOTALL)
+            or re.search(r"\bALTER\s+TABLE\b.*\bADD\b.*\bREFERENCES\b", stmt, re.IGNORECASE | re.DOTALL)
+        )
+        and not re.search(r"\bNOT\s+VALID\b", stmt, re.IGNORECASE)
         and not ignored(lines, line_no, "DB-08")
     ):
         findings.append((
             "DB-08",
             line_no,
-            "ADD FOREIGN KEY without NOT VALID validates the whole table under "
+            "ADD FOREIGN KEY / inline REFERENCES without NOT VALID validates the whole table under "
             "a lock — add it as NOT VALID, then run VALIDATE CONSTRAINT "
             "separately",
             stmt.splitlines()[0].strip()[:160] if stmt else "",
@@ -428,7 +440,7 @@ STATEMENT_CHECKS = (
 def scan_file(path, rel):
     """Return (findings, has_ddl, has_begin, first_ddl_line) for one .sql file."""
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(path, "r", encoding="utf-8-sig", errors="ignore") as f:
             raw = f.read()
     except OSError:
         return None
@@ -454,9 +466,11 @@ def scan_file(path, rel):
         # holding only a CREATE INDEX CONCURRENTLY, is exempt: flagging it
         # for having no wrapper would push the reader toward adding a BEGIN
         # that DB-05 then flags.
-        must_run_outside_tx = any(
-            re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", blank_literals(stmt), re.IGNORECASE)
-            for _, stmt in statements
+        ddl_stmts = [blank_literals(stmt) for _, stmt in statements if DDL_KEYWORDS.search(blank_literals(stmt))]
+        must_run_outside_tx = bool(ddl_stmts) and all(
+            re.search(r"\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\b", s, re.IGNORECASE)
+            or re.search(r"\bREINDEX\b[^;]*\bCONCURRENTLY\b", s, re.IGNORECASE)
+            for s in ddl_stmts
         )
         if not must_run_outside_tx:
             found["DB-07"].append((
@@ -604,9 +618,9 @@ def self_test():
     with tempfile.TemporaryDirectory() as root:
         safe_path = os.path.join(root, "0001_safe.sql")
         unsafe_path = os.path.join(root, "0002_unsafe.sql")
-        with open(safe_path, "w") as f:
+        with open(safe_path, "w", encoding="utf-8") as f:
             f.write(safe)
-        with open(unsafe_path, "w") as f:
+        with open(unsafe_path, "w", encoding="utf-8") as f:
             f.write(unsafe)
         safe_found, _, _ = scan_file(safe_path, "0001_safe.sql")
         unsafe_found, _, _ = scan_file(unsafe_path, "0002_unsafe.sql")
@@ -633,6 +647,12 @@ def self_test():
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Scan SQL migration files against the unsafe patterns in the database-design skill."
     )
@@ -789,4 +809,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

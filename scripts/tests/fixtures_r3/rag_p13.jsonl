@@ -1,0 +1,1 @@
+{"query": "What was porosity in 2020?", "retrieved": ["d1", "d2", "d3", "d4", "d5"], "relevant": ["d1"], "answer": "Porosity was 20 percent [d1].", "cited": ["d1"], "claims": [{"text": "Porosity was 20 percent", "cited": ["d1"]}], "passages": {"d1": "Report of 2020: porosity for the well was measured in percent."}}

@@ -1,0 +1,46 @@
+{
+ "version": "2.7.0-rc3",
+ "rollback_plan": {
+  "mechanism": "kubectl rollout undo deployment/clinic-api",
+  "target_revision": "117"
+ },
+ "canary": {
+  "steps": [
+   1,
+   5,
+   25,
+   50,
+   100
+  ],
+  "promote_error_rate": 0.002,
+  "rollback_error_rate": 0.005,
+  "min_requests_per_step": 30000,
+  "thresholds_registered_at": "2026-12-09T08:00:00Z",
+  "deploy_started_at": "2026-12-09T08:30:00Z"
+ },
+ "migration": {
+  "has_migration": true,
+  "destructive": false,
+  "backward_compatible": true,
+  "same_release_as_dependent_code": false,
+  "old_code_retired": false
+ },
+ "flags": [
+  {
+   "key": "new-booking-flow",
+   "type": "temporary",
+   "owner": "José Núñez",
+   "expires": "2027-02-28",
+   "kill_switch": true
+  },
+  {
+   "key": "arabic-ui — واجهة عربية 🌍",
+   "type": "permanent",
+   "owner": "Platform team"
+  }
+ ],
+ "freeze": {
+  "in_freeze": false,
+  "exception": null
+ }
+}

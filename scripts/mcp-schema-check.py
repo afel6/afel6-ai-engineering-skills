@@ -31,7 +31,8 @@ Usage:
 
 The project directory must hold a servers/ directory. Exit code 0
 means every tool file passed; 1 means at least one check failed; 2
-means the servers directory could not be read. Standard library only.
+means the project path is not a directory, could not be read, or holds
+no servers/ directory. Standard library only.
 
 What this proves: every tool file on disk has the required shape.
 What it does not prove: that the schema is honest (a tool can declare
@@ -268,6 +269,12 @@ def check_servers(root):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(
         description="Static checker for MCP tool files under ./servers/<server>/<tool>.ts.")
     parser.add_argument("project", nargs="?", default=".",
@@ -299,4 +306,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:
+        sys.stderr.write(f"internal error: {type(_exc).__name__}: {_exc}\n")
+        raise SystemExit(3)

@@ -463,6 +463,193 @@ def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, c
         yield _check_nested(words, dialects, allowed_hosts, depth, context)
 
 
+# Destructive-command rules. The command list (force push, hard reset, tree discard, destructive SQL through a
+# database CLI, terraform destroy, kubectl delete, docker system prune, helm uninstall, mkfs, dd to a device, chmod 777
+# on /) is adapted from garrytan/gstack (https://github.com/garrytan/gstack, careful/bin/check-careful.sh, MIT
+# License). No code is copied from it: the rules below are written for this guard. Each rule is judged at a word that
+# runs as a command (_command_positions), on that command's own arguments, so the same words inside a commit message,
+# a grep pattern or a file name are text and pass. The data-file-truncate rule and the SQL fed to a database CLI as
+# text (_sql_fed_as_text) are this repo's own additions. gstack's notice, kept here so it travels with every copy of this file:
+#
+#   Copyright (c) 2026 Garry Tan
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+#   documentation files (the "Software"), to deal in the Software without restriction, including without
+#   limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+#   Software, and to permit persons to whom the Software is furnished to do so, subject to the following
+#   conditions:
+#
+#   The above copyright notice and this permission notice shall be included in all copies or substantial portions
+#   of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+#   TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+#   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+#   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+#   DEALINGS IN THE SOFTWARE.
+SQL_CLIENTS = frozenset(("psql", "mysql", "mariadb", "sqlite3", "mongosh", "sqlcmd"))
+SQL_DESTRUCTIVE_RE = re.compile(r"\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(?:TABLE\s+)?\w|DELETE\s+FROM\b(?![^;]*\bWHERE\b))",
+                                re.IGNORECASE)
+SQL_CLIENT_NAME_RE = re.compile("|".join(sorted(SQL_CLIENTS)), re.IGNORECASE)
+# Programs that run a database CLI somewhere else and hand it their own standard input (docker exec -i db psql).
+SQL_CARRIERS = frozenset(("docker", "podman", "nerdctl", "kubectl", "oc"))
+KUBECTL_VALUE_OPTIONS = frozenset(("-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s",
+                                   "--server", "--as"))
+PROTECTED_BRANCHES = frozenset(("main", "master", "develop", "trunk", "production", "prod", "release"))
+DD_SAFE_DEVICES = frozenset(("/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr", "/dev/tty"))
+DISK_CMDLETS = frozenset(("format-volume", "clear-disk", "initialize-disk"))
+HEREDOC_RE = re.compile(r"<<-?(?!<)")
+GROUP_END_RE = re.compile(r"\s*'?(?:\}|\)|done|fi|esac)'?\s*$")
+DATA_FILE_RE = re.compile(r"\.(?:db|db3|sqlite|sqlite3|duckdb|mdb|accdb)$", re.IGNORECASE)
+ZERO_SIZE_RE = re.compile(r"<?0+[a-z]*", re.IGNORECASE)
+DESTRUCTIVE_REASONS = {
+    "git-force-push": "force-pushing or deleting a remote ref rewrites remote history and is blocked by the pre-tool guard",
+    "git-reset-hard": "git reset --hard discards uncommitted work and is blocked by the pre-tool guard",
+    "git-discard-tree": "discarding work (git checkout/restore ., git stash clear, git branch -D on a protected "
+                        "branch) is blocked by the pre-tool guard",
+    "sql-destructive-cli": "destructive SQL (DROP, TRUNCATE, DELETE with no WHERE, dropdb) through a database CLI is "
+                           "blocked by the pre-tool guard",
+    "infra-destructive": "a destructive infrastructure command (terraform destroy, kubectl delete of a namespace, all "
+                         "or a manifest, docker system prune -a, helm uninstall, aws s3 rm --recursive, npm unpublish) "
+                         "is blocked by the pre-tool guard",
+    "disk-destructive": "a destructive disk or root-permission command (mkfs, dd to a device, Format-Volume, recursive "
+                        "chmod/chown on /) is blocked by the pre-tool guard",
+    "data-file-truncate": "emptying a database file (truncate to size 0 on a .db, .sqlite, .duckdb or similar file) "
+                          "is blocked by the pre-tool guard",
+}
+
+
+def _short_flags(args):
+    """The letters of every single-dash option cluster in args (-af gives a and f)."""
+    return {ch for word in args if word.startswith("-") and not word.startswith("--") for ch in word[1:]}
+
+
+def _operands(args, value_options=()):
+    """The words of args that are neither options nor the value of an option in value_options."""
+    out, skip = [], False
+    for word in args:
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            skip = word in value_options
+        else:
+            out.append(word)
+    return out
+
+
+def _git_destructive(args):
+    start = _shell()._git_command(args)
+    verb, rest = "".join(args[start:start + 1]), args[start + 1:]
+    short, plain = _short_flags(rest), _operands(rest)
+    if verb == "push":
+        protected = any(word.lstrip("+:").split(":")[-1].split("/")[-1].lower() in PROTECTED_BRANCHES
+                        for word in plain[1:])
+        deletes = "d" in short or "--delete" in rest or any(word.startswith(":") for word in plain[1:])
+        if "f" in short or any(word in ("--force", "--mirror") or word.startswith("--force-with-lease")
+                               for word in rest) or any(word.startswith("+") for word in plain[1:]) or (
+                deletes and protected):
+            return "git-force-push"
+    if verb == "reset" and "--hard" in rest:
+        return "git-reset-hard"
+    if verb == "checkout" and "." in plain:
+        return "git-discard-tree"
+    if verb == "restore" and "." in plain and (
+            "--worktree" in rest or "W" in short or not ("--staged" in rest or "S" in short)):
+        return "git-discard-tree"
+    if verb == "stash" and plain[:1] == ["clear"]:
+        return "git-discard-tree"
+    if verb == "branch" and ("D" in short or ("--delete" in rest and "--force" in rest)) and any(
+            word.split("/")[-1].lower() in PROTECTED_BRANCHES for word in plain):
+        return "git-discard-tree"
+    return None
+
+
+def _infra_destructive(name, args):
+    lowered = [word.lower() for word in args]
+    if name in ("terraform", "tofu"):
+        plain = _operands(lowered)
+        return plain[:1] == ["destroy"] or (plain[:1] == ["apply"] and bool({"-destroy", "--destroy"} & set(lowered)))
+    if name == "kubectl":
+        plain = _operands(lowered, KUBECTL_VALUE_OPTIONS)
+        return plain[:1] == ["delete"] and (
+            plain[1:2] in (["namespace"], ["namespaces"], ["ns"], ["all"]) or bool(
+                {"--all", "--all-namespaces", "-f", "--filename", "-k", "--kustomize"} & set(lowered))
+            or "A" in _short_flags(args) or any(word.startswith(("--filename=", "-f=")) for word in lowered))
+    if name == "docker":
+        plain = _operands(lowered)
+        return plain[:2] == ["system", "prune"] and ("a" in _short_flags(lowered) or "--all" in lowered)
+    if name == "helm":
+        return _operands(lowered)[:1] in (["uninstall"], ["delete"], ["del"], ["un"]) and not any(
+            word.startswith("--dry-run") for word in lowered)
+    if name == "aws":
+        plain = _operands(lowered)
+        return plain[:2] in (["s3", "rm"], ["s3", "rb"]) and bool({"--recursive", "--force"} & set(lowered))
+    return name == "npm" and _operands(lowered)[:1] == ["unpublish"]
+
+
+def _disk_destructive(name, args):
+    if name in DISK_CMDLETS:
+        return True
+    if name.startswith("mkfs"):
+        return bool(_operands(args)) and not {"--help", "-h", "-V", "--version"} & set(args)
+    if name == "dd":
+        return any(word.startswith("of=/dev/") and word[3:] not in DD_SAFE_DEVICES for word in args)
+    if name in ("chmod", "chown", "chgrp"):
+        recursive = "R" in _short_flags(args) or "--recursive" in args
+        return recursive and any(word in ("/", "/*", "/.") for word in _operands(args))
+    return False
+
+
+def _truncate_values(args):
+    """(sizes, reference files) GNU truncate reads from its arguments: -s and -r alone, inside a flag cluster (-cs 0,
+    -cs0) or as any prefix of --size and --reference, with the value joined (--si=0) or in the next word."""
+    found, i = {"s": [], "r": []}, 0
+    while i < len(args) and args[i] != "--":
+        word, kind, value = args[i], None, None
+        if word.startswith("--"):
+            name, joined, value = word[2:].partition("=")
+            kind = next((k for k, full in (("s", "size"), ("r", "reference")) if name and full.startswith(name)), None)
+            value = value if joined else None
+        elif word.startswith("-") and len(word) > 1:
+            at = next((j for j, ch in enumerate(word) if j and ch in "sr"), None)
+            kind, value = (word[at], word[at + 1:] or None) if at else (None, None)
+        if kind and value is None:
+            i += 1
+            value = args[i] if i < len(args) else ""
+        if kind:
+            found[kind].append(value.strip("'\""))
+        i += 1
+    return found["s"], found["r"]
+
+
+def _truncates_data_file(args):
+    """True when the arguments of truncate set size 0 (0, 0K, "<0", or --reference=/dev/null) and name a database
+    file."""
+    sizes, references = _truncate_values(args)
+    emptied = any(ZERO_SIZE_RE.fullmatch(size) for size in sizes) or "/dev/null" in references
+    return emptied and any(DATA_FILE_RE.search(word) for word in args)
+
+
+def _check_gstack_destructive(words, positions):
+    """Judge each word of a segment that runs as a command against the destructive-command rules."""
+    for i in positions:
+        name, args = _name(words[i]), list(words[i + 1:])
+        rule = None
+        if name == "git":
+            rule = _git_destructive(args)
+        elif name == "dropdb" or (name in SQL_CLIENTS and SQL_DESTRUCTIVE_RE.search(" ".join(args))):
+            rule = "sql-destructive-cli"
+        elif _infra_destructive(name, args):
+            rule = "infra-destructive"
+        elif _disk_destructive(name, args):
+            rule = "disk-destructive"
+        elif name == "truncate" and _truncates_data_file(args):
+            rule = "data-file-truncate"
+        if rule:
+            return _deny(rule, DESTRUCTIVE_REASONS[rule])
+    return None
+
+
 def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
     """Judge one simple command (context as _check_command reads it). Returns (deny result or None, unresolved)."""
     positions, wrapped = _command_positions(words, dialect)
@@ -474,6 +661,9 @@ def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
         unresolved = unresolved or found
     if _shell().writes_guard_file(words, positions):
         return _deny("guard-tamper", GUARD_TAMPER_REASON), False
+    gstack_denied = _check_gstack_destructive(words, positions)
+    if gstack_denied is not None:
+        return gstack_denied, False
     if _env_dump(words, dialects, context.drive, context.dumpers):
         return _deny("env-dump", "dumping the environment (env, printenv, export, set or env:) is "
                                  "blocked by the pre-tool guard"), False
@@ -507,9 +697,39 @@ def _xargs_command(stage, dialect):
     return None if at is None else words[_shell().xargs_options(words, at + 1)[0]:]
 
 
+def _runs_sql_client(stage, dialect):
+    """True when a pipeline stage runs a database CLI: as its command, after a wrapper (sudo -u postgres psql), or
+    inside a container or pod (docker exec -i db psql, kubectl exec -i pod -- psql)."""
+    if not SQL_CLIENT_NAME_RE.search(stage):
+        return False
+    words = _shell().words_of(stage)
+    positions, _ = _command_positions(words, dialect)
+    names = [_name(words[i]) for i in positions]
+    carried = any(name in SQL_CARRIERS for name in names) and any(_name(word) in SQL_CLIENTS for word in words)
+    return carried or any(name in SQL_CLIENTS for name in names)
+
+
+def _sql_fed_as_text(command, dialect):
+    """True when destructive SQL written in the command itself reaches a database CLI's standard input: through a pipe,
+    whatever writes the text and whatever stands in between (echo, printf, builtin echo, a group, a PowerShell string,
+    ... | cat | psql), or in Bash through a heredoc (psql <<EOF, cat <<EOF | psql). The text of the stages before the
+    CLI is searched as written, so a variable in it does not hide the statement (echo "DROP TABLE $T" | psql). SQL
+    held in a file or a variable is not in the command and is not read."""
+    shell, whole = _shell(), False
+    for stages in shell.all_pipelines(command, dialect):
+        clients = [i for i, stage in enumerate(stages) if _runs_sql_client(stage, dialect)]
+        if any(SQL_DESTRUCTIVE_RE.search(" ".join(stages[:i])) for i in clients):
+            return True
+        # A heredoc body, and the inside of a group or loop that feeds the pipe ({ ...; } | psql, done | psql), are
+        # not in the stage's own text: the whole command is searched then.
+        whole = whole or (dialect == "bash" and any(
+            HEREDOC_RE.search(" ".join(stages[:i + 1])) or (i and GROUP_END_RE.match(stages[i - 1])) for i in clients))
+    return whole and bool(SQL_DESTRUCTIVE_RE.search(command))
+
+
 def _check_pipe(left, right, allowed_hosts, dialect, depth, context):
-    """Judge one pipe: text a shell runs as a command, or text xargs adds to
-    the end of its command. Returns a deny result or None."""
+    """Judge one pipe: text a shell runs as a command, or text xargs adds to the end of its command. Returns a deny
+    result or None."""
     command = _xargs_command(right, dialect)
     reader = _piped_shell(right, dialect) if command is None else dialect
     if reader is None:
@@ -537,6 +757,8 @@ def _check_pipes(command, allowed_hosts, dialect, depth, context):
             denied = _check_pipe(left, right, allowed_hosts, dialect, depth, context)
             if denied is not None:
                 return denied
+    if _sql_fed_as_text(command, dialect):
+        return _deny("sql-destructive-cli", DESTRUCTIVE_REASONS["sql-destructive-cli"])
     return None
 
 
@@ -745,6 +967,12 @@ def log_event(payload, result):
 
 
 def main(argv=None):
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(description="PreToolUse / BeforeTool guard: block destructive "
                                                  "tool calls before they run.")
     parser.add_argument("--allow-hosts", default="",
