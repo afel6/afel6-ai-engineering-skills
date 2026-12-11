@@ -79,6 +79,7 @@ Run it only on staging, with test accounts you created. Never run it against pro
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app>` checks the greppable items (localStorage tokens, public-prefix secrets, raw SQL, `Math.random` tokens, `alg: none`, source maps, exposed `.git`, hardcoded secrets, 0.0.0.0 binds) and exits non-zero on a failure.
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --strict` also fails on warnings and on any path it could not read. Do not ship on a partial scan.
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --no-evidence` omits excerpts. Use it when you share output.
 - The script finds a secret; it does not rotate it. See Before you build for what to do next.

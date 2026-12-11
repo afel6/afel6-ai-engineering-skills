@@ -92,6 +92,7 @@ This skill does not repeat the other skills. For the security gate before launch
 - The record must contain a version, a rollback plan naming the mechanism and the target revision, pre-registered canary thresholds with the time they were registered and the time the deploy started, a migration-safety attestation, and a flag inventory. (Full detail in `references/worked-checks.md`.)
 - The script checks the record, not the system. (Full detail in `references/worked-checks.md`.)
 - Worked check: run `python "${CLAUDE_SKILL_DIR}/scripts/deploy-check.py" <release record> --strict` and confirm it exits 0. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). Then read the output and confirm the number of checks beside the verdict matches the record: a pass on a record with no canary section is not a pass, it is a missing section, and the script says so.
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 
 ## Worked checks and failure modes
 

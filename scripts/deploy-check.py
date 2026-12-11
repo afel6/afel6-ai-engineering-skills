@@ -98,6 +98,23 @@ def parse_time(value):
         return None
 
 
+_PLACEHOLDERS = {"tbd", "todo", "n/a", "na", "none", "null", "unknown", "?", "-"}
+
+
+def _named(value):
+    """True when value names something: a non-blank string that is not a
+    placeholder, or a non-boolean integer such as a revision number."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
 def read_record(path):
     """Read the release record. Returns (obj, problems).
 
@@ -106,10 +123,12 @@ def read_record(path):
     per-field line the script can point at reliably.
     """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             text = f.read()
     except OSError as exc:
         return None, [(0, f"cannot read file: {exc}")]
+    except UnicodeDecodeError as exc:
+        return None, [(0, f"record is not UTF-8 text (save it as UTF-8): {exc}")]
     if not text.strip():
         return None, [(0, "record is empty")]
     try:
@@ -179,13 +198,13 @@ def evaluate(obj, filename):
     plan = obj.get("rollback_plan")
     if isinstance(plan, dict):
         checked += 1
-        if not plan.get("mechanism"):
+        if not _named(plan.get("mechanism")):
             fail("DEP-02", "rollback plan names no mechanism",
                  f"rollback_plan: {plan}",
                  "Name the mechanism, for example kubectl rollout undo, "
                  "a router flip back to blue, or a flag flip to the old value.")
         checked += 1
-        if not plan.get("target_revision"):
+        if not _named(plan.get("target_revision")):
             fail("DEP-02", "rollback plan names no target revision",
                  f"rollback_plan: {plan}",
                  "Name the revision to roll back to, for example the "
@@ -209,8 +228,39 @@ def evaluate(obj, filename):
                      "Pre-register the promotion threshold, the rollback "
                      "threshold, the minimum sample per step and the step "
                      "schedule before the deploy starts.")
+        for field in ("promote_error_rate", "rollback_error_rate"):
+            if field in canary and not (_is_number(canary[field]) and 0 <= canary[field] <= 1):
+                fail("DEP-03", f"canary '{field}' is not a fraction from 0 to 1",
+                     f"{field}: {canary[field]!r}",
+                     "Record the error-rate threshold as a number from 0 to 1.")
+        if (_is_number(canary.get("promote_error_rate")) and _is_number(canary.get("rollback_error_rate"))
+                and canary["promote_error_rate"] > canary["rollback_error_rate"]):
+            fail("DEP-03", "canary promotion threshold is above the rollback threshold",
+                 f"promote_error_rate {canary['promote_error_rate']}, rollback_error_rate {canary['rollback_error_rate']}",
+                 "A step cannot be both promotable and due for rollback: set promote_error_rate at or below rollback_error_rate.")
+        if "min_requests_per_step" in canary and not (
+                isinstance(canary["min_requests_per_step"], int)
+                and not isinstance(canary["min_requests_per_step"], bool)
+                and canary["min_requests_per_step"] > 0):
+            fail("DEP-03", "canary 'min_requests_per_step' is not a positive integer",
+                 f"min_requests_per_step: {canary['min_requests_per_step']!r}",
+                 "Record the minimum sample per step as a whole number above zero.")
+        if "steps" in canary and not (
+                isinstance(canary["steps"], list) and canary["steps"]
+                and all(_is_number(x) and 0 < x <= 100 for x in canary["steps"])):
+            fail("DEP-03", "canary 'steps' is not a non-empty list of percentages",
+                 f"steps: {canary['steps']!r}",
+                 "Record the step schedule as a list of percentages, for example [5, 25, 50, 100].")
         registered = parse_time(canary.get("thresholds_registered_at"))
         started = parse_time(canary.get("deploy_started_at"))
+        if "deploy_started_at" in canary and started is None:
+            fail("DEP-03", "deploy_started_at is not an ISO 8601 timestamp",
+                 f"deploy_started_at: {canary.get('deploy_started_at')!r}",
+                 "Record the time the deploy started as an ISO 8601 timestamp, so it can be compared with the registration time.")
+        elif "deploy_started_at" not in canary:
+            warn("DEP-03", "deploy_started_at is missing, so the registration time cannot be compared with the deploy start",
+                 "canary has no deploy_started_at",
+                 "Record the time the deploy started.")
         checked += 1
         if registered is None:
             fail("DEP-03", "canary thresholds have no registration time",
@@ -246,6 +296,10 @@ def evaluate(obj, filename):
                  f"migration fields present: {sorted(migration.keys())}",
                  "State has_migration explicitly, true or false, so a "
                  "missing migration section cannot pass as no migration.")
+        elif not isinstance(migration.get("has_migration"), bool):
+            fail("DEP-04", "has_migration is not true or false",
+                 f"has_migration: {migration.get('has_migration')!r}",
+                 "State has_migration as a JSON boolean.")
         elif migration.get("has_migration"):
             checked += 1
             if migration.get("destructive") and migration.get("same_release_as_dependent_code"):
@@ -353,13 +407,19 @@ def load_waivers(path):
     a warning on stderr — an exception with no expiry is not an exception.
     """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(f"cannot read waivers file {path}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    if not isinstance(data, dict) or not isinstance(data.get("waivers", []), list):
+        print(f"waivers file {path} must be a JSON object with a 'waivers' list", file=sys.stderr)
         raise SystemExit(2)
     waivers = []
     for w in data.get("waivers", []):
+        if not isinstance(w, dict):
+            print(f"warning: skipping waiver that is not an object: {w!r}", file=sys.stderr)
+            continue
         try:
             w["expires_date"] = date.fromisoformat(w["expires"])
         except (KeyError, ValueError, TypeError):

@@ -131,6 +131,26 @@ GIT_OPTIONS = ("--no-optional-locks", "--no-pager", "--literal-pathspecs",
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 
+# Folders that hold other people's code or build output. A file found
+# only in one of these is not part of the project's own harness.
+VENDORED_DIRS = frozenset((".git", "node_modules", ".venv", "venv", "env", "site-packages", "__pycache__",
+                           ".tox", ".mypy_cache", ".pytest_cache", "vendor", "dist", "build", "target"))
+
+
+def walk_project(root):
+    """os.walk that never enters a vendored or build folder."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in VENDORED_DIRS)
+        yield dirpath, dirnames, filenames
+
+
+def bypass_mode(data):
+    """True when settings switch the permission prompts off."""
+    perms = data.get("permissions") if isinstance(data, dict) else None
+    mode = perms.get("defaultMode") if isinstance(perms, dict) else None
+    return isinstance(mode, str) and mode.strip().lower() == "bypasspermissions"
+
+
 def find_file(root, names, subdirs=("",)):
     """Return the relative path of the first existing non-empty file, else None."""
     for sub in subdirs:
@@ -744,6 +764,10 @@ def audit(root):
             add("HAR-07", "WARN", settings,
                 "settings file exists but is not valid JSON — the agent may ignore it",
                 "fix the JSON so the settings actually load")
+        elif bypass_mode(data):
+            add("HAR-07", "FAIL", settings,
+                "settings set permissions.defaultMode to bypassPermissions — every tool call runs without asking",
+                "remove defaultMode or set it to default; bypass mode runs only inside a container or VM, set there and not in the project file")
         else:
             add("HAR-07", "PASS", settings, f"settings present ({settings})",
                 "keep default permission prompts on; bypass mode runs only inside a container or VM")
@@ -834,7 +858,7 @@ def audit(root):
     # HAR-10: progress file
     progress = find_file(root, ("PROGRESS.md", "progress.md"), ("", "progress"))
     if not progress:
-        progress = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in os.walk(root)
+        progress = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in walk_project(root)
                          for f in filenames if f.upper().startswith("PROGRESS") and f.endswith(".md")), None)
     if progress:
         add("HAR-10", "PASS", progress, "progress file present",
@@ -845,7 +869,7 @@ def audit(root):
             "create PROGRESS.md with what is done, what is next, and what failed")
 
     # HAR-11: check script
-    check = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in os.walk(root)
+    check = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in walk_project(root)
                   for f in filenames if re.match(r"^check.*\.(sh|py|js|ts)$", f)), None)
     check_evidence = "check script"
     if not check:

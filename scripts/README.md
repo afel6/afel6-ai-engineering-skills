@@ -68,9 +68,9 @@ same command on Linux and on Windows on every push and pull request.
 - `test_memory_eval.py` — 49 tests for `memory-eval.py`.
 - `test_rag_eval.py` — 45 tests for `rag-eval.py`.
 - `test_eval_check.py` — 42 tests for `eval-check.py`.
-- `test_harness_audit.py` — 67 tests for `harness-audit.py`.
+- `test_harness_audit.py` — 72 tests for `harness-audit.py`.
 - `test_airgap_check.py` — 81 tests for `airgap-check.py`.
-- `test_cost_check.py` — 62 tests for `cost-check.py`.
+- `test_cost_check.py` — 67 tests for `cost-check.py`.
 - `test_parametric_fixture.py` — 6 tests for the memory-vs-rag-research trial fixture.
 - `test_pipeline_check.py` — 32 tests for `pipeline-check.py`.
 - `test_deploy_check.py` — 28 tests for `deploy-check.py`.
@@ -78,14 +78,14 @@ same command on Linux and on Windows on every push and pull request.
 - `test_db_check.py` — 46 tests for `db-check.py`, including its `--self-test`.
 - `test_rag_route_check.py` — 21 tests for `rag-route-check.py`.
 - `test_doc_layout_check.py` — 30 tests for `doc-layout-check.py`.
-- `test_patch_harness_check.py` — 26 tests for `patch-harness-check.py`.
+- `test_patch_harness_check.py` — 30 tests for `patch-harness-check.py`.
 - `test_approval_store.py` — 10 tests for the `approval_store.py` reference implementation in `examples/agent-harness-safety/`.
-- `test_harness_orchestrate.py` — 13 tests for `harness-orchestrate.py`.
-- `test_harness_prompt_lint.py` — 11 tests for `harness-prompt-lint.py`.
+- `test_harness_orchestrate.py` — 22 tests for `harness-orchestrate.py`.
+- `test_harness_prompt_lint.py` — 16 tests for `harness-prompt-lint.py`.
 - `test_mcp_schema_check.py` — 18 tests for `mcp-schema-check.py`.
 - `test_judge_eval.py` — 25 tests for `judge-eval.py`.
 - `test_launch_gate_check.py` — 33 tests for `launch-gate-check.py`.
-- `test_verify_template.py` — 24 tests for the `verify-template.py` template in `examples/ship-and-signal/`.
+- `test_verify_template.py` — 28 tests for the `verify-template.py` template in `examples/ship-and-signal/`.
 - `test_js_statements.py` — 28 tests for the shared `js_statements.py` statement normalizer.
 - `test_pre_tool_guard.py` — 117 tests for the `pre-tool-guard.py` runtime hook, 10 of them expected failures that pin eight groups of its known gaps and two known false blocks.
 - `test_pre_tool_guard_fields.py` — 49 tests for how `pre-tool-guard.py` judges a tool it does not know by name: its command, URL and path fields, and the query-injection check on MCP tools.
@@ -94,14 +94,18 @@ same command on Linux and on Windows on every push and pull request.
 - `test_documented_counts.py` — 11 tests pinning the counts in this file to the collected suite, and the skill count, skill lists and version across README.md, this file, prompts/build-a-system.md, CHANGELOG.md and VERSION.
 - `test_launch_fastapi_example.py` — 20 tests for the `app_after.py` FastAPI example in `examples/launch-security-checklist-fastapi/` (run under stubbed `fastapi`/`pydantic` modules).
 - `test_install.py` — 50 tests for `install.py` (the skill installer) and its `install.sh` wrapper.
-- `test_skill_structure.py` — 10 tests checking every skill folder: frontmatter, names and descriptions matching `skill.yaml`, and bundled-file paths written as `${CLAUDE_SKILL_DIR}/...`.
+- `test_skill_structure.py` — 11 tests checking every skill folder: frontmatter, names and descriptions matching `skill.yaml`, and bundled-file paths written as `${CLAUDE_SKILL_DIR}/...`.
 - `test_verify_claims.py` — 20 tests for `rag-quality/scripts/verify_claims.py`.
 - `test_pre_tool_guard_hook.py` — 50 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
-- `test_recursive_improvement_check.py` — 14 tests for `recursive-improvement-check.py`, covering RIL-01 through RIL-06, `--json`, `--strict`, `--self-test`, fail-closed exit 2 on missing/malformed/deep JSON, Windows backslash normalisation, and cross-directory execution.
+- `test_recursive_improvement_check.py` — 16 tests for `recursive-improvement-check.py`, covering RIL-01 through RIL-06, `--json`, `--strict`, `--self-test`, fail-closed exit 2 on missing/malformed/deep JSON, Windows backslash normalisation, and cross-directory execution.
 - `test_console_utf8.py` — 2 tests running all 22 CLI scripts under `PYTHONIOENCODING=cp1252` with non-ASCII Unicode input and verifying dedicated exit code 3 on unexpected crashes.
+- `test_pre_tool_guard_destructive.py` — 8 tests for the destructive commands `pre-tool-guard.py` blocks beyond the first round, each paired with an ordinary command that passes.
+- `test_r3_regressions.py` — 28 tests, one per behaviour fix from the round 3 review of the security, deployment, database, pipeline and load checkers.
+- `test_r3_regressions_b.py` — 13 tests, one per behaviour fix from the round 3 review of `rag-eval.py`, `rag-route-check.py`, `doc-layout-check.py`, `memory-eval.py` and the shared tokeniser.
+- `test_skill_gates.py` — 10 tests for `.github/skill-gates-compare.py`, the known-failures list and the workflow text of the three quality gates (the three outside tools and GitHub Actions are not run by the suite).
 
-1176 tests in total. A suite proves what its standard catches and what it
+1270 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 
@@ -139,7 +143,11 @@ The eighteen checkers follow the same conventions:
   rule, file, line, and field name alone; excerpts may hold unrelated
   private data.
 - Exit code 0 means no failing check; 1 means at least one check failed.
-  Without `--strict`, warnings alone do not fail the run.
+  Without `--strict`, warnings alone do not fail the run. Exit code 2
+  means the input could not be used (missing, unreadable or malformed),
+  on the checkers that fail closed. Exit code 3 means the script itself
+  crashed on an unexpected error: treat it as "not checked", never as a
+  pass or as an ordinary finding.
 - File-tree scanners (`audit-vibecode.py`, `airgap-check.py`, `db-check.py`, `harness-prompt-lint.py`) report how many files they scanned and any unreadable paths; single-record JSON checkers report the record checked and its item/field counts.
 
 `memory-eval.py` is not a checker — it is a baseline runner that

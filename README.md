@@ -223,7 +223,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1176 tests when 0.25.1 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1270 tests when 0.25.1 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux
@@ -245,4 +245,4 @@ Found a mistake, a missing check, or a better method? Open an issue or a pull re
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The destructive-command list in `scripts/pre-tool-guard.py` is adapted from garrytan/gstack (MIT); its notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

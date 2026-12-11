@@ -136,5 +136,56 @@ class PromptLintTest(unittest.TestCase):
         self.assertIn("HPL-04", out)
 
 
+class PlaceholderTest(unittest.TestCase):
+    """A placeholder stays a placeholder when it is decorated, and a
+    real entry is not mistaken for one."""
+
+    NEXT = "## Next action\nRun step 2 against the saved output.\n"
+
+    def test_decorated_placeholder_evidence_fails_hpl03(self):
+        for ev in ("TBD", "tbd.", "TBD - later", "to be done", "see above", "(pending)", "N/A",
+                   "`TBD`", "**TBD**", "pending review", "n/a (trivial)", "ok", "done", "passed"):
+            with self.subTest(evidence=ev):
+                bad = GOOD_CHECKS.replace("output/report.md opened", ev)
+                code, out = run_cli({"checks.md": bad, "progress.md": GOOD_PROGRESS})
+                self.assertEqual(code, 1, out)
+                self.assertIn("HPL-03", out)
+
+    def test_real_evidence_that_starts_like_a_placeholder_passes(self):
+        for ev in ("okta login returned 200, logs/run-2.txt:14", "pending-jobs table has 0 rows (db/dump.sql:9)",
+                   "donefile out/.done exists", "todo-app e2e run green, logs/e2e.txt:88"):
+            with self.subTest(evidence=ev):
+                good = GOOD_CHECKS.replace("output/report.md opened", ev)
+                code, out = run_cli({"checks.md": good, "progress.md": GOOD_PROGRESS})
+                self.assertEqual(code, 0, out)
+
+    def test_placeholder_next_action_fails_hpl05(self):
+        for body in ("TBD.\n", "TBD - decide later\n", "**TBD**\n", "<!-- fill in -->\n", "- TBD\n",
+                     "\nAppendix\n========\nnotes\n", "\n## Appendix\nnotes\n"):
+            with self.subTest(body=body):
+                bad = GOOD_PROGRESS.replace(self.NEXT, "## Next action\n" + body)
+                code, out = run_cli({"checks.md": GOOD_CHECKS, "progress.md": bad})
+                self.assertEqual(code, 1, out)
+                self.assertIn("HPL-05", out)
+
+    def test_prose_mention_does_not_count_as_next_action(self):
+        bad = GOOD_PROGRESS.replace("Build the report in three steps.",
+                                    "The next action will be decided in the plan review.")
+        bad = bad.replace(self.NEXT, "## Next action\n")
+        code, out = run_cli({"checks.md": GOOD_CHECKS, "progress.md": bad})
+        self.assertEqual(code, 1, out)
+        self.assertIn("HPL-05", out)
+
+    def test_real_next_action_forms_pass(self):
+        for body in ("- Run step 2 retry test\n", "1. Run step 2 retry test\n", "- [ ] Run step 2 retry test\n"):
+            with self.subTest(body=body):
+                good = GOOD_PROGRESS.replace(self.NEXT, "## Next action\n" + body)
+                code, out = run_cli({"checks.md": GOOD_CHECKS, "progress.md": good})
+                self.assertEqual(code, 0, out)
+        inline = GOOD_PROGRESS.replace(self.NEXT, "## Next action: run step 2 against the saved output\n")
+        code, out = run_cli({"checks.md": GOOD_CHECKS, "progress.md": inline})
+        self.assertEqual(code, 0, out)
+
+
 if __name__ == "__main__":
     unittest.main()

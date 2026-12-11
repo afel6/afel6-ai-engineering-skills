@@ -14,11 +14,21 @@
  * fsync; a production store needs the same protocol against a real
  * database with real transactions.
  *
+ * stage() validates the WHOLE state the patches would produce, the
+ * way the Python reference does: validateState() refuses any value
+ * under a key in NON_NEGATIVE_KEYS (any case, anywhere in the state)
+ * that is not a finite number >= 0. That default is a demo schema for
+ * a shop. For your own schema, extend AtomicStore and override
+ * validateState(); pass validate = false to stage() for no check. (The
+ * Python reference takes a validator function instead. A method is
+ * used here so every call in this file names the code it runs.)
+ *
  * Run the demo with: node atomic_commit.ts
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export class SimulatedCrash extends Error {}
 export class NeedsHuman extends Error {
@@ -55,6 +65,30 @@ export interface PendingRecord {
   patches: Patch[];
   explanation: string;
   state: Record<string, unknown>;
+}
+
+export const NON_NEGATIVE_KEYS = new Set([
+  "price", "unitprice", "amount", "quantity", "stock", "inventory", "fee", "total",
+]);
+
+/** Default whole-state validator, the same rule as validate_non_negative
+ * in atomic_commit.py: every value under a key in NON_NEGATIVE_KEYS, at
+ * any depth, must be a finite number >= 0 (a boolean, a string such as
+ * "-5", null and NaN are refused). Throws an Error naming the path. */
+export function validateNonNegative(state: unknown, where = ""): void {
+  if (Array.isArray(state)) {
+    state.forEach((item, index) => validateNonNegative(item, `${where}/${index}`));
+  } else if (state !== null && typeof state === "object") {
+    for (const [key, value] of Object.entries(state as Record<string, unknown>)) {
+      const here = `${where}/${key}`;
+      if (NON_NEGATIVE_KEYS.has(key.toLowerCase()) && (value === null || typeof value !== "object")) {
+        if (!(typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+          throw new Error(`invalid value ${JSON.stringify(value)} at ${here}: expected a finite number >= 0`);
+        }
+      }
+      validateNonNegative(value, here);
+    }
+  }
 }
 
 function writeDurable(file: string, text: string): void {
@@ -144,11 +178,20 @@ export class AtomicStore {
       .map((l) => JSON.parse(l));
   }
 
-  stage(patches: Patch[], baseVersion: number, owner: string, explanation: string): string {
-    const live = readJson<{ version: number }>(this.livePath());
+  /** Throws an Error when the state a proposal would produce is not
+   * acceptable. Override it in a subclass for your own schema. */
+  protected validateState(state: Record<string, unknown>): void {
+    validateNonNegative(state);
+  }
+
+  stage(patches: Patch[], baseVersion: number, owner: string, explanation: string, validate = true): string {
+    const live = readJson<{ version: number; state: Record<string, unknown> }>(this.livePath());
     if (live.version !== baseVersion) {
       throw new VersionClaimError(baseVersion, `live v${live.version}`);
     }
+    // Validate the whole resulting state before the proposal is staged,
+    // so a bad value is refused here, not after the human has approved.
+    if (validate) this.validateState(applyPatches(live.state, patches));
     this.counter += 1;
     const session = `sess-${this.counter}`;
     this.sessions.set(session, { base: baseVersion, patches, owner, explanation });
@@ -254,8 +297,8 @@ function applyPatches(
   return next;
 }
 
-// Demo: run with `node atomic_commit.ts` and expect four PASS lines.
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Demo: run with `node atomic_commit.ts` and expect seven PASS lines.
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const os = await import("node:os");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "atomic-demo-"));
   const store = new AtomicStore(root);
@@ -264,4 +307,34 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log("live version:", store.liveVersion() === 2 ? "PASS" : "FAIL");
   console.log("snapshot:", store.snapshotVersions().join(",") === "1,2" ? "PASS" : "FAIL");
   console.log("no pending:", !store.hasPending() ? "PASS" : "FAIL");
+  const refuses = (target: AtomicStore, patch: Patch): boolean => {
+    try {
+      target.stage([patch], 2, "demo", "must be refused");
+      return false;
+    } catch (err) {
+      return err instanceof Error && !(err instanceof VersionClaimError);
+    }
+  };
+  console.log(
+    "negative price refused:",
+    refuses(store, { path: "/price", value: -5 }) &&
+      refuses(store, { path: "/items", value: [{ Quantity: "3" }] }) &&
+      store.liveVersion() === 2
+      ? "PASS"
+      : "FAIL",
+  );
+  class NoDiscountStore extends AtomicStore {
+    protected validateState(state: Record<string, unknown>): void {
+      if ("discount" in state) throw new Error("discount is not in this schema");
+    }
+  }
+  const own = new NoDiscountStore(root);
+  console.log(
+    "own validator used:",
+    refuses(own, { path: "/discount", value: 1 }) && !refuses(own, { path: "/price", value: -5 }) ? "PASS" : "FAIL",
+  );
+  console.log(
+    "validator off:",
+    typeof store.stage([{ path: "/price", value: -5 }], 2, "demo", "no validator", false) === "string" ? "PASS" : "FAIL",
+  );
 }

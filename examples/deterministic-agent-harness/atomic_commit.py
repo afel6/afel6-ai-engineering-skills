@@ -111,6 +111,27 @@ def _read_json(path):
         return json.load(f)
 
 
+NON_NEGATIVE_KEYS = frozenset(("price", "unitprice", "amount", "quantity", "stock", "inventory", "fee", "total"))
+
+
+def validate_non_negative(state, _where=""):
+    """Default whole-state validator: every value under a key in
+    NON_NEGATIVE_KEYS, at any depth, must be a finite number >= 0 (a
+    bool, a string such as "-5", None and NaN are refused). Raises
+    ValueError naming the path."""
+    if isinstance(state, dict):
+        for key, value in state.items():
+            here = "%s/%s" % (_where, key)
+            if str(key).lower() in NON_NEGATIVE_KEYS and not isinstance(value, (dict, list)):
+                ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and 0 <= value != float("inf")
+                if not ok:
+                    raise ValueError("invalid value %r at %s: expected a finite number >= 0" % (value, here))
+            validate_non_negative(value, here)
+    elif isinstance(state, list):
+        for index, item in enumerate(state):
+            validate_non_negative(item, "%s/%d" % (_where, index))
+
+
 class AtomicStore:
     """A versioned store with atomic, recoverable commits."""
 
@@ -184,27 +205,37 @@ class AtomicStore:
         """Stage a proposal against a base version.
 
         Patches are RFC 6902 operations — {"op": "add"|"replace"|
-        "remove", "path": "/a/0/b", "value": ...} — validated on a clone
-        of the live state before staging. Returns a session id. Raises
-        VersionClaimError when the live state has moved past the base
-        version, or ValueError when a patch is invalid.
+        "remove", "path": "/a/0/b", "value": ...}. Every proposal is
+        applied to a clone of the live state before it is staged, so a
+        patch that is not an object, names an unsupported op or a path
+        that does not exist is refused here, not after the human has
+        approved. The WHOLE resulting state is then validated:
+        validator(new_state) must raise ValueError to refuse it. With
+        validator=None the built-in validate_non_negative runs: every
+        value under a key in NON_NEGATIVE_KEYS (any case, anywhere in
+        the state) must be a finite number >= 0. That default is a
+        demo schema for a shop, not a general one: pass your own
+        validator for your own schema, or validator=False for none.
+        Returns a session id. Raises VersionClaimError when the live
+        state has moved past the base version, or ValueError when a
+        patch or the resulting state is invalid.
         """
         with self._lock:
             live = _read_json(self._live_path())
             if live["version"] != base_version:
                 winner = self._claimed_by.get(base_version, "live v%d" % live["version"])
                 raise VersionClaimError(base_version, winner)
-            if not isinstance(patches, list):
-                raise ValueError("patches must be a list")
-            for p in patches:
-                if isinstance(p, dict) and isinstance(p.get("path"), str):
-                    op = p.get("op", "replace")
-                    if op in ("add", "replace") and p["path"].rstrip("/").endswith(("/price", "/amount", "/quantity")):
-                        val = p.get("value")
-                        if isinstance(val, (int, float)) and not isinstance(val, bool) and val < 0:
-                            raise ValueError("negative value %r rejected for %s" % (val, p["path"]))
-            if validator is not None:
-                validator(self._apply(live["state"], patches))
+            if not isinstance(patches, list) or not all(
+                    isinstance(p, dict) and isinstance(p.get("path"), str) for p in patches):
+                raise ValueError("patches must be a list of objects, each with a string path")
+            try:
+                new_state = self._apply(live["state"], patches)
+            except (KeyError, IndexError, TypeError) as exc:
+                raise ValueError("patch does not apply to the live state: %s" % (exc,)) from exc
+            if validator is None:
+                validator = validate_non_negative
+            if validator:
+                validator(new_state)
             self._counter += 1
             session = "sess-%d" % self._counter
             self._sessions[session] = {

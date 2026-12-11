@@ -67,6 +67,7 @@ still the team's, made with the numbers in front of them.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -99,7 +100,10 @@ def finding(check_id, severity, message, evidence="", remediation=""):
 
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    # NaN and Infinity parse as floats in Python's json module, but no
+    # comparison against them is meaningful: they are not numbers here.
+    return isinstance(value, (int, float)) and not isinstance(value, bool) \
+        and math.isfinite(value)
 
 
 def _arm_numbers(arm):
@@ -118,9 +122,14 @@ def _arm_numbers(arm):
             missing.append(f"'{field}' is not a number")
         elif arm[field] < 0:
             missing.append(f"'{field}' is negative")
+    pattern = arm.get("pattern")
+    if not isinstance(pattern, str) or not pattern.strip():
+        missing.append("no 'pattern' name (a non-empty string)")
     if not missing:
         if arm["correct"] != int(arm["correct"]):
             missing.append("'correct' is not a whole number")
+        elif arm["n_questions"] != int(arm["n_questions"]):
+            missing.append("'n_questions' is not a whole number")
         elif arm["correct"] > arm["n_questions"]:
             missing.append(
                 "'correct' is larger than 'n_questions'"
@@ -158,8 +167,8 @@ def validate(record):
                 f"{name} arm is not measured: {'; '.join(missing)}",
                 f"{name}: {arm!r}"[:200],
                 "Measure the arm on the golden question set and "
-                "record correct, n_questions, latency_p50_ms and "
-                "cost_per_query_usd.",
+                "record pattern, correct, n_questions, latency_p50_ms "
+                "and cost_per_query_usd.",
             ))
         else:
             arms[name] = arm
@@ -170,7 +179,8 @@ def validate(record):
     # baseline with zero scored questions is no baseline at all.
     baseline = record.get("baseline")
     if isinstance(baseline, dict):
-        if baseline.get("pattern") != "keyword":
+        if isinstance(baseline.get("pattern"), str) \
+                and baseline["pattern"].strip().lower() != "keyword":
             findings.append(finding(
                 "ROUTE-02", "WARN",
                 f"baseline pattern is {baseline.get('pattern')!r}, not 'keyword'",
@@ -459,7 +469,8 @@ def main(argv=None):
     try:
         with open(record_path, "r", encoding="utf-8") as f:
             record = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # ValueError covers JSONDecodeError and UnicodeDecodeError.
         record = None
         findings = [finding(
             "ROUTE-01", "FAIL",

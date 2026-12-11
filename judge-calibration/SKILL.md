@@ -49,6 +49,8 @@ Each row has the human verdict, the judge verdict, and the judge verdict with th
 python "${CLAUDE_SKILL_DIR}/scripts/judge-eval.py" calibration.jsonl --out judge-report.json
 ```
 
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+
 Options: `--min-kappa`, `--max-flip-rate`, `--max-verbosity-win-rate`, `--max-self-enhancement-gap`, `--min-items`, `--strict`, `--json`, `--self-test`; run `--help` for details. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
 - Each row is one JSON object: `id`, `human`, `judge`, and optionally `judge_swapped`, `a_words`, `b_words`, `judge_model`, `a_model`, `b_model`. The position, length and self-preference checks report "skipped" when those fields are missing; each skip is a warning, which fails the run only under `--strict`.

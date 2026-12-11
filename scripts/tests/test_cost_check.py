@@ -45,7 +45,7 @@ def run_cost(files, args=None, with_stderr=False):
         for rel, content in files.items():
             path = os.path.join(root, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.write(content if isinstance(content, str) else json.dumps(content))
         cmd = [sys.executable, SCRIPT] + (args or [])
         proc = subprocess.run(cmd, capture_output=True, text=True, cwd=root)
@@ -919,6 +919,59 @@ class TestDocumentedInvocation(unittest.TestCase):
             args=["before.json", "after.json", "--method", "cache"],
         )
         self.assertEqual(code, 2, out)
+
+
+class TestRelativeTolerance(unittest.TestCase):
+    """Round 3: a sub-cent row cannot hide inside an absolute tolerance."""
+
+    PRICES = '{"input_per_1k": 0.003, "output_per_1k": 0.015, "cache_write_per_1k": 0.00375, "cached_input_per_1k": 0.0003}'
+
+    def rows(self, factor, n=20):
+        true = (1000 * 0.003 + 100 * 0.015) / 1000  # 0.0045 per call
+        return [{"task": "triage", "model": "hosted-big", "input_tokens": 1000,
+                 "output_tokens": 100, "cost": true * factor} for _ in range(n)]
+
+    def run_rows(self, rows, extra=None):
+        return run_cost({"costs.json": rows},
+                        args=["costs.json", "--prices", self.PRICES] + (extra or []))
+
+    def test_sub_cent_rows_under_reported_40_percent_fail(self):
+        code, out = self.run_rows(self.rows(0.6))
+        self.assertEqual(code, 1, out)
+        self.assertIn("COST-01", findings_of(out))
+
+    def test_row_off_by_0_4_percent_passes_and_0_6_fails(self):
+        code, out = self.run_rows(self.rows(0.996))
+        self.assertEqual(code, 0, out)
+        code, out = self.run_rows(self.rows(0.994))
+        self.assertEqual(code, 1, out)
+
+    def test_rounded_log_passes_rows_but_total_is_still_held(self):
+        rounded = [dict(r, cost=round(r["cost"], 3)) for r in self.rows(1.0)]  # 0.0045 -> 0.004
+        code, out = self.run_rows(rounded)
+        self.assertEqual(code, 1, out)          # 11% off per row, no rounding declared
+        code, out = self.run_rows(rounded, ["--cost-decimals", "3"])
+        self.assertEqual(code, 1, out)          # rows pass, the total does not
+        self.assertIn("log total", out)
+        ok = [dict(r, cost=round(r["cost"], 4)) for r in self.rows(1.0)]
+        code, out = self.run_rows(ok, ["--cost-decimals", "4"])
+        self.assertEqual(code, 0, out)
+
+    def test_single_log_cached_reads_without_writes_warns(self):
+        rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 1000, "output_tokens": 100,
+                 "cached_input_tokens": 400,
+                 "cost": (600 * 0.003 + 400 * 0.0003 + 100 * 0.015) / 1000} for _ in range(5)]
+        code, out = self.run_rows(rows)
+        self.assertEqual(code, 0, out)
+        self.assertIn("COST-06", findings_of(out))
+        self.assertIn("no cache-write tokens recorded", out)
+
+    def test_log_with_utf8_bom_is_read_and_unreadable_log_fails(self):
+        good = "\ufeff" + json.dumps(self.rows(1.0))
+        code, out = run_cost({"costs.json": good}, args=["costs.json", "--prices", self.PRICES])
+        self.assertEqual(code, 0, out)
+        code, out = run_cost({"costs.json": "{not json"}, args=["costs.json", "--prices", self.PRICES])
+        self.assertEqual(code, 1, out)
 
 
 if __name__ == "__main__":

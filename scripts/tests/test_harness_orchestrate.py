@@ -175,5 +175,82 @@ class OrchestrateTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
 
 
+class IssueAndStatusTest(unittest.TestCase):
+    """The optional per-issue cap and the sprint status check."""
+
+    def _sprint(self, attempts, status="passed"):
+        record = base_record()
+        record["sprints"][0]["attempts"] = [
+            {"issue": i, "verdict": v, "cost": 1.0, "evidence": "evaluator note"} for i, v in attempts]
+        record["sprints"][0]["status"] = status
+        return record
+
+    def _ids(self, record):
+        return {f["id"] for f in orchestrate.validate(record)}
+
+    def test_two_issues_fixed_within_three_attempts_each_pass(self):
+        record = self._sprint([("A", "fail"), ("A", "fail"), ("A", "pass"), ("B", "fail"), ("B", "fail"), ("B", "pass")])
+        self.assertEqual(orchestrate.validate(record), [])
+
+    def test_fourth_attempt_on_one_issue_fails_orc02(self):
+        record = self._sprint([("A", "fail"), ("A", "fail"), ("A", "fail"), ("A", "pass")])
+        self.assertIn("ORC-02", self._ids(record))
+
+    def test_issue_labels_differing_by_case_or_spaces_are_one_issue(self):
+        record = self._sprint([("Login", "fail"), ("login", "fail"), ("login ", "fail"), ("LOGIN", "pass")])
+        self.assertIn("ORC-02", self._ids(record))
+
+    def test_three_failures_on_one_issue_must_block(self):
+        record = self._sprint([("A", "fail"), ("A", "fail"), ("A", "fail"), ("B", "pass")])
+        self.assertIn("ORC-03", self._ids(record))
+
+    def test_a_new_label_for_every_retry_still_hits_the_sprint_total(self):
+        # Round 3 decision 4: three attempts per issue, and MAX_SPRINT_ATTEMPTS in total, so fresh labels cannot
+        # buy more retries.
+        total = orchestrate.MAX_SPRINT_ATTEMPTS
+        self.assertEqual(total, 9)
+        within = self._sprint([("issue %d" % n, "fail") for n in range(total - 1)] + [("last", "pass")])
+        self.assertNotIn("ORC-02", self._ids(within))
+        past = self._sprint([("issue %d" % n, "fail") for n in range(total)] + [("last", "pass")])
+        findings = [f for f in orchestrate.validate(past) if f["id"] == "ORC-02"]
+        self.assertEqual(len(findings), 1)
+        self.assertIn("10 attempts", findings[0]["message"])
+        self.assertIn("9 for one sprint", findings[0]["message"])
+
+    def test_the_ninth_attempt_without_a_pass_must_block(self):
+        # Round 3 build review: nine failures on nine different labels never reach three on one issue, so ORC-03 must
+        # also count the sprint total, as three-agent-app-build.md says.
+        total = orchestrate.MAX_SPRINT_ATTEMPTS
+        nine_fails = [("issue %d" % n, "fail") for n in range(total)]
+        unblocked = self._sprint(nine_fails, status="failed")
+        messages = [f["message"] for f in orchestrate.validate(unblocked) if f["id"] == "ORC-03"]
+        self.assertEqual(len(messages), 2, messages)
+        self.assertIn("9 attempts without a pass", messages[0])
+        self.assertIn("no handoff record", messages[1])
+        blocked = self._sprint(nine_fails, status="blocked")
+        blocked["sprints"][0]["handoff"] = {"objections": "x", "last_failing_evidence": "y", "decision": "z",
+                                            "attempts_spent": total}
+        self.assertEqual(orchestrate.validate(blocked), [])
+        self.assertNotIn("ORC-03", self._ids(self._sprint(nine_fails[:-1], status="failed")))
+        self.assertNotIn("ORC-03", self._ids(self._sprint(nine_fails[:-1] + [("last", "pass")])))
+
+    def test_three_issues_at_three_attempts_each_fit_the_sprint_total(self):
+        record = self._sprint([(issue, verdict) for issue in "ABC" for verdict in ("fail", "fail", "pass")])
+        self.assertEqual(orchestrate.validate(record), [])
+
+    def test_passed_status_in_any_spelling_needs_a_passing_attempt(self):
+        for status in ("passed", "Passed", " PASSED ", "pass", "done", "complete"):
+            with self.subTest(status=status):
+                record = base_record()
+                record["sprints"][0]["attempts"] = [{"verdict": "fail", "cost": 1.0, "evidence": "note"}]
+                record["sprints"][0]["status"] = status
+                self.assertIn("ORC-05", self._ids(record))
+
+    def test_missing_status_fails_orc01(self):
+        record = base_record()
+        del record["sprints"][0]["status"]
+        self.assertIn("ORC-01", self._ids(record))
+
+
 if __name__ == "__main__":
     unittest.main()

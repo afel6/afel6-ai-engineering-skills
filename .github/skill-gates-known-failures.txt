@@ -1,0 +1,22 @@
+# Skills that did not pass a quality gate when the gates were made blocking
+# (round 3 build, 2026-12-11, measured on Linux with skillevaluator 1.3.1 and
+# skillspector 2.13.8 over a clean `install.py --skills all`).
+#
+# One "gate skill" pair per line. The workflow fails when a skill that is
+# not listed here fails, and when a listed skill passes (remove its line in
+# the same change). Add a line only with a reason in the pull request.
+skillevaluator agent-harness-safety
+skillevaluator air-gapped-deployment
+skillevaluator database-design
+skillevaluator evals-and-testing
+skillevaluator incident-response
+skillevaluator mcp-code-mode
+skillevaluator rag-quality
+skillevaluator real-world-testing
+skillevaluator recursive-improvement-loop
+skillevaluator token-economics-and-caching
+skillevaluator vibecode-security
+skillevaluator workload-authorization-grants
+skillspector agent-harness-safety
+skillspector mcp-code-mode
+skillspector rag-quality

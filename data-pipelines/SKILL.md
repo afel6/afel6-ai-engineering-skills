@@ -110,6 +110,7 @@ This skill does not repeat the other skills. For message queues, idempotency key
 
 - Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 - `python "${CLAUDE_SKILL_DIR}/scripts/pipeline-check.py" <manifest.json>` checks a run manifest for completeness, rows in against rows out, failed checks inside a successful run, and the schema version; it also takes `--strict`, `--json` and `--self-test`. It is Experimental. Run it in CI as a non-blocking report and read its findings; do not fail the build on it until its checks are validated. Read references/pipeline-check.md when you need the per-check detail.
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - The checker reads the manifest, not the data, so it cannot catch a wrong transform, a silently dropped column, or a check whose threshold was chosen after the fact. Those still need the worked checks above and a human reading the manifest.
 
 ## Worked checks and failure modes

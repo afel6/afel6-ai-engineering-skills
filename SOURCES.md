@@ -1209,6 +1209,17 @@ material without naming its author.
   not a GitHub fork and its contents were not compared. The demos were not
   run, and no figure is quoted from a run of them.
 
+- **gstack** — https://github.com/garrytan/gstack (commit 2905d06), by
+  Garry Tan, MIT License. The list of destructive commands blocked by
+  `scripts/pre-tool-guard.py` (force push, hard reset, tree discard,
+  destructive SQL through a database CLI, terraform destroy, kubectl
+  delete, docker system prune, helm uninstall, mkfs, dd to a device,
+  chmod 777 on /) is adapted from its `careful/bin/check-careful.sh`. No
+  code is copied; the MIT notice is reproduced in
+  `THIRD_PARTY_NOTICES.md` and in the guard file. Cited in:
+  `agent-harness-safety`. Status: **verified** — the licence file and the
+  script were opened on 11 December 2026.
+
 ## Own-project evidence
 
 These are the author's own measured results, used as worked examples. Copy

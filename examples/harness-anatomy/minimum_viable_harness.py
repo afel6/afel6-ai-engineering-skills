@@ -1,7 +1,7 @@
 # Minimum viable harness scaffold, copied from Listing 3 of Barbaste,
 # Darrigol, Vu and Wiltberger, "Harness Engineering: Anatomy,
 # Architecture, and Evolution of Coding Agents", arXiv:2609.00006v1,
-# July 2026, section 16.10. Reproduced verbatim from the paper, with
+# July 2026, section 16.10. Adapted from the paper's listing, with
 # the paper's own line numbers kept as comments on the left where the
 # listing numbers them.
 #
@@ -25,7 +25,7 @@
 # "too l_read_f ile" in the raw extraction). The identifiers were
 # rejoined to the names the listing numbers and the code requires,
 # and the result was verified to compile with python -m py_compile.
-# No line of logic was changed.
+# Two changes of logic were made after transcription: limits raise LimitReached, and tool_bash runs one program without a shell.
 from __future__ import annotations
 import asyncio, json, pathlib, shlex, subprocess
 from dataclasses import dataclass, field

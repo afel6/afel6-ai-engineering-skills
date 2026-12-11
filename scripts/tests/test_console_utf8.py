@@ -6,6 +6,7 @@ asserts that no script crashes with UnicodeEncodeError or an unhandled
 traceback.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -57,14 +58,18 @@ class ConsoleUtf8Cp1252Test(unittest.TestCase):
                 script = os.path.join(REPO_ROOT, rel.replace("/", os.sep))
                 with self.subTest(script=rel):
                     if rel.endswith("pre-tool-guard.py"):
-                        payload = '{"tool_name":"Bash","tool_input":{"command":"echo \u2014 \u0627\u062e\u062a\u0628\u0627\u0631"}}'
+                        payload = json.dumps({
+                            "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": td,
+                            "tool_input": {"command": "echo \u2014 \u0627\u062e\u062a\u0628\u0627\u0631"}})
                         proc = subprocess.run(
                             [sys.executable, script],
                             input=payload.encode("utf-8"),
                             capture_output=True,
                             env=env,
+                            cwd=td,
                             timeout=30,
                         )
+                        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
                     elif rel.endswith("patch-harness-check.py"):
                         proc = subprocess.run(
                             [sys.executable, script, "--path", sample_path],

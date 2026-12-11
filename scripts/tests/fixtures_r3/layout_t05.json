@@ -1,0 +1,124 @@
+{
+ "doc_id": "core-report-A12",
+ "pages": [
+  {
+   "page": 1,
+   "blocks": [
+    {
+     "id": "b1",
+     "text": "تقرير تحليل اللب — Core analysis report (Zoë Müller) 🙂",
+     "x0": 72,
+     "y0": 40,
+     "x1": 540,
+     "y1": 60,
+     "type": "header",
+     "confidence": 0.95,
+     "column": 1
+    },
+    {
+     "id": "b2",
+     "text": "Porosity and permeability were measured on 24 plugs from well A-12.",
+     "x0": 72,
+     "y0": 80,
+     "x1": 540,
+     "y1": 110,
+     "type": "text",
+     "confidence": 0.95,
+     "column": 1
+    },
+    {
+     "id": "b3",
+     "text": "النتائج موضحة في الأشكال التالية.",
+     "x0": 72,
+     "y0": 115,
+     "x1": 540,
+     "y1": 135,
+     "type": "text",
+     "confidence": 0.95,
+     "column": 1
+    }
+   ],
+   "tables": [
+    {
+     "id": "t1",
+     "x0": 72,
+     "y0": 600,
+     "x1": 540,
+     "y1": 660,
+     "cells": [
+      {
+       "row": 0,
+       "col": 0,
+       "x0": 72,
+       "y0": 600,
+       "x1": 306,
+       "y1": 630,
+       "text": "Plug"
+      },
+      {
+       "row": 0,
+       "col": 1,
+       "x0": 306,
+       "y0": 600,
+       "x1": 540,
+       "y1": 630,
+       "text": "Porosity %"
+      },
+      {
+       "row": 1,
+       "col": 0,
+       "x0": 72,
+       "y0": 630,
+       "x1": 306,
+       "y1": 660,
+       "text": "P-01"
+      },
+      {
+       "row": 1,
+       "col": 1,
+       "x0": 306,
+       "y0": 630,
+       "x1": 540,
+       "y1": 660,
+       "text": "18.4"
+      }
+     ]
+    }
+   ],
+   "figures": [
+    {
+     "id": "fA",
+     "x0": 72,
+     "y0": 150,
+     "x1": 300,
+     "y1": 300
+    },
+    {
+     "id": "fB",
+     "x0": 330,
+     "y0": 150,
+     "x1": 540,
+     "y1": 300
+    }
+   ],
+   "captions": [
+    {
+     "id": "cA",
+     "text": "Figure 2: right panel.",
+     "x0": 305,
+     "y0": 305,
+     "x1": 540,
+     "y1": 320
+    },
+    {
+     "id": "cB",
+     "text": "Figure 1: left panel.",
+     "x0": 72,
+     "y0": 325,
+     "x1": 250,
+     "y1": 340
+    }
+   ]
+  }
+ ]
+}

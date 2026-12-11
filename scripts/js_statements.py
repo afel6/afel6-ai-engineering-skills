@@ -512,19 +512,54 @@ def _balanced_parens(text, open_idx):
     return None, None
 
 
-def _has_guarded_if(raw, stripped, opt_in_re):
-    """True when the text holds an if whose condition names an opt-in flag.
+_JS_TRUTHY = r"""(?:true|1|["'](?:1|true|yes|on)["'])"""
+_JS_FALSY = r"""(?:false|0|null|undefined|["'](?:|0|false|no|off)["'])"""
+_JS_NEGATED_AFTER_RE = re.compile(
+    r"""^[\w$\]'")]*\s*(?:!==?\s*""" + _JS_TRUTHY + r"|===?\s*" + _JS_FALSY + r")\s*(?:$|[)&|])"
+)
 
-    The if keyword is found in the stripped text, so an if inside a
-    string does not count; the condition is read from the raw text at
-    the same position, so a flag named inside a string (as in a
-    getenv call) still counts.
+
+def _flag_negated(cond, start, end):
+    """True when the flag at cond[start:end] is tested for being off:
+    !FLAG, !process.env.FLAG, FLAG !== "1", FLAG === false."""
+    i = start
+    while i > 0 and (cond[i - 1].isalnum() or cond[i - 1] in "_$.[]'\"("):
+        i -= 1
+    before = cond[:i].rstrip()
+    if before.endswith("!") and not before.endswith("!!"):
+        return True
+    return bool(_JS_NEGATED_AFTER_RE.match(cond[end:]))
+
+
+def _if_polarity(raw, stripped, opt_in_re):
+    """Which branch of an if is reached only with the opt-in flag on.
+
+    "body" when the condition names an opt-in flag (if (USE_HOSTED)),
+    "else" when every mention tests the flag for being off
+    (if (!USE_HOSTED), if (process.env.USE_HOSTED !== "1")), "none"
+    when such a negated test is joined with && (neither branch is tied
+    to the flag), and None when no if names a flag. The if keyword is
+    found in the stripped text, so an if inside a string does not
+    count; the condition is read from the raw text at the same
+    position, so a flag named inside a string (as in a getenv call)
+    still counts.
     """
     for m in re.finditer(r"\bif\s*\(", stripped):
         cond, _ = _balanced_parens(raw, m.end() - 1)
-        if cond is not None and opt_in_re.search(cond):
-            return True
-    return False
+        if cond is None:
+            continue
+        hits = list(opt_in_re.finditer(cond))
+        if not hits:
+            continue
+        if all(_flag_negated(cond, h.start(), h.end()) for h in hits):
+            return "none" if "&&" in cond else "else"
+        return "body"
+    return None
+
+
+def _has_guarded_if(raw, stripped, opt_in_re):
+    """True when the text holds an if whose body runs only with an opt-in flag on."""
+    return _if_polarity(raw, stripped, opt_in_re) == "body"
 
 
 def _is_bare_if(stripped):
@@ -551,24 +586,35 @@ def guarded_lines(statements, opt_in_re):
     be told apart inside one statement.
     """
     guarded = set()
-    stack = []  # (inner_depth, is_guarded) for each open block
+    stack = []  # (inner_depth, is_guarded, else_is_guarded) for each open block
     pending_single = False  # the previous statement was a brace-less guarded if
     for stmt in statements:
         stripped = strip_js_strings(stmt.text)
         while stack and stmt.start_depth < stack[-1][0]:
             stack.pop()
-        # else, catch and finally close the frame they follow.
+        # else, catch and finally close the frame they follow. The else
+        # of an inverted guard (if (!FLAG) {...} else {...}) is the
+        # branch that runs with the flag on, so it is guarded.
+        else_guard = False
+        reopened = False
         if re.match(r"\s*\}?\s*(else|catch|finally)\b", stripped):
             if stack:
-                stack.pop()
-        own_guard = _has_guarded_if(stmt.text, stripped, opt_in_re)
+                closed = stack.pop()
+                else_guard = closed[2] and bool(re.match(r"\s*\}?\s*else\s*\{?\s*$", stripped))
+                # "} else {" closes one block and opens the next on the
+                # same statement, so its depth does not change.
+                reopened = stmt.end_depth == stmt.start_depth and stripped.rstrip().endswith("{")
+        polarity = _if_polarity(stmt.text, stripped, opt_in_re)
+        own_guard = polarity == "body" or else_guard
         was_pending = pending_single
         pending_single = False
         is_guarded = was_pending or own_guard or (bool(stack) and stack[-1][1])
         if is_guarded:
             guarded.add(stmt.start_line)
         if stmt.end_depth > stmt.start_depth:
-            stack.append((stmt.start_depth + 1, own_guard or was_pending))
+            stack.append((stmt.start_depth + 1, own_guard or was_pending, polarity == "else"))
+        elif reopened:
+            stack.append((stmt.end_depth, own_guard or was_pending, polarity == "else"))
         elif own_guard and _is_bare_if(stripped):
             pending_single = True
     return guarded

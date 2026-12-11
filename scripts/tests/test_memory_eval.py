@@ -115,7 +115,7 @@ class TestBaselineScoring(unittest.TestCase):
         # A bad line fails loudly with a line number.
         fd, path = tempfile.mkstemp(suffix=".jsonl")
         with os.fdopen(fd, "w") as f:
-            f.write('{"question": "Q?", "answer": "A", "facts": ["F."]}\n')
+            f.write('{"question": "Q?", "answer": "A", "facts": ["F is A."]}\n')
             f.write("{not json}\n")
         try:
             with self.assertRaises(SystemExit) as ctx:

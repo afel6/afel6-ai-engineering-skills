@@ -529,7 +529,17 @@ def judge_is_calibrated(report):
     """
     if not isinstance(report, dict):
         return False
-    return report.get("calibrated") is True
+    if report.get("calibrated") is not True:
+        return False
+    # Defence in depth: a report written before v0.25.1, or edited by
+    # hand, can say calibrated with a lower bound under its own floor.
+    low = report.get("kappa_low")
+    thresholds = report.get("thresholds")
+    floor = thresholds.get("min_kappa") if isinstance(thresholds, dict) else None
+    if isinstance(low, (int, float)) and isinstance(floor, (int, float)) \
+            and not isinstance(low, bool) and low < floor:
+        return False
+    return True
 
 
 def print_text(findings, summary):
@@ -563,7 +573,7 @@ def print_text(findings, summary):
 def self_test():
     """Check the script on a synthetic calibrated judge.
 
-    50 items: the judge agrees with the human on 44, disagrees on 6,
+    50 items: the judge agrees with the human on 46, disagrees on 4,
     with both verdicts on both sides so kappa is defined; no verdict
     flips when the order swaps; the judge picks the longer answer
     about half the time; and it agrees with humans equally on its own
@@ -660,7 +670,7 @@ def main(argv=None):
                           "failed": failed, "warnings": warned}, indent=2))
     else:
         print_text(findings, summary)
-    return 1 if failed or (args.strict and warned) else 0
+    return 1 if failed or (args.strict and warned) or not summary["calibrated"] else 0
 
 
 if __name__ == "__main__":

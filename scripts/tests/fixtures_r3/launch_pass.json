@@ -1,0 +1,173 @@
+{
+ "product": "Clinic Booking — عيادة الحجز",
+ "version": "1.0.0",
+ "date": "2026-12-12",
+ "surfaces": {
+  "public_signup": true,
+  "user_sessions": true,
+  "redirects": true,
+  "uploads": true,
+  "storage_buckets": true,
+  "payments": false,
+  "custom_domain": true,
+  "passwords": true
+ },
+ "items": [
+  {
+   "id": "confirm-emails",
+   "status": "passed"
+  },
+  {
+   "id": "leaked-passwords",
+   "status": "passed"
+  },
+  {
+   "id": "min-password-length",
+   "status": "passed"
+  },
+  {
+   "id": "captcha-signup",
+   "status": "passed"
+  },
+  {
+   "id": "auto-logout",
+   "status": "passed"
+  },
+  {
+   "id": "restrict-redirects",
+   "status": "passed"
+  },
+  {
+   "id": "signup-spike-alert",
+   "status": "passed"
+  },
+  {
+   "id": "lock-storage-buckets",
+   "status": "passed"
+  },
+  {
+   "id": "two-user-storage-test",
+   "status": "passed"
+  },
+  {
+   "id": "cap-upload-sizes",
+   "status": "passed"
+  },
+  {
+   "id": "restrict-api-keys",
+   "status": "passed"
+  },
+  {
+   "id": "secret-scanning",
+   "status": "passed"
+  },
+  {
+   "id": "protect-main-branch",
+   "status": "passed"
+  },
+  {
+   "id": "outdated-package-alerts",
+   "status": "waived",
+   "waiver": {
+    "reason": "Dependabot مفعّل الأسبوع القادم — enabling next sprint 🚧",
+    "risk": "A vulnerable package could ship unnoticed for one week",
+    "approver": "José Núñez",
+    "expires": "2027-06-30"
+   }
+  },
+  {
+   "id": "key-list",
+   "status": "passed"
+  },
+  {
+   "id": "own-login-per-teammate",
+   "status": "passed"
+  },
+  {
+   "id": "remove-access-on-leaving",
+   "status": "passed"
+  },
+  {
+   "id": "lock-registrar",
+   "status": "passed"
+  },
+  {
+   "id": "privacy-policy",
+   "status": "passed"
+  },
+  {
+   "id": "data-collection-statement",
+   "status": "passed"
+  },
+  {
+   "id": "payment-fraud-checks",
+   "status": "inapplicable",
+   "reason": "No payments in v1 — invoices are sent by e-mail (José Núñez)"
+  },
+  {
+   "id": "login-rate-limit",
+   "status": "passed"
+  },
+  {
+   "id": "dependency-audit",
+   "status": "passed"
+  },
+  {
+   "id": "least-access",
+   "status": "passed"
+  },
+  {
+   "id": "encryption-at-rest",
+   "status": "passed"
+  },
+  {
+   "id": "backup-restore-test",
+   "status": "passed"
+  },
+  {
+   "id": "security-headers",
+   "status": "passed"
+  }
+ ],
+ "two_tenant_test": {
+  "steps": [
+   {
+    "id": "user_a_read_own",
+    "expected": "allowed",
+    "observed": "allowed",
+    "passed": true
+   },
+   {
+    "id": "user_b_read_other_denied",
+    "expected": "refused",
+    "observed": "refused",
+    "passed": true
+   },
+   {
+    "id": "user_b_read_own",
+    "expected": "allowed",
+    "observed": "allowed",
+    "passed": true
+   },
+   {
+    "id": "user_b_write_other_denied",
+    "expected": "refused",
+    "observed": "refused",
+    "passed": true
+   },
+   {
+    "id": "invoice_unchanged_after_denied_write",
+    "expected": "unchanged",
+    "observed": "unchanged",
+    "passed": true
+   }
+  ]
+ },
+ "launch_night": {
+  "build_frozen": true,
+  "rollback_ready": true,
+  "privacy_policy_live": true,
+  "session_test_passed": true,
+  "refusal_tests_passed": true
+ }
+}

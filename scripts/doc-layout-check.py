@@ -97,7 +97,7 @@ DEFAULT_MIN_CONFIDENCE = 0.80
 # "Fig." needs no word boundary after it: the dot ends the word, so
 # "Fig. 3" and "Fig.3" both match, while "Figurehead" and a bare "fig"
 # do not.
-CAPTION_RE = re.compile(r"^\s*(figure\b|fig\.|شكل\b)", re.IGNORECASE)
+CAPTION_RE = re.compile(r"^\s*(figure\b|fig\.|(?:ال)?شكل\b)", re.IGNORECASE)
 
 
 def _span(cell, key):
@@ -391,30 +391,61 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
             (c, _bbox(c)) for c in captions
             if isinstance(c, dict) and _bbox(c) is not None
         ]
-        used_captions = set()
-        for figure in page.get("figures") or []:
-            n_figures += 1
-            figure_box = _bbox(figure)
-            linked = False
-            if figure_box is not None:
-                for cap_idx, (caption, caption_box) in enumerate(caption_boxes):
-                    if cap_idx in used_captions:
-                        continue
-                    if caption.get("id") is not None and \
-                            caption.get("id") == figure.get("caption_id"):
-                        linked = True
-                        used_captions.add(cap_idx)
-                        break
-                    if not CAPTION_RE.match(caption.get("text", "")):
-                        continue
-                    if _gap(figure_box, caption_box) <= caption_distance:
-                        linked = True
-                        used_captions.add(cap_idx)
-                        break
-            if not linked:
+        figures = page.get("figures") or []
+        n_figures += len(figures)
+        figure_boxes = [_bbox(f) for f in figures]
+        linked = [False] * len(figures)
+        # Step 1, explicit links. A caption_id link wins over any
+        # distance match, and panels of one figure may share one
+        # caption this way: the link is recorded, not guessed.
+        explicit = set()
+        for fig_idx, figure in enumerate(figures):
+            if figure_boxes[fig_idx] is None or figure.get("caption_id") is None:
+                continue
+            for cap_idx, (caption, _box) in enumerate(caption_boxes):
+                if caption.get("id") == figure["caption_id"]:
+                    linked[fig_idx] = True
+                    explicit.add(cap_idx)
+                    break
+        # Step 2, distance links: one caption serves one figure. The
+        # pairing is a maximum matching (nearest caption tried first),
+        # so the order of the lists can never fail a page that has a
+        # valid pairing.
+        options = {}
+        for fig_idx, figure_box in enumerate(figure_boxes):
+            if linked[fig_idx] or figure_box is None:
+                continue
+            near = []
+            for cap_idx, (caption, caption_box) in enumerate(caption_boxes):
+                if cap_idx in explicit:
+                    continue
+                if not CAPTION_RE.match(str(caption.get("text", ""))):
+                    continue
+                gap = _gap(figure_box, caption_box)
+                if gap <= caption_distance:
+                    near.append((gap, cap_idx))
+            options[fig_idx] = [cap_idx for _gap_value, cap_idx in sorted(near)]
+        owner = {}
+
+        def _assign(fig_idx, seen):
+            for cap_idx in options[fig_idx]:
+                if cap_idx in seen:
+                    continue
+                seen.add(cap_idx)
+                if cap_idx not in owner or _assign(owner[cap_idx], seen):
+                    owner[cap_idx] = fig_idx
+                    return True
+            return False
+
+        for fig_idx in options:
+            if _assign(fig_idx, set()):
+                linked[fig_idx] = True
+        for fig_idx, figure in enumerate(figures):
+            if not linked[fig_idx]:
+                figure_id = figure.get("id", "?") if isinstance(figure, dict) else "?"
                 findings.append(finding(
                     "DOC-04", "FAIL",
-                    f"figure {figure.get('id', '?')!r} on page {page_no} "
+                    f"figure {figure_id!r} on page {page_no} "
                     "has no caption linked to it",
                     "",
                     "Link the figure to its caption, or record that "

@@ -60,6 +60,26 @@ import sys
 MAX_FENCE_LINES = 50
 VERDICTS = ("pass", "fail", "unresolved")
 PLACEHOLDER_EVIDENCE = {"tbd", "todo", "tba", "n/a", "na", "none", "pending", "-", "--", "...", "?"}
+# A cell that opens with one of these is a placeholder whatever follows
+# ("TBD - later", "pending review", "n/a (trivial)").
+PLACEHOLDER_PREFIXES = ("tbd", "todo", "tba", "n/a", "pending", "to be done", "to be decided",
+                        "to be determined", "to be added", "see above", "see below", "will add",
+                        "fill in", "later")
+# A cell that only repeats the verdict is not evidence for it.
+VERDICT_ECHOES = {"ok", "okay", "done", "yes", "y", "pass", "passed", "works", "fine", "good",
+                  "\u2705", "\u2713", "\u2714", "\u2714\ufe0f"}
+
+
+def _is_placeholder(text, echoes=False):
+    """True when text is empty or only a placeholder once markdown
+    decoration, HTML comments and closing punctuation are taken off."""
+    t = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+    t = re.sub(r"^[\s`*_~\[\](){}<>\-]+|[\s`*_~\[\](){}<>.!?:;,\-]+$", "", t).lower()
+    if not t or t in PLACEHOLDER_EVIDENCE:
+        return True
+    if echoes and t in VERDICT_ECHOES:
+        return True
+    return any(t == p or (t.startswith(p) and not (t[len(p)].isalnum() or t[len(p)] in "-_/.")) for p in PLACEHOLDER_PREFIXES)
 
 # progress.md sections, as heading text to look for (case-insensitive,
 # substring match on a heading line). The plan entry may be the review
@@ -133,7 +153,7 @@ def lint_checks(path, findings):
         if not cells[req_i].strip():
             _fail(findings, "HPL-03", path, idx + 1, "row names no requirement")
         ev_val = cells[ev_i].strip()
-        if verdict == "pass" and (not ev_val or ev_val.lower() in PLACEHOLDER_EVIDENCE):
+        if verdict == "pass" and _is_placeholder(ev_val, echoes=True):
             _fail(findings, "HPL-03", path, idx + 1,
                   "pass verdict with no real evidence (%r) — a claim without evidence is not a pass" % ev_val)
 
@@ -160,20 +180,26 @@ def lint_progress(path, findings):
     next_found = False
     for idx, line in enumerate(lines):
         lowered = line.lower()
-        if "next action" not in lowered:
+        # Only a heading or a label line counts ("## Next action",
+        # "**Next action:** ..."); a sentence that mentions the words
+        # elsewhere in the file does not.
+        if not re.match(r"^\s*(#{1,6}\s+|[-*+]\s+)?[*_`]*next action", lowered):
             continue
-        after = lowered.split("next action", 1)[1].lstrip("#: ").strip()
-        if after and after not in PLACEHOLDER_EVIDENCE:
+        after = re.sub(r"^(s\b)?[#:\s*_`]*", "", lowered.split("next action", 1)[1]).strip()
+        if not _is_placeholder(after):
             next_found = True
             break
-        for follow in lines[idx + 1:]:
+        rest = lines[idx + 1:]
+        for j, follow in enumerate(rest):
             s = follow.strip()
-            if not s:
+            if not s or re.match(r"^<!--.*-->$", s):
                 continue
             if re.match(r"^#{1,6}\s+", s):
                 break  # hit next heading before any content
-            cleaned = s.lstrip("-* ").strip().lower()
-            if cleaned and cleaned not in PLACEHOLDER_EVIDENCE:
+            if j + 1 < len(rest) and re.match(r"^(=+|-+)\s*$", rest[j + 1].strip()) and rest[j + 1].strip():
+                break  # a setext heading ("Title" over "====") is the next section
+            cleaned = re.sub(r"^([-*+]|\d+[.)])\s+(\[[ xX]?\]\s*)?", "", s)
+            if not _is_placeholder(cleaned):
                 next_found = True
             break
     if not next_found:

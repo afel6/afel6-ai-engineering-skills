@@ -60,12 +60,20 @@ Checks:
             verdict with evidence and a cost. A handoff record that
             cannot name the three agents' outputs is not a handoff.
     ORC-02  No sprint runs past three attempts. A fourth attempt is a
-            violation, not a fix.
+            violation, not a fix. When attempts carry an optional
+            "issue" label, the cap is three attempts per issue; labels
+            are compared without case and extra spaces. A sprint with
+            labels also has a total cap of nine attempts (three issues'
+            worth, MAX_SPRINT_ATTEMPTS), so a new label for each retry
+            cannot buy more than nine. The evaluator sets the label,
+            not the generator.
     ORC-03  A sprint with three failed attempts ends in a blocked
             handoff to a human, with the evaluator's objections, the
             attempts spent, the last failing evidence, and the decision
             the human has to make. A third failure without a handoff
-            is a violation.
+            is a violation. With issue labels the count is per issue,
+            and a sprint whose ninth attempt is not a pass ends the
+            same way.
     ORC-04  The whole-run spending ceiling is checked before each
             sprint starts and before each attempt: the spend so far
             plus the next call's maximum possible cost must fit under
@@ -75,8 +83,9 @@ Checks:
             before that call. A sprint or attempt that starts past
             the ceiling is a violation.
     ORC-05  Every pass verdict carries evidence, every cost is a
-            non-negative number, and a blocked sprint's handoff
-            attempt count matches the attempts actually spent.
+            non-negative number, a sprint whose status says it passed
+            has at least one passing attempt, and a blocked sprint's
+            handoff attempt count matches the attempts actually spent.
 
 Usage:
     python3 harness-orchestrate.py run.json
@@ -99,6 +108,7 @@ import os
 import sys
 
 MAX_ATTEMPTS = 3
+MAX_SPRINT_ATTEMPTS = 9  # with issue labels: three issues' worth of attempts in one sprint
 
 
 def _is_number(value):
@@ -108,6 +118,14 @@ def _is_number(value):
 def _fail(findings, cid, sprint, message):
     findings.append({"id": cid, "severity": "FAIL", "sprint": sprint or "",
                      "message": message})
+
+
+PASSED_STATUSES = ("passed", "pass", "done", "complete", "completed", "success", "succeeded", "ok")
+
+
+def _issue_key(attempt):
+    """One key per issue label, whatever its case or spacing."""
+    return " ".join(str(attempt.get("issue") or "(default)").split()).casefold()
 
 
 def validate(record):
@@ -140,17 +158,19 @@ def validate(record):
         if not isinstance(attempts, list) or not attempts:
             _fail(findings, "ORC-01", sid, "no attempts recorded — a sprint with no evaluator verdict is not a handoff")
             continue
-        # ORC-02: the three-attempt cap (per issue when attempts carry 'issue', else per sprint).
+        # ORC-02: the three-attempt cap (per issue when attempts carry 'issue', with a sprint total; else per sprint).
         issue_counts = {}
         has_issues = any(isinstance(a, dict) and a.get("issue") for a in attempts)
         if has_issues:
             for a in attempts:
                 if isinstance(a, dict):
-                    ik = str(a.get("issue") or "(default)")
+                    ik = _issue_key(a)
                     issue_counts[ik] = issue_counts.get(ik, 0) + 1
             for ik, cnt in issue_counts.items():
                 if cnt > MAX_ATTEMPTS:
                     _fail(findings, "ORC-02", sid, "issue %r has %d attempts, past the three-attempt cap — the fourth attempt is a violation, not a fix" % (ik, cnt))
+            if len(attempts) > MAX_SPRINT_ATTEMPTS:
+                _fail(findings, "ORC-02", sid, "%d attempts recorded, past the total cap of %d for one sprint — a new issue label for each retry does not buy more attempts" % (len(attempts), MAX_SPRINT_ATTEMPTS))
         elif len(attempts) > MAX_ATTEMPTS:
             _fail(findings, "ORC-02", sid, "%d attempts recorded, past the three-attempt cap — the fourth attempt is a violation, not a fix" % len(attempts))
         # ORC-04: ceiling check before the sprint starts, reserving
@@ -185,17 +205,32 @@ def validate(record):
             if _is_number(ceiling) and spent > ceiling:
                 _fail(findings, "ORC-04", sid, "spend reached %.2f after attempt %d, past the ceiling of %.2f" % (spent, index, ceiling))
         # ORC-05: a sprint marked passed must have at least one passing attempt.
-        if sprint.get("status") == "passed" and not any(
+        status = " ".join(str(sprint.get("status") or "").split()).lower()
+        if not status:
+            _fail(findings, "ORC-01", sid, "sprint has no status — record passed or blocked")
+        if status in PASSED_STATUSES and not any(
             isinstance(a, dict) and a.get("verdict") == "pass" for a in attempts
         ):
-            _fail(findings, "ORC-05", sid, "sprint status is 'passed' but no attempt has verdict 'pass' — a sprint with only failed attempts cannot pass")
-        # ORC-03: three failures end in a blocked handoff.
-        if failed_attempts >= MAX_ATTEMPTS:
-            if sprint.get("status") != "blocked":
-                _fail(findings, "ORC-03", sid, "three failed attempts but status is %r, not blocked — the sprint must stop with a blocked handoff to a human" % sprint.get("status"))
+            _fail(findings, "ORC-05", sid, "sprint status is %r but no attempt has verdict 'pass' — a sprint with only failed attempts cannot pass" % sprint.get("status"))
+        # ORC-03: three failures end in a blocked handoff. With issue
+        # labels the count is per issue, the same way ORC-02 counts.
+        if has_issues:
+            failed_by_issue = {}
+            for a in attempts:
+                if isinstance(a, dict) and a.get("verdict") == "fail":
+                    failed_by_issue[_issue_key(a)] = failed_by_issue.get(_issue_key(a), 0) + 1
+            failed_attempts = max(failed_by_issue.values(), default=0)
+        # With issue labels the sprint total counts too: the last allowed attempt without a pass ends the sprint.
+        last = attempts[-1]
+        out_of_attempts = has_issues and len(attempts) >= MAX_SPRINT_ATTEMPTS and not (
+            isinstance(last, dict) and last.get("verdict") == "pass")
+        if failed_attempts >= MAX_ATTEMPTS or out_of_attempts:
+            why = "three failed attempts" if failed_attempts >= MAX_ATTEMPTS else "%d attempts without a pass" % len(attempts)
+            if status != "blocked":
+                _fail(findings, "ORC-03", sid, "%s but status is %r, not blocked — the sprint must stop with a blocked handoff to a human" % (why, sprint.get("status")))
             handoff = sprint.get("handoff")
             if not isinstance(handoff, dict):
-                _fail(findings, "ORC-03", sid, "three failed attempts but no handoff record — write the evaluator's objections, the attempts spent, the last failing evidence, and the decision the human has to make")
+                _fail(findings, "ORC-03", sid, "%s but no handoff record — write the evaluator's objections, the attempts spent, the last failing evidence, and the decision the human has to make" % why)
             else:
                 for field in ("objections", "last_failing_evidence", "decision"):
                     if not handoff.get(field):

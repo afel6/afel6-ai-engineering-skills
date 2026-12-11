@@ -56,6 +56,7 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
    - checks.md has one row per requirement: step, requirement, verdict, evidence. Verdicts are pass, fail or unresolved. Missing evidence stays visible.
    - Check the saved version, not a draft.
    - Lint the run: `python "${CLAUDE_SKILL_DIR}/scripts/harness-prompt-lint.py" <run-dir>`. It checks the checks.md header and verdict words, that pass rows carry evidence, the progress.md handoff sections, and that no fenced block runs over 50 lines. Exit 0 means both files pass. It reads files only and cannot prove the checks ran.
+   - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
    - Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 6. Feedback
    - Correction: send a failed step back with the reason, the evidence and "fix this step only". Cap it at three attempts.
@@ -93,7 +94,7 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 - A planner writes a product spec split into sprints. Before each sprint, the generator proposes a contract.md and the evaluator reviews it until both agree.
 - A generator builds one sprint at a time and commits with git.
 - A separate evaluator clicks through the running app with a browser tool such as Playwright and fails anything under the quality bar. Nobody grades their own work.
-- Three fix attempts per sprint, then a blocked handoff to a human.
+- Three fix attempts per issue the evaluator raises, and nine attempts per sprint in total, then a blocked handoff to a human. A run record with no issue labels is held to three attempts per sprint.
 - A whole-run spend ceiling is checked before each sprint and each call.
 - State up front that it needs git, a browser automation tool and a runnable app.
 - Check the run record before reporting a pass: `python "${CLAUDE_SKILL_DIR}/scripts/harness-orchestrate.py" run.json`. Exit 0 means the record passes. It checks the record, not the work.

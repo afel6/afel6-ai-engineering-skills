@@ -283,7 +283,7 @@ def check_db01(line_no, stmt, lines):
     m = re.search(r"\bDROP\s+(COLUMN|TABLE)\b", stmt, re.IGNORECASE)
     if not m:
         m = re.search(
-            r"\bALTER\s+TABLE\b[^;]*\bDROP\s+(?:IF\s+EXISTS\s+)?(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|IDENTITY\b|EXPRESSION\b)([A-Za-z_\"][A-Za-z0-9_$\"]*)",
+            r"\bALTER\s+TABLE\b[^;]*\bDROP\s+(?:IF\s+EXISTS\s+)?(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|IDENTITY\b|EXPRESSION\b|INDEX\b|KEY\b|FOREIGN\s+KEY\b|PRIMARY\s+KEY\b|CHECK\b|PARTITION\b)((?:[^\W\d]|\")[\w$\"]*)",
             stmt,
             re.IGNORECASE | re.DOTALL,
         )
@@ -414,7 +414,7 @@ def check_db08(line_no, stmt, lines):
             re.search(r"\bADD\b.*\bFOREIGN\s+KEY\b", stmt, re.IGNORECASE | re.DOTALL)
             or re.search(r"\bALTER\s+TABLE\b.*\bADD\b.*\bREFERENCES\b", stmt, re.IGNORECASE | re.DOTALL)
         )
-        and "NOT VALID" not in stmt.upper()
+        and not re.search(r"\bNOT\s+VALID\b", stmt, re.IGNORECASE)
         and not ignored(lines, line_no, "DB-08")
     ):
         findings.append((
@@ -440,7 +440,7 @@ STATEMENT_CHECKS = (
 def scan_file(path, rel):
     """Return (findings, has_ddl, has_begin, first_ddl_line) for one .sql file."""
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(path, "r", encoding="utf-8-sig", errors="ignore") as f:
             raw = f.read()
     except OSError:
         return None
@@ -468,7 +468,8 @@ def scan_file(path, rel):
         # that DB-05 then flags.
         ddl_stmts = [blank_literals(stmt) for _, stmt in statements if DDL_KEYWORDS.search(blank_literals(stmt))]
         must_run_outside_tx = bool(ddl_stmts) and all(
-            re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", s, re.IGNORECASE)
+            re.search(r"\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\b", s, re.IGNORECASE)
+            or re.search(r"\bREINDEX\b[^;]*\bCONCURRENTLY\b", s, re.IGNORECASE)
             for s in ddl_stmts
         )
         if not must_run_outside_tx:

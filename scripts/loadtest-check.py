@@ -68,6 +68,7 @@ only that the implemented checks passed.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -87,7 +88,7 @@ def _number(value):
     """Return value as a float when it is a real number, else None."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and math.isfinite(value):
         return float(value)
     return None
 
@@ -173,7 +174,7 @@ def evaluate(data, filename):
     n_scored = int(n_requests) if n_requests else 0
 
     # LOAD-01: zero requests recorded — the empty-evaluation lesson.
-    if n_requests is None or n_requests == 0:
+    if n_requests is None or n_requests <= 0:
         findings.append({
             "id": "LOAD-01",
             "severity": "FAIL",
@@ -455,9 +456,9 @@ def main(argv=None):
 
     filename = os.path.basename(path)
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             obj = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         findings = [{
             "id": "LOAD-01",
             "severity": "FAIL",

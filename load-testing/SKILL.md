@@ -88,6 +88,7 @@ Tools: k6 (JavaScript, thresholds as code), Locust (Python user classes) and JMe
 
 - Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 - The checker validates a load-test result file, in the flat JSON format or the k6 summary format, against the thresholds declared in that same file. A k6 summary needs extra trend stats and an added `thresholds` object; references/loadtest-check.md gives both formats. Run it with `python "${CLAUDE_SKILL_DIR}/scripts/loadtest-check.py" results.json`, add `--json` for machine-readable output, and add `--strict` to make warnings fail the run too.
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - It fails the run on zero recorded requests, a missing p99, missing declared thresholds, or an error rate or p99 above the declared maximum, and it warns on a missing p99.9 or duration. Read references/loadtest-check.md when you need each rule and what the checker does not judge.
 - A passing run means only that the implemented checks passed. The skill's limits section still applies in full.
 

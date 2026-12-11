@@ -18,9 +18,11 @@ Checks (RIL-01 through RIL-06):
             markers (RUBRICS.json, reference_answer.txt, grader_verdict,
             ground_truth_score); spent must not exceed budget_ceiling (WARN if
             budget_ceiling is omitted).
-    RIL-06  When final_eval is present, holdout_read_during_search must be false,
-            item_count must equal len(holdout_ids), and baseline_score and
-            winner_score must be numeric.
+    RIL-06  holdout_ids must be non-empty and final_eval must be present;
+            holdout_read_during_search must be false, item_count must equal
+            len(holdout_ids), and baseline_score and winner_score must be
+            numeric. A winner that scores below the baseline on the holdout
+            is not flagged: that is a result to read, not a format error.
 
 Usage:
     python recursive-improvement-check.py path/to/run.json
@@ -56,6 +58,11 @@ MAX_JSON_DEPTH = 64
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _norm_id(value: str) -> str:
+    """Item IDs are compared without case and outer spaces."""
+    return value.strip().casefold()
 
 
 def _is_hex64(value: Any) -> bool:
@@ -196,8 +203,21 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 "scoring_set.select_ids=[]",
                 "Include at least one selection item ID in scoring_set.select_ids.",
             )
+        for key in ("edit_ids", "select_ids", "holdout_ids"):
+            seen: set[str] = set()
+            repeated = sorted({_norm_id(x) for x in splits[key] if _norm_id(x) in seen or seen.add(_norm_id(x))})
+            if repeated:
+                _add(
+                    findings,
+                    "RIL-01",
+                    "FAIL",
+                    rel_file,
+                    f"scoring_set.{key} repeats {len(repeated)} ID(s) — a repeated item is counted more than once",
+                    ", ".join(repeated[:5]),
+                    f"List each item once in scoring_set.{key} (IDs are compared without case or outer spaces).",
+                )
         for a, b in (("edit_ids", "select_ids"), ("edit_ids", "holdout_ids"), ("select_ids", "holdout_ids")):
-            overlap = sorted(set(splits[a]) & set(splits[b]))
+            overlap = sorted({_norm_id(x) for x in splits[a]} & {_norm_id(x) for x in splits[b]})
             if overlap:
                 _add(
                     findings,

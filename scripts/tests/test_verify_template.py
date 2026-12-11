@@ -249,5 +249,56 @@ class TestShippedClaims(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(copy, "__pycache__")))
 
 
+class TestWindowsSplit(unittest.TestCase):
+    """A string command is split the way Windows programs read their
+    command line: backslashes stay, quotes group and are removed."""
+
+    CASES = [
+        (r"""C:\Users\x\python.exe -c "print('ok')" """.strip(), [r"C:\Users\x\python.exe", "-c", "print('ok')"]),
+        (r'"C:\Program Files\Python312\python.exe" script.py --name="a b"',
+         [r"C:\Program Files\Python312\python.exe", "script.py", "--name=a b"]),
+        (r'python -c "print(\"hi\")"', ["python", "-c", 'print("hi")']),
+        ("python -c 'print(\"a b\")'", ["python", "-c", 'print("a b")']),
+        (r'python tools\count.py --in "data\my file.csv"', ["python", r"tools\count.py", "--in", r"data\my file.csv"]),
+        (r'python script.py --path="C:\data dir\x.csv" --flag', ["python", "script.py", r"--path=C:\data dir\x.csv", "--flag"]),
+    ]
+
+    def test_split_windows_cases(self):
+        for command, want in self.CASES:
+            with self.subTest(command=command):
+                self.assertEqual(verify.split_windows(command), want)
+
+    def test_run_claim_uses_the_windows_split_on_nt(self):
+        seen = {}
+
+        def fake_run(argv, **kwargs):
+            seen["argv"] = argv
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+
+        real_os, real_run = verify.os, verify.subprocess.run
+        fake_os = type("FakeOs", (), {"name": "nt", "path": os.path, "environ": os.environ})()
+        verify.os, verify.subprocess.run = fake_os, fake_run
+        try:
+            verify.run_claim({"id": "C-01", "statement": "s", "command": self.CASES[1][0]}, 60, ".")
+        finally:
+            verify.os, verify.subprocess.run = real_os, real_run
+        self.assertEqual(seen["argv"], self.CASES[1][1])
+
+    def test_unclosed_quote_is_a_failed_claim_not_a_crash(self):
+        result = verify.run_claim({"id": "C-01", "statement": "s", "command": 'python -c "print(1)'}, 60, ".")
+        self.assertFalse(result["passed"])
+        self.assertIn("split", result["reason"])
+
+    def test_non_ascii_statement_prints_on_a_cp1252_console(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "claims.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump([{"id": "C-01", "statement": "\u0627\u0644\u0639\u062f\u062f \U0001f4da", "command": PASS}], f)
+            env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+            proc = subprocess.run([sys.executable, TEMPLATE, path], capture_output=True, env=env, cwd=root)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("\u0627\u0644\u0639\u062f\u062f", proc.stdout.decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

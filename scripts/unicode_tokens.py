@@ -18,7 +18,13 @@ tokens as written.
 
 import re
 
-TOKEN_RE = re.compile(r"[a-z0-9\u0600-\u06ff]+")
+# Arabic letters, marks and digits only. The punctuation inside the
+# Arabic block is left out, so it ends a word the way "?" and ","
+# do in Latin text: U+0600-U+061F (number signs, the Arabic comma
+# U+060C, semicolon U+061B, question mark U+061F), U+066A-U+066D
+# (percent, decimal and thousands separators, star) and U+06D4
+# (full stop).
+TOKEN_RE = re.compile(r"[a-z0-9\u0620-\u0669\u066e-\u06d3\u06d5-\u06ff]+")
 
 
 def word_tokens(text):

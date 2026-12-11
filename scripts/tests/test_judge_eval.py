@@ -309,8 +309,14 @@ class TestCalibrationGate(unittest.TestCase):
         rows = make_rows(n_agree_a=20, n_agree_b=20, n_disagree=10)
         code, out, _ = run_judge({"calibration.jsonl": rows},
                                  args=["--min-kappa", "0.5"])
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
         self.assertIn("WARN  JUDGE-01", out)
+        self.assertIn("Calibrated: no", out)
+        self.assertNotIn("JUDGE-07", out)
+        code, out, _ = run_judge({"calibration.jsonl": rows},
+                                 args=["--min-kappa", "0.5", "--json"])
+        self.assertEqual(code, 1, out)
+        self.assertIs(json.loads(out)["summary"]["calibrated"], False)
         code, out, _ = run_judge({"calibration.jsonl": rows},
                                  args=["--min-kappa", "0.5", "--strict"])
         self.assertEqual(code, 1, out)
@@ -351,6 +357,14 @@ class TestCalibrationGate(unittest.TestCase):
         self.assertFalse(mod.judge_is_calibrated(None))
         self.assertFalse(mod.judge_is_calibrated({"calibrated": False}))
         self.assertFalse(mod.judge_is_calibrated({"n": 50}))
+        # A pre-0.25.1 or hand-edited report: calibrated true, but the
+        # lower bound is under the report's own floor.
+        self.assertFalse(mod.judge_is_calibrated(
+            {"calibrated": True, "kappa_low": 0.561,
+             "thresholds": {"min_kappa": 0.6}}))
+        self.assertTrue(mod.judge_is_calibrated(
+            {"calibrated": True, "kappa_low": 0.814,
+             "thresholds": {"min_kappa": 0.6}}))
         self.assertIsNone(mod.load_report("/no/such/report.json"))
 
 

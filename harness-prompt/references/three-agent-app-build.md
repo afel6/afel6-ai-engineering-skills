@@ -56,9 +56,9 @@ The note's example stack, React, Vite, FastAPI and SQLite, is an example, not a 
 ## Loop, attempt cap and blocked handoff
 
 - Repeat fail, fix and retest until the sprint passes its contract.
-- Cap each sprint at three fix attempts. More attempts cost more than they teach.
+- Cap each issue the evaluator raises at three fix attempts, and each sprint at nine attempts in total. More attempts cost more than they teach. The evaluator names the issue, not the generator, so a renamed issue does not restart the count. When the run record carries no `issue` label on its attempts, the cap is three attempts per sprint.
 - Record each attempt's cost and time in progress.md before the next attempt starts. Update progress.md after every sprint with what passed and what is left.
-- On the third failure, stop that sprint and hand it to a human. Write into progress.md the evaluator's objections, the attempts spent and the last failing evidence. Name the decision: change the contract, change the design, or drop the feature.
+- On the third failure on one issue, or when the ninth attempt in the sprint is not a pass, stop that sprint and hand it to a human. Write into progress.md the evaluator's objections, the attempts spent and the last failing evidence. Name the decision: change the contract, change the design, or drop the feature.
 - Do not keep retrying while the evaluator rejects the same subjective design criterion. That is a decision for a human.
 - Stop when every feature passes or a sprint is blocked. Say which exit the run took. Report cost and time at the end.
 
@@ -142,9 +142,11 @@ File every bug with file and line
 05 Thresholds: score depth functionality design and code quality 1 to 5
 Fail any sprint that scores under the quality bar
 06 Loop: fail fix retest update progress.md and stop when every feature passes
-Cap each sprint at three fix attempts. On the third failure, stop and hand
-the sprint back to a human with the evaluator's objections, the attempts
-spent and the last failing evidence. Never lower the bar to pass a sprint.
+Cap each issue the evaluator raises at three fix attempts and each sprint at
+nine attempts in total. On the third failure on one issue, or when the
+ninth attempt is not a pass, stop and hand the sprint back to a human with
+the evaluator's objections, the attempts spent and the last failing
+evidence. Never lower the bar to pass a sprint.
 Check the spend ceiling before each sprint and again mid-sprint when the
 sprint's spend crosses a threshold; reserve the next call's maximum possible
 cost and stop and hand off when the remaining budget cannot cover it.

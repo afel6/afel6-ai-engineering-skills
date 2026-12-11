@@ -23,6 +23,8 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 python "${CLAUDE_SKILL_DIR}/scripts/cost-check.py" --before before.json --after after.json --method cache --prices-file prices.json
 ```
 
+- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+
 ## Use prompt caching where it helps
 
 - Caching stores a shared prompt prefix (system prompt, retrieved context, few-shot examples) so later calls do not pay full price for it.
