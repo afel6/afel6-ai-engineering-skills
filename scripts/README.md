@@ -99,7 +99,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_hook.py` — 50 tests running the `pre-tool-guard.py` hook end to end on real hook payloads.
 - `test_wcag_deslop_check.py` — 5 tests that `wcag-deslop-check.mjs` in `examples/real-world-testing/` runs when Node starts it, from the repo, an installed copy, a folder whose name needs URL escaping and a linked folder, and runs nothing when imported (skipped without `node` on PATH).
 - `test_recursive_improvement_check.py` — 14 tests for `recursive-improvement-check.py`, covering RIL-01 through RIL-06, `--json`, `--strict`, `--self-test`, fail-closed exit 2 on missing/malformed/deep JSON, Windows backslash normalisation, and cross-directory execution.
-- `test_codemode_bridge.py` — 2 tests wrapping `codemode.test.mjs` (14 unified functional + security Node tests covering progressive search, mandatory pins, policy tightening, path traversal + live generate skip, gitleaks + Unicode + Luhn + base64 tokeniser, delta-RSS memory cap + process-tree kill, fail-closed `srt` isolation, sixth-row retrieval, and polling deadline) and running `mcp-schema-check.py` on `./servers/`.
+- `test_codemode_bridge.py` — 2 tests wrapping `codemode.test.mjs` (19 unified functional + security Node tests covering progressive search, mandatory pins, policy tightening, path traversal + live generate skip, gitleaks + Unicode + Luhn + base64 tokeniser, delta-RSS memory cap + process-tree kill, fail-closed `srt` isolation, sixth-row retrieval, and polling deadline) and running `mcp-schema-check.py` on `./servers/`.
 
 1176 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false

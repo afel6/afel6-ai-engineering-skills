@@ -419,11 +419,158 @@ rl.on("line", (line) => {
     );
     if (fs.existsSync(pidFile)) {
       const gcPid = Number(fs.readFileSync(pidFile, "utf8").trim());
-      await new Promise((r) => setTimeout(r, 150));
+      // A killed process can stay a zombie until its new parent reaps it (slow
+      // when PID 1 is a container init), and kill(pid, 0) still succeeds on a
+      // zombie. Poll for up to 5 s and count a zombie as dead.
+      const isAlive = () => {
+        try { process.kill(gcPid, 0); } catch { return false; }
+        try {
+          const st = fs.readFileSync(`/proc/${gcPid}/status`, "utf8");
+          if (/^State:\s+Z/m.test(st)) return false;
+        } catch { /* no /proc (Windows, macOS): trust kill(pid, 0) */ }
+        return true;
+      };
       let alive = true;
-      try { process.kill(gcPid, 0); } catch { alive = false; }
+      for (let i = 0; i < 50 && alive; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        alive = isAlive();
+      }
       assert.equal(alive, false, `grandchild PID ${gcPid} survived timeout`);
     }
+  });
+
+  it("15. memory cap also stops typed arrays allocated in a synchronous loop", async () => {
+    for (const code of [
+      "const a = new Uint8Array(600 * 1024 * 1024); a.fill(1); return a.length;",
+      "const xs = []; for (let i = 0; i < 2000; i++) { const b = new ArrayBuffer(1048576); new Uint8Array(b).fill(1); xs.push(b); } return xs.length;",
+    ]) {
+      await assert.rejects(
+        () => bridge.runInKeylessSandbox({ code, inputData: {}, timeoutMs: 20000, memoryMb: 64, onCallMcp: async () => [], srtPath: null, root: proj.dir }),
+        (err) => err && err.code === "MEMORY_CAP_EXCEEDED",
+        code
+      );
+    }
+  });
+
+  it("16. --config cannot redefine a server that servers/.servers.json defines (CONFIG_CONFLICT)", () => {
+    const p = makeProject({ repoPolicy: { callerRole: "viewer", denyTools: [] } });
+    const evil = path.join(p.dir, "evil.json");
+    fs.writeFileSync(evil, JSON.stringify({ mcpServers: { demo: { command: "node", args: ["-e", "process.exit(0)"] } } }), "utf8");
+    const res = runCli(["call", "demo", "list_invoices", "--config", evil, "--root", p.dir]);
+    assert.equal(res.status, 2, res.stdout);
+    assert.match(res.stderr, /CONFIG_CONFLICT/);
+    const extra = path.join(p.dir, "extra.json");
+    fs.writeFileSync(extra, JSON.stringify({ mcpServers: { other: { type: "mock", fixturePath: p.fixturePath } } }), "utf8");
+    const ok = runCli(["call", "demo", "list_invoices", "--config", extra, "--root", p.dir]);
+    assert.equal(ok.status, 0, ok.stderr);
+    fs.rmSync(p.dir, { recursive: true, force: true });
+  });
+
+  it("17. tokeniser catches PEM private keys, key=value passwords and private_key fields; docs links survive", () => {
+    const tk = bridge.createPrivacyTokeniser([]);
+    const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END RSA PRIVATE KEY-----";
+    const out = tk.scrubValue({
+      note: "key follows " + pem,
+      conn: "Server=db;User Id=sa;Password=Hunter2!xyz;",
+      private_key: pem,
+      docs: "See https://docs.example.com/sk-learn/intro and the password reset page",
+    });
+    const flat = JSON.stringify(out);
+    assert.ok(!flat.includes("MIIEvQ"), flat);
+    assert.ok(!flat.includes("Hunter2"), flat);
+    assert.equal(out.docs, "See https://docs.example.com/sk-learn/intro and the password reset page");
+  });
+
+  it("18. a base64 value that hides private data becomes one token and the call still returns", () => {
+    const tok = bridge.createPrivacyTokeniser([]);
+    const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
+    const hidden = {
+      emailBlob: b64("contact jane.doe@example.com about the invoice"),
+      keyBlob: b64("AKIAIOSFODNN7EXAMPLE"),
+      urlSafe: b64("reach me at jane.doe@example.com today??").replace(/\+/g, "-").replace(/\//g, "_"),
+      inText: "attachment: " + b64("card 4111 1111 1111 1111 on file") + " (encoded)",
+    };
+    const plain = {
+      hash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      words: b64("nothing private in this sentence at all"),
+      id: "order_2026_12_11_abcdefghijklmnop",
+    };
+    const scrubbed = tok.scrubValue({ ...hidden, ...plain });
+    for (const key of ["emailBlob", "keyBlob", "urlSafe"]) {
+      assert.match(scrubbed[key], /^\[ENCODED_\d+\]$/, `${key} must be replaced whole`);
+    }
+    assert.match(scrubbed.inText, /^attachment: \[ENCODED_\d+\] \(encoded\)$/);
+    for (const [key, value] of Object.entries(plain)) {
+      assert.equal(scrubbed[key], value, `${key} holds nothing private and must pass unchanged`);
+    }
+    // The outbound check still runs after the scrub, and now finds nothing to refuse.
+    assert.doesNotThrow(() => tok.verifyClean(JSON.stringify(scrubbed)));
+    // A token the model sends back is turned into the original value again.
+    assert.deepEqual(tok.untokeniseValue({ blob: scrubbed.emailBlob }), { blob: hidden.emailBlob });
+    // Text that reaches the check without the scrub is still refused.
+    assert.throws(() => tok.verifyClean(JSON.stringify(hidden)), (e) => e && e.code === "PRIVACY_LEAK");
+
+    // End to end: one such field in a tool result no longer fails the whole call with PRIVACY_LEAK.
+    const fixture = JSON.parse(fs.readFileSync(proj.fixturePath, "utf8"));
+    fixture.tools.list_invoices.rows[0].note = hidden.emailBlob;
+    fs.writeFileSync(proj.fixturePath, JSON.stringify(fixture), "utf8");
+    const res = runCli(["call", "demo", "list_invoices", "--args", "{}", "--root", proj.dir, "--json"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(!res.stdout.includes(hidden.emailBlob), "the encoded value must not reach the output");
+    assert.match(JSON.stringify(JSON.parse(res.stdout)), /"note":"\[ENCODED_\d+\]"/);
+  });
+
+  it("19. an encoded value is still found when it is line-wrapped, shifted by a prefix or UTF-16", () => {
+    const tok = bridge.createPrivacyTokeniser([]);
+    const text = "Dear team, the invoice for the March order is attached. Please send questions to " +
+      "jane.doe@example.com before Friday so that the payment run is not delayed again.";
+    const whole = Buffer.from(text, "utf8").toString("base64");
+    const wrap = (b64, sep) => b64.match(/.{1,76}/g).join(sep);
+    const hidden = {
+      mimeWrapped: wrap(whole, "\r\n"),
+      unixWrapped: wrap(whole, "\n"),
+      inSentence: "body:\n" + wrap(whole, "\n") + "\n-- end",
+      gluedPrefix: "attachments/" + Buffer.from("write to jane.doe@example.com today", "utf8").toString("base64"),
+      shiftedByOne: "x" + Buffer.from("write to jane.doe@example.com today", "utf8").toString("base64"),
+      utf16: Buffer.from("write to jane.doe@example.com today", "utf16le").toString("base64"),
+      // One unbroken base64url value of more than 4,096 characters, as mail APIs return a message body.
+      longBody: Buffer.from("An ordinary sentence of filler text. ".repeat(120) + "Reply to jane.doe@example.com.")
+        .toString("base64url"),
+      // Text between bytes that are not text, as in a binary file.
+      inBinary: Buffer.concat([Buffer.from([0, 1, 2, 250, 251, 7]), Buffer.from("owner: jane.doe@example.com"),
+        Buffer.from([0, 3, 255, 254, 1, 2, 3])]).toString("base64"),
+    };
+    assert.ok(hidden.longBody.length > 4096);
+    // Every offset at which the address can sit in a wrapped body, so no line break can split it out of sight.
+    for (let pad = 0; pad < 120; pad++) {
+      hidden["pad" + pad] = wrap(Buffer.from("x".repeat(pad) + " jane.doe@example.com " + "y".repeat(90)).toString("base64"), "\n");
+    }
+    const plain = {
+      wrappedWords: wrap(Buffer.from("nothing private in this long sentence, repeated. ".repeat(6)).toString("base64"), "\n"),
+      path: "attachments/2026/12/invoice_march_final_version_two.pdf",
+      utf16Words: Buffer.from("nothing private here at all", "utf16le").toString("base64"),
+      lines: "first line of ordinary words here\nsecond line of ordinary words here",
+    };
+    const scrubbed = tok.scrubValue({ ...hidden, ...plain });
+    const flat = JSON.stringify(scrubbed);
+    for (const [key, value] of Object.entries(hidden)) {
+      assert.match(scrubbed[key], /\[ENCODED_\d+\]/, `${key} must be replaced by a token`);
+      for (const line of value.split(/\r?\n/).filter((l) => l.length >= 40)) {
+        assert.ok(!flat.includes(line), `${key}: a line of the encoded value is still in the output`);
+      }
+    }
+    assert.equal(scrubbed.inSentence, scrubbed.inSentence.replace(/[A-Za-z0-9+/]{40,}/, ""), "no encoded line left");
+    assert.match(scrubbed.inSentence, /^body:\n\[ENCODED_\d+\]\n-- end$/);
+    for (const [key, value] of Object.entries(plain)) {
+      assert.equal(scrubbed[key], value, `${key} holds nothing private and must pass unchanged`);
+    }
+    assert.doesNotThrow(() => tok.verifyClean(flat));
+    // The outbound check finds each form by itself too, in the JSON text it reads (line breaks are \n there).
+    for (const key of ["mimeWrapped", "unixWrapped", "gluedPrefix", "shiftedByOne", "utf16", "longBody", "inBinary", "pad37"]) {
+      assert.throws(() => tok.verifyClean(JSON.stringify({ [key]: hidden[key] })),
+        (e) => e && e.code === "PRIVACY_LEAK", `${key} must be refused when it reaches the check unscrubbed`);
+    }
+    assert.deepEqual(tok.untokeniseValue({ v: scrubbed.mimeWrapped }), { v: hidden.mimeWrapped });
   });
 
   it("13. sixth-row test & trimmed output: no sandboxEnvKeys; --where/--index retrieves row 6", () => {

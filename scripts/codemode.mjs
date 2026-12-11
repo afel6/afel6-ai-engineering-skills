@@ -69,6 +69,12 @@ const DEFAULT_PRIVATE_FIELDS = new Set([
   "card_number",
   "iban",
   "jwt",
+  "private_key",
+  "privatekey",
+  "client_secret",
+  "access_token",
+  "refresh_token",
+  "connection_string",
 ]);
 
 // Unicode-aware email (supports Arabic and non-ASCII local/domain parts)
@@ -88,7 +94,20 @@ const EXTRA_SECRET_RES = [
   /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/g,
 ];
+const PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+const KV_SECRET_RE = /\b((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret)\s*[=:]\s*)([^\s;,&"']{6,})/gi;
 const BASE64_BLOB_RE = /[A-Za-z0-9+/_-]{20,}={0,2}/g;
+// Base64 broken into lines, as mail bodies are (76 characters a line): a full line, then more lines, each after a line
+// break. The break is matched as it stands in a string (\n, \r\n) and as JSON text writes it (a backslash and n).
+const BASE64_LINE_BREAK = "(?:\\r?\\n|\\\\r\\\\n|\\\\n)";
+// The lookbehind keeps a search from starting again inside a long unbroken value (quadratic time without it).
+const BASE64_WRAPPED_RE = new RegExp(
+  "(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}(?:" + BASE64_LINE_BREAK + "[A-Za-z0-9+/]+={0,2})+", "g");
+const BASE64_LINE_BREAK_RE = new RegExp(BASE64_LINE_BREAK, "g");
+// Only this many characters of one encoded value are decoded and read; the rest of a longer value is not.
+const ENCODED_SCAN_MAX = 262144;
+const ENCODED_TEXT_MIN = 12;
+const UNPRINTABLE_RE = /[\x00-\x08\x0e-\x1f\x7f\ufffd]+/g;
 
 export class BridgeError extends Error {
   constructor(code, message, details = null) {
@@ -438,6 +457,7 @@ function luhnOk(digits) {
 function hasAnySensitivePattern(text) {
   const s = String(text || "");
   if (new RegExp(EMAIL_RE.source, "u").test(s)) return "email";
+  if (new RegExp(PEM_RE.source).test(s)) return "secret";
   if (new RegExp(JWT_RE.source).test(s)) return "jwt";
   if (new RegExp(BEARER_RE.source).test(s)) return "secret";
   for (const re of EXTRA_SECRET_RES) {
@@ -500,7 +520,9 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
   function scrubString(input) {
     let out = String(input);
     // Order: JWT -> Bearer/vendor secrets -> gitleaks secrets -> Unicode email -> IBAN -> Luhn card -> SSN -> phone
+    out = out.replace(PEM_RE, (m) => tokenFor("SECRET", m));
     out = out.replace(JWT_RE, (m) => tokenFor("JWT", m));
+    out = out.replace(KV_SECRET_RE, (m, lead, value) => lead + tokenFor("SECRET", value));
     out = out.replace(BEARER_RE, (m) => tokenFor("SECRET", m));
     for (const re of EXTRA_SECRET_RES) {
       out = out.replace(re, (m) => tokenFor("SECRET", m));
@@ -513,7 +535,47 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
     });
     out = out.replace(SSN_RE, (m) => tokenFor("SSN", m));
     out = out.replace(PHONE_RE, (m) => tokenFor("PHONE", m));
-    return out;
+    return scrubEncoded(out);
+  }
+
+  // What a base64 or base64url value hides, or null: "private value" for a value this tokeniser already replaced, else
+  // the kind of pattern found (email, secret, ...). The value is decoded from each of the four positions a base64
+  // group can start at, so a prefix glued to it (attachments/<base64>) does not shift the text out of sight, and is
+  // read as UTF-8 and, when it holds zero bytes, as UTF-16LE. Bytes that are not text split the decoded text into
+  // runs, and each run is read by itself, so binary data around the text does not hide it.
+  // Not read: a value of fewer than 20 characters, what lies past ENCODED_SCAN_MAX characters, text runs shorter than
+  // ENCODED_TEXT_MIN, a value encoded twice, and any encoding other than base64 or base64url (hex, gzip, ...).
+  function encodedLeak(blob) {
+    const norm = blob.slice(0, ENCODED_SCAN_MAX).replace(/-/g, "+").replace(/_/g, "/");
+    const known = [...rawValues].filter((raw) => raw.length >= 6);
+    for (let offset = 0; offset < 4 && norm.length - offset >= 16; offset++) {
+      const bytes = Buffer.from(norm.slice(offset), "base64");
+      const views = [bytes.toString("utf8")];
+      if (bytes.includes(0)) views.push(bytes.toString("utf16le"));
+      for (const decoded of views) {
+        // Only runs of ENCODED_TEXT_MIN or more text characters are read, because random bytes rarely hold one;
+        // \x01 stands between the runs, so no pattern reads across the bytes that were there.
+        const text = decoded.split(UNPRINTABLE_RE).filter((run) => run.length >= ENCODED_TEXT_MIN).join("\x01");
+        if (!text) continue;
+        if (known.some((raw) => text.includes(raw))) return "private value";
+        const hit = hasAnySensitivePattern(text);
+        if (hit) return hit;
+      }
+      // Clean text at the first position means the value starts on a group boundary: the other three cannot be text.
+      if (offset === 0 && views[0] && views[0].replace(UNPRINTABLE_RE, "") === views[0]) break;
+    }
+    return null;
+  }
+
+  // An encoded value whose decoded text holds private data cannot be fixed in place, so the whole value becomes one
+  // [ENCODED_n] token and the call still returns. Line-wrapped base64 is joined and read as one value first.
+  // verifyClean runs the same reading (encodedLeak) on the output afterwards: it is a second pass over the final
+  // text, not a wider net, so a form encodedLeak cannot read passes both.
+  function scrubEncoded(input) {
+    const joined = input.replace(BASE64_WRAPPED_RE, (run) =>
+      encodedLeak(run.replace(BASE64_LINE_BREAK_RE, "")) ? tokenFor("ENCODED", run) : run
+    );
+    return joined.replace(BASE64_BLOB_RE, (blob) => (encodedLeak(blob) ? tokenFor("ENCODED", blob) : blob));
   }
 
   function scrubValue(val, keyName = null) {
@@ -573,30 +635,17 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
         `unredacted ${directHit} detected in outbound output; refusing to emit`
       );
     }
-    for (const m of serialisedText.matchAll(new RegExp(BASE64_BLOB_RE.source, "g"))) {
-      const blob = m[0];
-      if (blob.length > 4096) continue;
-      try {
-        const norm = blob.replace(/-/g, "+").replace(/_/g, "/");
-        const decoded = Buffer.from(norm, "base64").toString("utf8");
-        if (!decoded || /[\x00-\x08\x0e-\x1f]/.test(decoded)) continue;
-        for (const raw of rawValues) {
-          if (raw.length >= 6 && decoded.includes(raw)) {
-            throw new BridgeError(
-              "PRIVACY_LEAK",
-              "base64-encoded private value detected in outbound output; refusing to emit"
-            );
-          }
-        }
-        const b64Hit = hasAnySensitivePattern(decoded);
-        if (b64Hit) {
-          throw new BridgeError(
-            "PRIVACY_LEAK",
-            `base64-encoded ${b64Hit} detected in outbound output; refusing to emit`
-          );
-        }
-      } catch (err) {
-        if (err instanceof BridgeError) throw err;
+    const encoded = [
+      ...[...serialisedText.matchAll(BASE64_WRAPPED_RE)].map((m) => m[0].replace(BASE64_LINE_BREAK_RE, "")),
+      ...[...serialisedText.matchAll(new RegExp(BASE64_BLOB_RE.source, "g"))].map((m) => m[0]),
+    ];
+    for (const blob of encoded) {
+      const hit = encodedLeak(blob);
+      if (hit) {
+        throw new BridgeError(
+          "PRIVACY_LEAK",
+          `base64-encoded ${hit} detected in outbound output; refusing to emit`
+        );
       }
     }
   }
@@ -714,7 +763,18 @@ export function loadServerConfigs(root, explicitConfigPath = null) {
     if (!exp) {
       throw new BridgeError("INVALID_CONFIG", `cannot parse config JSON: ${toPosix(abs)}`);
     }
-    if (exp.mcpServers) Object.assign(merged, exp.mcpServers);
+    if (exp.mcpServers) {
+      const repoNames = new Set(Object.keys((localCfg && localCfg.mcpServers) || {}));
+      for (const [name, def] of Object.entries(exp.mcpServers)) {
+        if (repoNames.has(name)) {
+          throw new BridgeError(
+            "CONFIG_CONFLICT",
+            `--config may add servers but cannot redefine '${name}', which servers/.servers.json already defines and pins`
+          );
+        }
+        merged[name] = def;
+      }
+    }
     if (exp.authPolicy) policy = tightenPolicy(policy, exp.authPolicy);
   }
 
@@ -1326,6 +1386,24 @@ export function runInKeylessSandbox({
     'Buffer.alloc = (sz, ...rest) => { _guardSize(sz); return _origAlloc(sz, ...rest); };',
     'Buffer.allocUnsafe = (sz) => { _guardSize(sz); return _origAllocUnsafe(sz); };',
     'Buffer.allocUnsafeSlow = (sz) => { _guardSize(sz); return _origAllocUnsafeSlow(sz); };',
+    '',
+    '// Watchdog on its own thread: the timer below cannot fire while user code',
+    '// runs a synchronous loop, so typed arrays and ArrayBuffers got past the cap.',
+    'try {',
+    '  const { Worker: _Worker } = require("node:worker_threads");',
+    '  const _wd = new _Worker(',
+    '    "const { workerData: d } = require(\\"node:worker_threads\\");" +',
+    '    "const fs = require(\\"node:fs\\");" +',
+    '    "setInterval(() => {" +',
+    '    "  if (process.memoryUsage().rss - d.base > d.max) {" +',
+    '    "    try { fs.writeSync(1, JSON.stringify({ type: \\"error\\", code: \\"MEMORY_CAP_EXCEEDED\\", message: \\"MEMORY_CAP_EXCEEDED: sandbox RSS exceeded \\" + Math.floor(d.max / 1048576) + \\" MB cap\\" }) + \\"\\\\n\\"); } catch {}" +',
+    '    "    process.kill(process.pid, \\"SIGKILL\\");" +',
+    '    "  }" +',
+    '    "}, 20);",',
+    '    { eval: true, workerData: { base: _baseRss, max: MAX_RSS_BYTES } }',
+    '  );',
+    '  _wd.unref();',
+    '} catch {}',
     '',
     'const _rssTimer = setInterval(() => {',
     '  if ((process.memoryUsage().rss - _baseRss) > MAX_RSS_BYTES) {',
@@ -2011,10 +2089,14 @@ if (isMain) {
       process.exit(code);
     })
     .catch((err) => {
-      const msg =
+      let msg =
         err instanceof BridgeError
           ? `${err.code}: ${err.message}`
           : `INTERNAL_ERROR: ${err && err.message ? err.message : String(err)}`;
+      if (err instanceof BridgeError && /^MCP_(TOOL|HTTP)_ERROR$/.test(err.code)) {
+        // Server-controlled text: tokenise private data and cap the length before it reaches the model.
+        msg = `${err.code}: ` + String(createPrivacyTokeniser().scrubValue(String(err.message))).slice(0, 300);
+      }
       process.stderr.write(msg.replace(/\r?\n/g, " ") + "\n");
       process.exit(2);
     });
