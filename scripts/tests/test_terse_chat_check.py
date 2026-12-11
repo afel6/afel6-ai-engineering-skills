@@ -27,6 +27,7 @@ def run_checker(args, cwd=None):
 def valid_record(artifact_path=DEMO_ARTIFACT):
     return {
         "mode": "end",
+        "deliverable_requested": True,
         "expected_turn_ids": ["T1", "T2", "T3"],
         "working_turns": [
             {
@@ -48,16 +49,16 @@ def valid_record(artifact_path=DEMO_ARTIFACT):
             {
                 "id": "T3",
                 "text": (
-                    "- number: 18/18 unit tests passed; 64-hex SHA-256 verified\n"
+                    "- number: 18 passed; 64-hex SHA-256 verified\n"
                     "- path: scripts/tests/test_validate_sample.py\n"
-                    "- next: user marked task done -> emit end-mode explainer"
+                    "- next: user requested handoff deliverable -> emit opt-in end-mode explainer"
                 ),
             },
         ],
         "required_items": {
             "decisions": ["use stdlib-only Python validator; fail closed with exit 2"],
             "blockers": ["Windows backslash in path broke manifest key"],
-            "numbers": ["40/40", "0.142 s", "18/18"],
+            "numbers": ["40/40", "0.142 s", "18 passed"],
         },
         "verified_numbers": [
             {"exact": "0.142 s", "forbidden_rounded": ["0.1 s", "0.14 s"]},
@@ -176,6 +177,15 @@ class TerseChatCheckTest(unittest.TestCase):
         ids = {f["id"] for f in json.loads(proc.stdout)["findings"]}
         self.assertIn("TAC-05", ids)
 
+        # Opt-in gate: end mode without deliverable_requested=True must fail TAC-05
+        rec_unrequested = valid_record()
+        rec_unrequested["deliverable_requested"] = False
+        p2 = self._write_record(rec_unrequested)
+        proc2 = run_checker([p2, "--json"])
+        self.assertEqual(proc2.returncode, 1)
+        findings2 = json.loads(proc2.stdout)["findings"]
+        self.assertTrue(any(f["id"] == "TAC-05" and "deliverable_requested" in f["message"] for f in findings2))
+
     def test_tac06_rejects_mismatched_before_after_counts(self):
         rec = valid_record()
         rec["before_after"]["after_words"] = 10  # wrong on purpose
@@ -219,14 +229,18 @@ class TerseChatCheckTest(unittest.TestCase):
         self.assertNotIn("Traceback", proc.stderr)
 
     def test_no_voice_or_narration_in_skill_or_demo(self):
-        forbidden = re.compile(r"\b(voice|audio|narration|narrate|speak)\b", re.IGNORECASE)
+        forbidden = re.compile(
+            r"\b(voice|audio|narration|narrate|speak|adobe|zylos|mindstudio|openclaw)\b"
+            r"|~?370[x×]|63\.6%|42\.9%|57\.2%|93\.6%|114k|1,160\s+input|70[x×]\s+harness|~700-token",
+            re.IGNORECASE,
+        )
         for rel in ("SKILL.md", "skill.yaml", os.path.join("references", "end-mode-demo.md")):
             full = os.path.join(SKILL_DIR, rel)
             with open(full, encoding="utf-8") as fh:
                 text = fh.read()
             match = forbidden.search(text)
             if match is not None:
-                self.fail(f"forbidden voice/narration term {match.group(0)!r} found in {rel}")
+                self.fail(f"forbidden term/unverified claim {match.group(0)!r} found in {rel}")
 
 
 if __name__ == "__main__":

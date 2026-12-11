@@ -1,5 +1,5 @@
 name: "terse-agent-chat"
 title: "Terse Agent Chat"
-description: "Keep agent chat minimal during work and expand into a full explainer artifact only at the end. Use when long chat prose wastes tokens while working, yet every decision, blocker, file path, and verified number must stay intact for continuation and final handoff. Not for API cost budgets and prompt caching (token-economics-and-caching) or public release notes (ship-and-signal)."
+description: "Keep agent chat terse during work, enforce targeted reads, minimal diffs, verbatim code/errors, and opt-in end explainers for deliverables only. Use when verbose chat, full-file dumps, or unrequested recaps waste context while decisions, blockers, file paths, and exact numbers must stay intact. Not for API cost budgets (token-economics-and-caching) or public release notes (ship-and-signal)."
 category: "Work and knowledge"
 include_in_prompt: true

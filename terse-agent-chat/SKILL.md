@@ -1,61 +1,44 @@
 ---
 name: terse-agent-chat
-description: "Keep agent chat minimal during work and expand into a full explainer artifact only at the end. Use when long chat prose wastes tokens while working, yet every decision, blocker, file path, and verified number must stay intact for continuation and final handoff. Not for API cost budgets and prompt caching (token-economics-and-caching) or public release notes (ship-and-signal)."
+description: "Keep agent chat terse during work, enforce targeted reads, minimal diffs, verbatim code/errors, and opt-in end explainers for deliverables only. Use when verbose chat, full-file dumps, or unrequested recaps waste context while decisions, blockers, file paths, and exact numbers must stay intact. Not for API cost budgets (token-economics-and-caching) or public release notes (ship-and-signal)."
 ---
 
 # Terse Agent Chat
 
-Write as little as possible in chat while working, keep every fact needed to continue, and produce a full explainer artifact only when the work is done or the user asks for an explanation. Inspired by `JuliusBrussee/caveman` (Apache 2.0) and built for workflows where long working-phase prose burns tokens without adding information.
+Cut avoidable context bloat during work without losing decisions, blockers, file paths, or exact numbers. Every token in this file is re-read on every turn, so rules stay compact. Every percentage below names its source type on the same line.
 
 ## 1. Working mode (default)
 
-While work is in progress, write **only** what your future self (or the next agent) needs to continue:
+- **Chat-only terseness:** zero preamble, zero recap, result + blocker only. Use short structured bullets (`decision:`, `number:`, `path:`, `blocker:`, `next:`). Never compress, paraphrase, or abbreviate code, diffs, commands, or exact error strings. JetBrains independent paired A/B (86 tasks run, 82 clean pairs, 592k → 542k tokens) measured forced Caveman cutting output tokens `8.5%` (ceiling, not typical) with no detectable quality loss (`p = 0.82`); never claim more than `~8.5%` for chat terseness.
+- **Targeted reads only:** use grep, line ranges, `find`/targeted element lookups, and slices of saved files. Never dump full snapshots or full files, and never re-read an unchanged file already in context. Independent measurement: a large-page snapshot cost `43,445` tokens vs `340` with `find` on the same page (both MCP and CLI).
+- **Minimal diffs only:** emit surgical unified diffs or `str_replace` patches; never reprint unchanged lines or whole files. Aider's own 89-task Python refactoring benchmark (Dec 2023, vendor self-eval): unified diffs raised GPT-4 Turbo `20%` → `61%` and cut lazy elision comments `12` → `4` (June GPT-4: `26%` → `59%`).
+- **Offload bulky outputs to disk:** write logs, pages, and large tool outputs to a file and cite the path or URL in chat instead of pasting them; re-read only the slice needed (Manus filesystem-as-context pattern, qualitative production guidance).
+- **Exact errors in; passing logs out:** keep failing file paths, exact stack traces/error text, and failing test names verbatim; collapse passing tests to `N passed` (Manus "keep the wrong stuff in" rule, qualitative).
+- **Filtered sub-agent & script returns:** sub-agents and scripts return filtered aggregates (counts, failing paths, the diff) or one line per check — never raw logs, full search hits, or passing output. Anthropic's own pattern (sub-agent isolation; Anthropic's internal eval reports a `37%` token cut on complex research tasks via programmatic tool calling keeping intermediate results in the sandbox).
+- **Chain-of-Draft brevity boundary:** `≤5`-word notes are allowed **only** in final chat summary bullets — never cap code reasoning, design decisions, or debugging thought, and never compress, paraphrase, or shorten the user's prompt. CoD's paper eval (`80%` fewer output tokens on GSM8K at `91%` accuracy; `92.4%` on sports understanding) holds for math/logic with hand-written few-shot drafts and degrades zero-shot (Claude `65.5%` vs `90.4%` CoT); on code, single-draft CoD is unreliable (Multi-CoD needed N ranked drafts to recover `+24.5 pp` on SWE-bench Verified at multi-draft compute cost), and LLMLingua's `20×` natural-language compression (paper eval) risks breaking code syntax.
 
-- **Format:** short structured bullets (`decision:`, `number:`, `path:`, `blocker:`, `next:`).
-- **Cut completely:** greetings, pleasantries, prose summaries, repeating the user's request, step-by-step commentary, and unrequested explanations.
-- **Terse never means silent:** never drop a decision made, a blocker hit, a file path changed, or a number the user must approve.
+## 2. Structured delta-only handoffs & exact numbers
 
-Example working-mode turn:
+- **Delta-only handoffs:** use fixed typed fields — `Files Modified`, `Decisions`, `Next Step`, `Blockers` — recording only what changed since the last handoff, with on-demand fetch of older turns rather than prose re-summaries. Factory.ai's own evaluation (vendor self-eval, >36,000 production messages) scored anchored structured summaries `3.70/5.0` vs `3.44` (Anthropic regenerative) and `3.35` (OpenAI opaque), with all three weak on artifact tracking (`2.19–2.45`), so files must be named explicitly.
+- **Exact numbers & source labels:** every number must come verbatim from a command, file, or test run — never round (`0.874` ≠ `0.9`) or invent totals. Never quote a percentage without its source type on the same line (independent vs provider self-eval vs vendor claim).
+- **Append-only working record:** never delete or overwrite earlier working-mode bullets.
 
-```text
-- decision: pin model revision to f8d333a0; use fp32 batch 8 beam 4
-- number: 84 tool files checked, 0 failures (schema check exit 0)
-- path: src/validate_sample.py, tests/test_validate_sample.py
-- blocker: GCP ADC credentials absent on host; live cloudrun list_services unauthenticated
-- next: run install.py dry-run into temp dir and commit locally
-```
+## 3. Cache hygiene (what the skill can control)
 
-## 2. Numbers rule
+- Keep history append-only (never edit earlier turns), keep the system prompt and tool list byte-identical across turns, put volatile metadata (such as timestamps) in the final user message rather than the prompt top, and use deterministic JSON key order in tool calls (Manus KV-cache guidance; Anthropic context-editing docs).
+- Provider prompt-cache discounts (`50–97%`, provider pricing — not a skill saving) are a property of the harness and provider; this skill only protects the cache by not breaking the prefix.
 
-- Every number written in chat or in the end artifact must be **exact and verified** from a command output, file, or test run.
-- Never round a number into a different claim (for example, do not turn `0.874` into `0.9` or `987` into `1,000`).
-- Never invent totals, token savings, or pass counts. Measure before and after on the same fixed task and report only the measured counts.
+## 4. Opt-in end explainer artifact (deliverables only)
 
-## 3. End mode
+- **Default:** do **not** emit an explainer or summary artifact. Ordinary fix, build, and test tasks end with result + blocker only. Input dominates `~100:1` (Manus, vendor guidance) and `99%` of accumulated input is prior context (OSSA/Trae, independent measurement), so an automatic explainer adds output tokens for no measured benefit.
+- **When to emit:** produce **one** text-and-diagram explainer artifact **only** when the user explicitly requests a deliverable (document, report, handoff, or explanation) or output meant for another reader.
+- **Contents when requested:** (1) fenced architecture/flow diagram, (2) plain-language walkthrough, (3) specialist detail (architecture, models/tools with pinned versions, data/splits, exact verified numbers), and (4) preserved working-turn references (`T1`..`Tn`). See `references/end-mode-demo.md`.
 
-Switch to end mode **only** when the user says the work, project, or part is done, or explicitly asks for an explanation.
+## 5. What this skill does NOT claim
 
-Produce **one** full explainer artifact (text and diagram only) containing:
+- Observation masking (`~50%` cost cut, harness-level research) and context editing (`84%`, Anthropic provider self-eval) are harness/provider features that skill text cannot enable. Prefer harnesses that mask/compact, but never report those figures as savings achieved by this skill.
 
-1. **Architecture / flow diagram** (Mermaid or ASCII fenced block) showing components, inputs, and outputs.
-2. **Plain-language walkthrough** so the user can present the work and answer high-level questions clearly.
-3. **Specialist detail** covering:
-   - Architecture and boundaries
-   - Models, tools, and pinned versions/revisions used
-   - Data sources, splits, and constraints
-   - Exact verified numbers (with provenance)
-4. **Source working record** (or explicit turn references) showing the minimal working lines the artifact was compiled from.
-
-See `references/end-mode-demo.md` for a complete end-mode explainer artifact example.
-
-## 4. The minimal working lines ARE the record
-
-- Never delete, overwrite, or summarise away working-mode bullets while the job is running.
-- Treat the working-mode bullets as an append-only log: the end-mode explainer artifact is compiled directly from those lines so nothing decided, blocked, or measured during execution is lost.
-
-## 5. Executable standard
-
-Validate a session record (working turns, preserved decisions/blockers/numbers, end-mode artifact, and measured before/after counts) with:
+## 6. Executable standard
 
 ```bash
 python "${CLAUDE_SKILL_DIR}/scripts/terse-chat-check.py" <record.json>
@@ -63,13 +46,4 @@ python "${CLAUDE_SKILL_DIR}/scripts/terse-chat-check.py" --measure <before.txt> 
 python "${CLAUDE_SKILL_DIR}/scripts/terse-chat-check.py" --self-test
 ```
 
-Checks enforced (`TAC-01`–`TAC-06`):
-
-- `TAC-01` Working turns use structured bullets, contain no filler/greetings, and avoid verbose prose paragraphs.
-- `TAC-02` Every required decision, blocker, and approval number survives verbatim in the working turns.
-- `TAC-03` Every verified number appears with its exact value (no silent rounding or mismatched totals).
-- `TAC-04` Working-turn IDs are monotonic and intact in the record (no deleted working lines).
-- `TAC-05` End-mode artifact includes a diagram, plain-language walkthrough, and specialist detail (architecture, models/tools, data, exact numbers).
-- `TAC-06` Before/after chat line and word counts match recomputation from the raw transcripts.
-
-The checker fails closed with one clean line on stderr and exit code `2` on missing, unreadable, or malformed input. It verifies structure, preservation, and arithmetic — it cannot judge whether a technical decision itself was wise.
+Rules (`TAC-01`–`TAC-06`): `TAC-01` bulleted working turns without filler/prose; `TAC-02` required decisions/blockers/numbers preserved verbatim; `TAC-03` exact verified numbers (no rounding); `TAC-04` monotonic, intact working-turn IDs; `TAC-05` end-mode explainer is opt-in (`deliverable_requested: true`) and complete (diagram, walkthrough, specialist detail); `TAC-06` measured before/after line and word counts match recomputation. Fails closed with one clean line on stderr and exit `2`.

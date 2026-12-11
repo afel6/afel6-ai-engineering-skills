@@ -14,10 +14,12 @@ Validates a terse-agent-chat session record (JSON) against rules TAC-01..TAC-06:
     TAC-04  Record immutability: working-turn IDs are strictly monotonic
             and every recorded working turn is preserved (and referenced
             when mode == "end").
-    TAC-05  End-mode explainer artifact: when mode == "end", the artifact
-            includes a fenced diagram (mermaid/ascii/text), a plain-language
-            walkthrough, and specialist detail (architecture, models/tools,
-            data, exact numbers).
+    TAC-05  Opt-in end-mode explainer artifact: when mode == "end",
+            deliverable_requested must be true (ordinary tasks end with
+            result + blocker only), and the artifact must include a fenced
+            diagram (mermaid/ascii/text), a plain-language walkthrough, and
+            specialist detail (architecture, models/tools, data, exact
+            numbers).
     TAC-06  Measured before/after accounting: when before_after is present,
             reported line and word counts match recomputation from the raw
             before_text and after_text.
@@ -259,6 +261,15 @@ def check_record(record: dict[str, Any], record_path: str, base_dir: Path) -> li
     if mode not in ("working", "end"):
         findings.append(_fail_item("TAC-05", rel_file, 1, f"unknown mode {mode!r} (expected 'working' or 'end')"))
     elif mode == "end":
+        if record.get("deliverable_requested") is not True:
+            findings.append(
+                _fail_item(
+                    "TAC-05",
+                    rel_file,
+                    1,
+                    "end-mode explainer is opt-in and requires deliverable_requested: true (ordinary tasks end with result + blocker only)",
+                )
+            )
         art_text, art_label = _load_artifact_text(record, base_dir)
         if not art_text:
             findings.append(_fail_item("TAC-05", art_label, 0, "end mode requires a readable end-mode explainer artifact"))
@@ -344,6 +355,7 @@ def check_record(record: dict[str, Any], record_path: str, base_dir: Path) -> li
 def run_self_test() -> int:
     good = {
         "mode": "end",
+        "deliverable_requested": True,
         "expected_turn_ids": ["T1", "T2"],
         "working_turns": [
             {
