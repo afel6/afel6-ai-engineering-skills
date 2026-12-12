@@ -158,22 +158,17 @@ class TestDiagnosis(unittest.TestCase):
 
 class TestEmptyEvaluation(unittest.TestCase):
     def test_empty_file_with_minimum_fails(self):
-        # The gate case: zero scored questions cannot satisfy a minimum.
-        code, out, _ = run_rag_file("", args=["--min-recall5", "0.8"])
-        self.assertEqual(code, 1, out)
-        self.assertIn("RAG-04", out)
-        self.assertIn("no questions were scored", out)
-        self.assertIn("0 scored rows", out)
+        # Round 5: an empty file holds no record, so nothing was checked:
+        # exit 2 (input could not be used) with one line, not a report.
+        code, out, err = run_rag_file("", args=["--min-recall5", "0.8"])
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(out.strip(), "")
+        self.assertIn("nothing was checked", err)
 
     def test_empty_file_with_minimum_fails_json(self):
-        code, out, _ = run_rag_file("", args=["--min-recall5", "0.8", "--json"])
-        self.assertEqual(code, 1, out)
-        data = json.loads(out)
-        self.assertEqual(data["summary"]["n_scored"], 0)
-        self.assertTrue(any(
-            f["id"] == "RAG-04" and f["severity"] == "FAIL"
-            for f in data["findings"]
-        ))
+        code, out, err = run_rag_file("", args=["--min-recall5", "0.8", "--json"])
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(out.strip(), "")
 
     def test_all_rows_unscored_with_minimum_fails(self):
         # Non-empty file, but every row lists no relevant docs, so
@@ -189,14 +184,12 @@ class TestEmptyEvaluation(unittest.TestCase):
         self.assertTrue(any(f["id"] == "RAG-04" for f in data["findings"]))
 
     def test_empty_file_without_threshold_reports_zero(self):
-        # Diagnostic run: no gate requested, so no gate fails — but the
-        # count is still reported honestly and no pass is claimed.
-        code, out, _ = run_rag_file("", args=["--json"])
-        self.assertEqual(code, 0, out)
-        data = json.loads(out)
-        self.assertEqual(data["summary"]["n_scored"], 0)
-        self.assertEqual(data["summary"]["n_rows"], 0)
-        self.assertFalse(any(f["id"] == "RAG-04" for f in data["findings"]))
+        # Round 5: with no gate requested an empty file still checked
+        # nothing, so it is an input error (exit 2), never a pass.
+        code, out, err = run_rag_file("", args=["--json"])
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(out.strip(), "")
+        self.assertIn("nothing was checked", err)
 
     def test_passing_run_carries_scored_count(self):
         code, out, _ = run_rag_file(KNOWN_ROWS, args=["--min-recall5", "0.4"])

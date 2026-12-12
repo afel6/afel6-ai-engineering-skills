@@ -15,6 +15,11 @@ import re
 import sys
 from urllib.parse import unquote
 
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
+
 # pre_tool_guard_bash.py beside this file (Bash's own syntax), loaded by path; its names are used here and by the guard.
 _BASH = importlib.util.spec_from_file_location("pre_tool_guard_bash", os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "pre_tool_guard_bash.py"))
@@ -221,13 +226,21 @@ def _readings(command, dialect):
     return texts | {re.sub(delimiters, " ", text) for text in texts} if delimiters else texts
 
 
+def _unclosed(text):
+    """True when text holds a quote character outside its closed quotes."""
+    return bool(QUOTE_RE.search(QUOTED_RE.sub("", text)))
+
+
 def _reading_parts(command, dialect):
-    """The word lists of every reading's segments and pipeline stages. In Bash only Bash's own reading (bash_reading)
-    raises BraceOverflow: a word these readings misread (a \\" in double quotes) gives its brace_outline."""
+    """(words, cut) for every reading's segments and pipeline stages. cut: a separator inside a quote ended the part
+    (the reading's quotes all close, the part's do not), so the rest of the quoted text is not in its words. In Bash
+    only Bash's own reading (bash_reading) raises BraceOverflow: a word these readings misread (a \\" in double
+    quotes) gives its brace_outline."""
     for text in sorted(_readings(command, dialect)):
         parts = [part for regex in (TOP_SEPARATOR_RE, NESTED_SEPARATOR_RE) for part in regex.split(text)]
+        closed = not _unclosed(text)
         for part in parts + [stage for stages in pipelines(text, dialect) for stage in stages]:
-            yield words_of(part.translate(SHOW), dialect == "bash")
+            yield words_of(part.translate(SHOW), dialect == "bash"), closed and _unclosed(part)
 
 
 def segments(command, dialect, strict=False):
@@ -239,11 +252,24 @@ def segments(command, dialect, strict=False):
         raise UnclosedQuote()
     seen, found = set(), []
     stages = [list(each) for each in (reading.stages if reading else ())]
-    for words in list(_reading_parts(_quoted_text_hidden(command, dialect), dialect)) + stages:
+    parts = [words for words, _ in _reading_parts(_quoted_text_hidden(command, dialect), dialect)]
+    for words in parts + stages:
         if words and tuple(words) not in seen:
             seen.add(tuple(words))
             found.append(words)
     return found
+
+
+def cut_segments(command, dialect):
+    """The word lists segments() returns only for a part that a separator inside a quote cut short (psql -c "DELETE
+    FROM t<newline>WHERE id=1" read as far as the line break), as tuples. The end of the quoted text is missing from
+    them, so a rule that needs the end of a statement must not judge them; every whole reading is still returned by
+    segments()."""
+    whole = {tuple(each) for each in (bash_reading(command).stages if dialect == "bash" else ())}
+    cut = set()
+    for words, is_cut in _reading_parts(_quoted_text_hidden(command, dialect), dialect):
+        (cut if is_cut else whole).add(tuple(words))
+    return cut - whole
 
 
 def _quoted_text_hidden(command, dialect):

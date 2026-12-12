@@ -21,7 +21,11 @@ With --strict, any warning also fails the run, and so does any path the
 scan could not read — a source file, a built artifact in an output
 directory, or a path the walk could not traverse — a scan with
 incomplete coverage cannot vouch for what it never saw, so the release
-verdict is withheld. Standard library only.
+verdict is withheld. A file that is not UTF-8 text (UTF-16, random
+bytes) counts as a path the scan could not read. Exit code 2 means the
+input could not be used: the path is not a directory, or it holds no
+readable code or config file, so nothing was checked; the run prints one line
+saying so, with or without --strict. Standard library only.
 
 Checks:
     AIR-01  FAIL  outbound call to a known hosted-model/API host,
@@ -126,12 +130,18 @@ import re
 import sys
 import tokenize
 
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from js_statements import (
         function_frames,
         guarded_lines,
         normalize_js_statements,
+        source_lines,
         strip_js_strings,
     )
 except ModuleNotFoundError as exc:
@@ -410,7 +420,7 @@ def _python_view(text):
     is one unit with its URL, and a comment-only or blank line is no
     unit at all — a URL in a comment is not a call site. Second, it
     blanks string-literal and comment contents in stripped_lines,
-    which parallels text.splitlines(), so call patterns can match
+    which parallels source_lines(text), so call patterns can match
     code without matching words inside a string: a blocklist holding
     "curl " is not an outbound call. Positions are kept — every
     blanked character becomes one space — so a stripped line still
@@ -418,8 +428,8 @@ def _python_view(text):
     when the text cannot be tokenized, so the caller falls back to
     reading it line by line.
     """
-    raw_lines = text.splitlines(keepends=True)
-    lines = text.splitlines()
+    raw_lines = source_lines(text, keepends=True)
+    lines = source_lines(text)
     if not lines:
         return [], []
     try:
@@ -440,7 +450,7 @@ def _python_view(text):
         for i in range(start, end):
             if blanked[i] != "\n":
                 blanked[i] = " "
-    stripped = "".join(blanked).splitlines()
+    stripped = source_lines("".join(blanked))
     stripped += [""] * (len(lines) - len(stripped))
     # Logical lines: a NEWLINE token ends one; NL tokens (blank
     # lines, lines inside brackets, comment-only lines) do not.
@@ -496,7 +506,7 @@ def _call_units(path, text):
         units, stripped = _python_view(text)
         if units is not None:
             return units, False, stripped
-    lines = text.splitlines()
+    lines = source_lines(text)
     return [(i, line, i, i) for i, line in enumerate(lines, 1)], False, None
 
 
@@ -771,11 +781,16 @@ def is_test_file(rel):
 
 
 def read_text(path):
+    """The file's text, or None when it cannot be read as UTF-8 text
+    (permission denied, UTF-16, random bytes): such a file is counted
+    and named as unreadable, never skipped in silence. A NUL character
+    marks UTF-16 without a BOM, which decodes as UTF-8 but is not text."""
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    except OSError:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
         return None
+    return None if "\x00" in text else text
 
 
 def _readable(path):
@@ -1127,7 +1142,7 @@ def check_keys(path, text):
         re.IGNORECASE,
     )
     placeholders = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "AIR-04"):
             continue
         if pattern.search(line):
@@ -1165,7 +1180,7 @@ def scan(root, allow_hosts):
         scanned += 1
         rel = _report_path(path, root)
         files_text[rel] = text
-        lines = text.splitlines()
+        lines = source_lines(text)
 
         low = text.lower()
         if "ollama" in low or "ollama_host" in low or "local_model" in low:
@@ -1312,7 +1327,7 @@ def scan(root, allow_hosts):
             by_file.setdefault(rel, []).append((line_no, host))
         for rel, sites in by_file.items():
             text = files_text.get(rel, "")
-            lines = text.splitlines()
+            lines = source_lines(text)
             for line_no, host in sites:
                 if _site_guarded(rel, line_no, file_guards, files_text):
                     continue
@@ -1339,7 +1354,7 @@ def scan(root, allow_hosts):
                         continue
                     if enclosing is not None and enclosing in covered:
                         continue
-                    lines = files_text[rel].splitlines()
+                    lines = source_lines(files_text[rel])
                     if any(ignored(lines[n - 1], "AIR-05") for n in range(first_line, end_line + 1)):
                         continue
                     findings.append({
@@ -1352,7 +1367,7 @@ def scan(root, allow_hosts):
                 for rel, line_no in helper["hosted"]:
                     if _site_guarded(rel, line_no, file_guards, files_text):
                         continue
-                    lines = files_text[rel].splitlines()
+                    lines = source_lines(files_text[rel])
                     if ignored(lines[line_no - 1], "AIR-05"):
                         continue
                     findings.append({
@@ -1403,6 +1418,14 @@ def main(argv=None):
 
     allow_hosts = {h.strip().lower() for h in args.allow_host}
     findings, stats = scan(root, allow_hosts)
+    if stats["scanned_files"] == 0:
+        # Nothing was read, so no check ran: that is not a pass.
+        paths = stats["unreadable_paths"]
+        gap = (f"; {len(paths)} path(s) could not be read: " + ", ".join(paths[:5])
+               + (" ..." if len(paths) > 5 else "")) if paths else ""
+        print(f"airgap-check: nothing was checked: no readable code or config file "
+              f"({', '.join(sorted(CODE_EXTS | CONFIG_EXTS))} or .env) in {root}{gap}", file=sys.stderr)
+        return 2
     if args.no_evidence:
         # Strip excerpts at output time, in one place, so both the text
         # and JSON paths emit findings with no evidence at all.

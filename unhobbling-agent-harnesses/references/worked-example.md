@@ -12,7 +12,7 @@ The setting: a support-desk agent loop, written for an earlier model generation,
 
 ## 2. Replace the per-step reviewer with one completion check
 
-- Remove the reviewer call after every step. On the article's benchmark a reviewer on every tool call raised cost per ticket by about 89% without improving accuracy.
+- Remove the reviewer call after every step. On the article's benchmark (provider self-eval) a reviewer on every tool call raised cost per ticket by about 89% without improving accuracy.
 - Put a single completion check on the final result instead, the move the article describes for its evaluator.
 - Re-run the frozen set. Keep the change only if success holds and cost falls.
 
@@ -28,4 +28,4 @@ The setting: a support-desk agent loop, written for an earlier model generation,
 - Boundary-enforcing tools are still in place, such as sandbox network limits.
 - Required approvals still gate irreversible actions, and failing checks still stop after a retry limit (harness-prompt uses a three-attempt cap) and go to a person.
 - Each rule that stays says when it applies and why.
-- Accuracy on the frozen set matches or beats the baseline. Claude Code's own cut of over 80% of its system prompt, with no measurable loss on coding evaluations, is the article's example of what holding the line looks like; your own numbers decide your harness.
+- Accuracy on the frozen set matches or beats the baseline. Claude Code's own cut of over 80% of its system prompt, with no measurable loss on coding evaluations (provider self-eval), is the article's example of what holding the line looks like; your own numbers decide your harness.

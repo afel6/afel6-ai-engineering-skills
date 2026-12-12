@@ -79,9 +79,10 @@ Run it only on staging, with test accounts you created. Never run it against pro
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app>` checks the greppable items (localStorage tokens, public-prefix secrets, raw SQL, `Math.random` tokens, `alg: none`, source maps, exposed `.git`, hardcoded secrets, 0.0.0.0 binds) and exits non-zero on a failure.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- Exit code 2 means nothing was checked: the path holds no readable source file. Exit code 3 means the script itself crashed. Treat either result as not checked and report the error text.
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --strict` also fails on warnings and on any path it could not read. Do not ship on a partial scan.
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --no-evidence` omits excerpts. Use it when you share output.
+- To waive a reviewed finding, pass `--waivers <file>`. Use `${CLAUDE_SKILL_DIR}/scripts/waivers.example.json` as the starter template: each waiver needs a reason, an owner and an expiry date.
 - The script finds a secret; it does not rotate it. See Before you build for what to do next.
 - Read references/audit-script.md when a scan reports coverage gaps or you need the limits of a check.
 - The rest of the checklists need a manual pass. Run `/security-review` before every commit, re-run the audit after each fix, and block the launch on any failing item.

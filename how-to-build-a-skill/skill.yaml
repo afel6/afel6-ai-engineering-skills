@@ -1,0 +1,5 @@
+name: "how-to-build-a-skill"
+title: "How to Build a Skill"
+description: "Build or review a skill for this repo against one executable standard: provenance for every claim, a source type beside every token figure, no forbidden figure, a checker that can fail and survives non-ASCII input, regression tests, docs that match the code, Windows-safe scripts, stated licences and an install proof. Use before adding or changing a skill. Not for auditing an agent harness."
+category: "Work and knowledge"
+include_in_prompt: true

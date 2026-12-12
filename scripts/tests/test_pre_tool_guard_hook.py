@@ -137,7 +137,7 @@ class MainTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, SCRIPT, "--self-test"],
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("86 of 86 cases passed", proc.stdout)
+        self.assertIn("92 of 92 cases passed", proc.stdout)
 
 
 class HookCase(unittest.TestCase):

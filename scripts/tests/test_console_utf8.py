@@ -1,6 +1,6 @@
 """Windows cp1252 console-encoding regression tests across every CLI checker.
 
-Runs each of the 22 CLI scripts under PYTHONIOENCODING=cp1252 with a path or
+Runs each of the 24 CLI scripts under PYTHONIOENCODING=cp1252 with a path or
 payload containing non-ASCII Unicode characters (em-dash, Arabic, CJK) and
 asserts that no script crashes with UnicodeEncodeError or an unhandled
 traceback.
@@ -37,6 +37,8 @@ CLI_SCRIPTS = [
     "scripts/rag-eval.py",
     "scripts/rag-route-check.py",
     "scripts/recursive-improvement-check.py",
+    "scripts/skill-build-check.py",
+    "scripts/terse-chat-check.py",
     "rag-quality/scripts/verify_claims.py",
 ]
 

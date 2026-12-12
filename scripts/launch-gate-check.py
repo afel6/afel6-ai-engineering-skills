@@ -41,9 +41,13 @@ Checks:
                   expiry date, or the expiry date has passed
     LGC-06  FAIL  an inapplicable item has no written reason
     LGC-07  FAIL  the two-tenant denial test is missing, incomplete,
-                  or a step did not pass — including a step that
-                  claims a pass while its observed result differs
-                  from its expected result
+                  or a step did not pass. A step's expected and
+                  observed text must each be a plain result of the
+                  outcome the skill fixes for that step (Step
+                  results, below): a sentence that only holds the
+                  outcome word, a negated or doubtful wording, and
+                  any text the check cannot read fail, with a
+                  message asking for a plain result
     LGC-08  FAIL  a launch-night field is missing or false when its
                   surface requires it
     LGC-09  WARN  an unknown item id, or an unknown top-level field
@@ -52,6 +56,39 @@ The item catalogue and the surfaces come from the skill. An item's
 surface is the product surface the item only applies to; an item with
 no surface is mandatory for every product. The two-tenant test is
 required only when the product has user storage.
+
+Step results (LGC-07). The check does not understand sentences. It
+reads expected and observed as a plain result or not at all: the text
+is lower-cased and split into clauses at , ; : ( ) - / and . and every
+word must come from the short list for the step's outcome:
+    refused    refused, refusal, denied, denial, forbidden, blocked,
+               rejected, rejection, unauthorized (unauthorised); the
+               codes 401, 403 and 404; "not found", "access denied",
+               "permission denied"; the word error; and, as detail
+               beside one of those, "no body returned" and
+               "invoice not modified" (also no data, content, file or
+               rows returned; record, row, file or data not modified,
+               changed, written or updated)
+    allowed    allowed, permitted, granted, ok, success, successful,
+               succeeded; any 2xx code; the words access and read
+    unchanged  unchanged, unmodified, intact, identical, same, match,
+               matches, matched; "same as before", "as before",
+               "no differences", "no changes", "nothing changed",
+               "not changed", "not modified"; the words invoice,
+               record, row, file, data and original
+and, for every outcome, the filler words http, status, code, response,
+request, returned, with, the, a, is and was. "refused (403)",
+"404 Not Found", "403 Forbidden - no body returned", "allowed (200 OK)"
+and "same as before, nothing changed" are plain results. Any other
+word, number or character (a ?, an =, an apostrophe) makes the text
+unreadable and the step fails: "refused: false", "not refused",
+"expected 403, got the invoice body" and "identical except the amount
+field" all fail. Expected and observed need not be the same words, only
+plain results of the same outcome ("denied (403)" and "403 denied").
+Limits: an honest result written as a longer sentence fails too, with
+a message asking for the plain form; and a plain result is taken at
+its word, so a record that says "refused" for a request that was
+served passes. The check reads the record, it does not run the test.
 """
 
 import argparse
@@ -126,29 +163,81 @@ CHECKS = {
 }
 
 
-# How a two-tenant step's free-text result is read. A result states an
-# outcome only when it names it and nothing in it says the opposite:
-# "200 OK (not refused)" and "unblocked" do not state a refusal, and a
-# status code counts only as a whole number ("1404 bytes" is not a 404).
-_REFUSAL_RE = re.compile(
-    r"(?<![a-z])(?:refus|deni|deny|forbid|block|reject|unauthori)|(?<!\d)(?:401|403|404)(?!\d)"
-)
-_ALLOWED_RE = re.compile(
-    r"(?<![a-z])(?:allow|permit|grant|succe|ok(?![a-z]))|(?<!\d)2\d\d(?!\d)"
-)
-_UNCHANGED_RE = re.compile(r"(?<![a-z])(?:unchang|intact|identical|same(?![a-z])|match(?:es|ed)?(?![a-z]))")
-_NEGATION_RE = re.compile(r"(?<![a-z])(?:not|no|never|without)(?![a-z])|n't|(?<![a-z])(?:differ|mismatch|modif|changed|delet)")
+# How a two-tenant step's free-text result is read: as a plain result or
+# not at all (Step results in the docstring). Per outcome: the words and
+# status codes that state it, the phrases that state it ("states"), the
+# phrases that only add detail beside a stated outcome ("detail"), and
+# extra filler words. A keyword inside a sentence proves nothing
+# ("refused: false", "expected 403, got the invoice body"), so any word
+# outside these lists fails the step.
+_RESULTS = {
+    "refused": {
+        "words": frozenset("refused refusal denied denial forbidden blocked rejected rejection "
+                           "unauthorized unauthorised".split()),
+        "codes": re.compile(r"40[134]"),
+        "states": re.compile(r"\b(?:not found|(?:access|permission) denied)\b"),
+        "detail": re.compile(
+            r"\b(?:no (?:body|data|content|file|rows?)(?: was| were)? returned"
+            r"|(?:(?:invoice|record|row|file|data) )?(?:was )?not (?:modified|changed|written|updated))\b"),
+        "filler": frozenset(("error",)),
+        "example": "'refused' or 'refused (403)'",
+    },
+    "allowed": {
+        "words": frozenset("allowed permitted granted ok success successful succeeded".split()),
+        "codes": re.compile(r"2\d\d"),
+        "states": None,
+        "detail": None,
+        "filler": frozenset(("access", "read")),
+        "example": "'allowed' or 'allowed (200)'",
+    },
+    "unchanged": {
+        "words": frozenset("unchanged unmodified intact identical same match matches matched".split()),
+        "codes": re.compile(r"(?!)"),
+        "states": re.compile(
+            r"\b(?:(?:same )?as before|no (?:differences?|changes?)|nothing (?:was )?(?:changed|modified)"
+            r"|not (?:changed|modified))\b"),
+        "detail": None,
+        "filler": frozenset("invoice record row file data original".split()),
+        "example": "'unchanged' or 'same as before'",
+    },
+}
+_FILLER = frozenset("http status code response request returned with the a is was".split())
+_PROTOCOL_RE = re.compile(r"\bhttp/\d(?:\.\d)?")
+_CLAUSE_SPLIT_RE = re.compile(r"[,;:()\-\u2013\u2014/.]+")
+# Anything but letters, digits, spaces and the clause separators: a ?, an =, an apostrophe, a quote.
+_NOT_PLAIN_RE = re.compile(r"[^\w\s,;:()\-\u2013\u2014/.]|_")
 
 
-def _states(text, outcome):
-    """True when a free-text step result states the outcome and nothing contrary."""
-    low = " ".join(text.lower().split())
-    if outcome == "refused":
-        return bool(_REFUSAL_RE.search(low)) and not _ALLOWED_RE.search(low) and not _NEGATION_RE.search(low)
-    if outcome == "unchanged":
-        return bool(_UNCHANGED_RE.search(low)) and not _NEGATION_RE.search(low)
-    # allowed: any wording, as long as it does not state a refusal
-    return not _REFUSAL_RE.search(low)
+def _plain_result(text, outcome):
+    """True when a free-text step result is a plain statement of outcome.
+
+    Every word of every clause must be in the outcome's lists, and at
+    least one must state the outcome. A clause that holds a phrase may
+    hold only codes and filler beside it, so "rejection not found" is
+    not read as a refusal.
+    """
+    spec = _RESULTS[outcome]
+    low = _PROTOCOL_RE.sub("http", " ".join(text.lower().split()))
+    if _NOT_PLAIN_RE.search(low):
+        return False
+    stated = False
+    for clause in _CLAUSE_SPLIT_RE.split(low):
+        phrases = 0
+        for kind in ("states", "detail"):
+            if spec[kind] is not None:
+                clause, count = spec[kind].subn(" ", clause)
+                phrases += count
+                stated = stated or (kind == "states" and count > 0)
+        for word in clause.split():
+            if word in spec["words"]:
+                if phrases:
+                    return False
+                stated = True
+            elif spec["codes"].fullmatch(word):
+                stated = True
+            elif word not in _FILLER and word not in spec["filler"]:
+                return False
+    return stated
 
 
 def _is_text(value):
@@ -334,17 +423,17 @@ def validate(data):
                         add("LGC-07", field,
                             f"two-tenant test step {step_id} has no expected and observed result",
                             "record the expected result before the run and the observed result after it")
-                    elif not _states(step["expected"], expected):
+                    elif not _plain_result(step["expected"], expected):
                         add("LGC-07", f"{field}.expected",
                             f"two-tenant test step {step_id} must expect {expected!r}, not {step['expected']!r}",
-                            f"set expected to {expected!r} (a status code may follow, e.g. 'refused (403)'); the skill fixes this step's expected result")
-                    elif not _states(step["observed"], expected) or (
-                        expected == "allowed"
-                        and " ".join(step["observed"].lower().split()) != " ".join(step["expected"].lower().split())
-                    ):
+                            f"set expected to a plain result, {_RESULTS[expected]['example']}; the skill fixes this step's expected result")
+                    elif not _plain_result(step["observed"], expected):
                         add("LGC-07", f"{field}.observed",
-                            f"two-tenant test step {step_id} observed {step['observed']!r}, expected {step['expected']!r}",
-                            "fix the storage rules so the step matches its expected result, then re-run the test")
+                            f"two-tenant test step {step_id} observed {step['observed']!r}, expected {step['expected']!r}: "
+                            f"the observed text is not a plain result of {expected!r}",
+                            f"if the step did not end {expected}, fix the storage rules and re-run the test; if it did, "
+                            f"record observed as a plain result, {_RESULTS[expected]['example']} "
+                            "(a sentence that only holds the word is not read as one)")
                     elif step.get("passed") is not True:
                         add("LGC-07", f"{field}.passed",
                             f"two-tenant test step {step_id} is not marked passed",

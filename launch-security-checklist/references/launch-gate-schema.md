@@ -32,6 +32,15 @@ When `surfaces.storage_buckets` is true, record `two_tenant_test` as an object h
 
 Record `expected` before the test and `observed` after it. Mark a step passed only when they match.
 
+Write both as a plain result. The check (LGC-07) does not understand sentences: it reads each text as a plain result of the step's outcome or not at all, and a step it cannot read fails with a message asking for the plain form. Every word must come from the list for that outcome:
+
+- refused: `refused`, `refusal`, `denied`, `denial`, `forbidden`, `blocked`, `rejected`, `rejection`, `unauthorized`; the codes `401`, `403`, `404`; `not found`, `access denied`, `permission denied`; `error`; and, as detail beside one of those, `no body returned` or `invoice not modified`.
+- allowed: `allowed`, `permitted`, `granted`, `ok`, `success`, `successful`, `succeeded`; any 2xx code; `access`, `read`.
+- unchanged: `unchanged`, `unmodified`, `intact`, `identical`, `same`, `match`, `matches`, `matched`; `same as before`, `no differences`, `no changes`, `nothing changed`, `not changed`, `not modified`; `invoice`, `record`, `row`, `file`, `data`, `original`.
+- for every outcome: `http`, `status`, `code`, `response`, `request`, `returned`, `with`, `the`, `a`, `is`, `was`, in any letter case, with `, ; : ( ) - / .` between clauses.
+
+So `refused (403)`, `404 Not Found`, `403 Forbidden - no body returned`, `allowed (200 OK)` and `same as before, nothing changed` pass, and `expected` and `observed` may differ in wording (`denied (403)` and `403 denied`). Any other word, number or character fails the step: `refused: false`, `not refused`, `expected 403, got the invoice body`, `identical except the amount field`. Two limits: an honest result written as a longer sentence fails too (rewrite it in the plain form), and a plain result is taken at its word, since the check reads the record and does not run the test.
+
 ## Launch night
 
 `launch_night` holds these keys as true or false: `build_frozen`, `rollback_ready`, `privacy_policy_live`, `session_test_passed`, `payment_test_passed`, `refusal_tests_passed`.

@@ -5,10 +5,10 @@ Reference for prompt-compilation-and-post-training. These are the sources' figur
 ## Rung 1: prompt compilation (DSPy, GEPA)
 
 - GEPA stands for Genetic-Pareto. Source: "GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning", Agrawal and others, 2025, arXiv:2507.19457.
-- GEPA paper: across six tasks GEPA beats GRPO by 6 percent on average and by up to 20 percent, while using up to 35 times fewer rollouts. It beats the prompt optimizer MIPROv2 by over 10 percent, including 12 percent better accuracy on AIME-2025.
+- GEPA paper (author self-eval): across six tasks GEPA beats GRPO by 6 percent on average and by up to 20 percent, while using up to 35 times fewer rollouts. It beats the prompt optimizer MIPROv2 by over 10 percent, including 12 percent better accuracy on AIME-2025.
 - GEPA paper abstract: RL methods "like Group Relative Policy Optimization (GRPO), which often require thousands of rollouts to learn new tasks".
 - DSPy documentation: GEPA is a reflective optimizer that adaptively evolves textual components such as prompts. It takes scalar scores from the metric and text feedback saying why a result got its score, reflects on that feedback, and proposes high-performing prompts in very few rollouts.
-- DSPy documentation, Shopify report: a single-prompt GPT-5 task converted to DSPy, moved to a small Qwen model and optimized with GEPA gave a solution about 75 times cheaper and about 2 times more reliable.
+- DSPy documentation, Shopify report (vendor claim): a single-prompt GPT-5 task converted to DSPy, moved to a small Qwen model and optimized with GEPA gave a solution about 75 times cheaper and about 2 times more reliable.
 - DSPy documentation walkthrough: a small model rose from 78.1 percent to 90.1 percent after GEPA, beating an unoptimized frontier model at 82.4 percent.
 
 ## Rung 2: LoRA

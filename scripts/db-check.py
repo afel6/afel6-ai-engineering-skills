@@ -18,7 +18,11 @@ Usage:
 
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run, and so does any path the
-scan could not read. Standard library only.
+scan could not read; a file that is not UTF-8 text (UTF-16, random
+bytes) counts as one. Exit code 2 means the input could not be used:
+the path is not a directory or .sql file, or it holds no readable .sql
+file (Python and other migration formats are not read), so nothing was
+checked; the run prints one line saying so. Standard library only.
 
 A finding is a signal to look, not a verdict: read the flagged line before
 you fix or waive it. To record a justified exception, put an ignore comment
@@ -439,10 +443,15 @@ STATEMENT_CHECKS = (
 
 def scan_file(path, rel):
     """Return (findings, has_ddl, has_begin, first_ddl_line) for one .sql file."""
+    # A file that is not UTF-8 text (permission denied, UTF-16, random
+    # bytes; a NUL marks UTF-16 without a BOM) is counted and named as
+    # unreadable, never skipped in silence.
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="ignore") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             raw = f.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
+        return None
+    if "\x00" in raw:
         return None
     lines = raw.splitlines()
     cleaned = strip_comments(raw)
@@ -705,6 +714,13 @@ def main(argv=None):
             found[cid].extend(items)
     unreadable_paths.update(traversal_errors)
     unreadable = len(unreadable_paths)
+    if scanned == 0:
+        # Nothing was read, so no check ran: that is not a pass.
+        gap = (f"; {unreadable} path(s) could not be read: " + ", ".join(sorted(unreadable_paths)[:5])
+               + (" ..." if unreadable > 5 else "")) if unreadable else ""
+        print(f"db-check: nothing was checked: no readable SQL migration file in {scan_root} "
+              f"(db-check reads only .sql files, not Python or other migration formats){gap}", file=sys.stderr)
+        return 2
 
     waivers = load_waivers(args.waivers) if args.waivers else []
     found, waived, expired = apply_waivers(found, waivers)

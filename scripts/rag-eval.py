@@ -43,7 +43,10 @@ scored, and silently scoring it as 0 would be dishonest.
 Exit code 0 means no failing check; 1 means at least one check failed
 (an ungrounded citation, a numeric claim without a citation, or a metric
 below a threshold you set with --min-recall5 / --min-mrr). With --strict,
-warnings also fail. Standard library only.
+warnings also fail. Exit code 2 means the input could not be used: no
+such file, not UTF-8 text, or a file with no record in it (empty,
+blank lines only, or []), so nothing was checked; the run prints one
+line saying so. Standard library only.
 
 A minimum score is a release gate, and a gate needs evidence: it needs
 at least one scored question. A run with zero scored questions and a
@@ -86,6 +89,11 @@ import os
 import re
 import sys
 import unicodedata
+
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -247,6 +255,8 @@ def read_jsonl(path):
         except json.JSONDecodeError as exc:
             problems.append((i, f"not valid JSON: {exc}"))
             continue
+        if obj == []:
+            continue  # an empty JSON array holds no record
         if not isinstance(obj, dict):
             problems.append((i, "row is not a JSON object"))
             continue
@@ -977,7 +987,14 @@ def main(argv=None):
         print(f"no such file: {eval_path}", file=sys.stderr)
         return 2
 
-    rows, read_problems = read_jsonl(eval_path)
+    try:
+        rows, read_problems = read_jsonl(eval_path)
+    except UnicodeDecodeError:
+        print(f"rag-eval: {eval_path} is not UTF-8 text; save it as UTF-8 JSONL and re-run", file=sys.stderr)
+        return 2
+    if not rows and not read_problems:
+        print(f"rag-eval: {eval_path} holds no evaluation record, so nothing was checked", file=sys.stderr)
+        return 2
     findings = [
         {
             "id": "RAG-01",

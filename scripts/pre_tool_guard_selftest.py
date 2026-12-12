@@ -120,6 +120,12 @@ SELF_TEST_CASES = [
     ('PRE-S85', _pre('Bash', {'command': "python - <<'EOF'\nfrom dotenv import dotenv_values\n"
                                          "print(dotenv_values('.env'))\nEOF"}), 'deny', 'env-file-in-command'),
     ('PRE-S86', _pre('Bash', {'command': "cat > notes.md <<'EOF'\n| use | sh |\nEOF"}), 'allow', 'allowed', ANY),
+    ('PRE-S87', _pre('Bash', {'command': 'docker compose -f prod.yml down -v'}), 'deny', 'infra-destructive'),
+    ('PRE-S88', _pre('Bash', {'command': 'sudo docker volume rm pgdata'}), 'deny', 'infra-destructive'),
+    ('PRE-S89', _pre('Bash', {'command': 'kubectl delete pvc data-db-0'}), 'deny', 'infra-destructive'),
+    ('PRE-S90', _pre('Bash', {'command': 'docker run --rm postgres dropdb -h db prod'}), 'deny', 'sql-destructive-cli'),
+    ('PRE-S91', _pre('Bash', {'command': 'docker run --rm -v "$PWD":/app node npm test'}), 'allow', 'allowed'),
+    ('PRE-S92', _pre('Bash', {'command': 'docker compose down --remove-orphans'}), 'allow', 'allowed'),
 ]
 
 

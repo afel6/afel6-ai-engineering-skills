@@ -93,6 +93,7 @@ This skill does not repeat the other skills. For the security gate before launch
 - The script checks the record, not the system. (Full detail in `references/worked-checks.md`.)
 - Worked check: run `python "${CLAUDE_SKILL_DIR}/scripts/deploy-check.py" <release record> --strict` and confirm it exits 0. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). Then read the output and confirm the number of checks beside the verdict matches the record: a pass on a record with no canary section is not a pass, it is a missing section, and the script says so.
 - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- To waive a reviewed finding, pass `--waivers <file>`. Use `${CLAUDE_SKILL_DIR}/scripts/waivers.example.json` as the starter template: each waiver needs a reason, an owner and an expiry date, and no waiver covers a record that could not be read.
 
 ## Worked checks and failure modes
 

@@ -31,7 +31,7 @@ prompt-compilation-and-post-training,
 token-economics-and-caching, product-ai-architecture, system-design-fundamentals,
 database-design, data-pipelines, air-gapped-deployment, vibecode-security,
 launch-security-checklist, real-world-testing, safe-deployment, load-testing,
-incident-response, ship-and-signal, terse-agent-chat.
+incident-response, ship-and-signal, terse-agent-chat, how-to-build-a-skill.
 
 My idea, in my own words:
 {IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a

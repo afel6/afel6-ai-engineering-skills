@@ -384,10 +384,12 @@ class TestJsonAndWaivers(unittest.TestCase):
         self.assertIn("warning", proc.stderr.lower())
         self.assertNotIn("Traceback", proc.stderr)
 
-    def test_no_sql_files_passes(self):
+    def test_no_sql_files_is_not_a_pass(self):
+        # Round 5: a folder with no .sql file checked nothing, so it
+        # exits 2 (input could not be used) instead of passing.
         code, out = run_scan({"README.md": "nothing to see here\n"})
-        self.assertEqual(code, 0)
-        self.assertEqual(findings_of(out), set())
+        self.assertEqual(code, 2)
+        self.assertEqual(out.strip(), "")
 
     def test_single_file_argument(self):
         with tempfile.TemporaryDirectory() as root:

@@ -12,7 +12,7 @@ Source: the HarnessMM (HarnessMinusMinus) paper by Yuhua Jiang (Tsinghua Univers
 ## Read this before quoting any number
 
 - Every result below is author-reported. No independent reproduction was found.
-- The SearchQA saving is not a deployment saving. The paper's 19.08% saving against its Baseline harness was measured on the 3,395-question SearchQA validation set with the risk-220 candidate. That is under the paper's own bar of at least a 20% saving against the cheapest named control, and the xsci review says this candidate failed the 20% release gate. On the full 16,980-question evaluation (Appendix G.2), deployed HarnessMM used 2.29k tokens per task against 1.22k for the Baseline harness: nearly twice as expensive.
+- The SearchQA saving is not a deployment saving. The paper's 19.08% saving (author self-eval) against its Baseline harness was measured on the 3,395-question SearchQA validation set with the risk-220 candidate. That is under the paper's own bar of at least a 20% saving against the cheapest named control, and the xsci review says this candidate failed the 20% release gate. On the full 16,980-question evaluation (Appendix G.2), deployed HarnessMM used 2.29k tokens per task against 1.22k for the Baseline harness: nearly twice as expensive.
 - The cost savings are firmer than the accuracy claims. In the MBPP ablation the success differences have intervals that include zero, so "preserves or improves quality" is not established there.
 - Deployment savings leave out the cost of finding the rules. The paper: "These deployment savings exclude optimization, candidate evaluation, selection, validation and historical research costs", and "A net RSI benefit requires adding those measured costs."
 
@@ -48,9 +48,9 @@ Source: the HarnessMM (HarnessMinusMinus) paper by Yuhua Jiang (Tsinghua Univers
 
 ## What the paper reports (author-reported)
 
-- HumanEval, 98 tasks: the Codex harness kept 90.82% success while tokens per task fell from 66.72k to 47.02k (29.54% saving); the DeepSeek harness rose from 71.43% to 85.71% success while tokens per task fell from 96.28k to 11.62k (87.93% saving).
-- VisualWebArena, 546 test tasks per arm with Qwen3.5-9B: success 14.84% to 15.93%, tokens per task 74.31k to 55.27k (25.63% lower), with 506 certified omissions.
-- MBPP ablation: removing GDR raised cost, and GDR's 26.91% cost reduction has an adjusted interval of [4.01, 45.57]% that excludes zero. CCS's 19.52% cost reduction has an interval of [−2.07, 38.68]% that includes zero, and neither ablation's success difference is distinguishable from zero.
+- HumanEval, 98 tasks (author self-eval): the Codex harness kept 90.82% success while tokens per task fell from 66.72k to 47.02k (29.54% saving); the DeepSeek harness rose from 71.43% to 85.71% success while tokens per task fell from 96.28k to 11.62k (87.93% saving).
+- VisualWebArena, 546 test tasks per arm with Qwen3.5-9B (author self-eval): success 14.84% to 15.93%, tokens per task 74.31k to 55.27k (25.63% lower), with 506 certified omissions.
+- MBPP ablation (author self-eval): removing GDR raised cost, and GDR's 26.91% cost reduction has an adjusted interval of [4.01, 45.57]% that excludes zero. CCS's 19.52% cost reduction has an interval of [−2.07, 38.68]% that includes zero, and neither ablation's success difference is distinguishable from zero.
 - SearchQA: see the caveat at the top. Do not quote 19.08% as a deployment saving.
 
 Read references/evidence.md for every figure, its table, its split and the review's objections before you quote one.

@@ -33,7 +33,7 @@ Each row has the human verdict, the judge verdict, and the judge verdict with th
 - These thresholds are pre-registered starting points, not established standards. Write your own down before running, for your task, and keep them beside the result.
 - Landis and Koch (Biometrics, 1977) label kappa 0.21-0.40 fair, 0.41-0.60 moderate, 0.61-0.80 substantial, 0.81-1.00 almost perfect. They called the bands arbitrary: use them as vocabulary, not as a pass mark.
 - Report kappa, not raw agreement. Raters who both say the common label agree by chance alone.
-- Report a 95% interval for kappa beside the point estimate, with n. Use the asymptotic standard error sqrt(po(1-po) / (n(1-pe)^2)) or a bootstrap over the rows. Call the judge calibrated only when the lower bound clears your floor. If the point estimate clears the floor but the lower bound does not, there is not enough evidence: label more items before you trust the judge. The script reports the interval as `kappa_low` and `kappa_high` and warns in that case; the warning fails the run only under `--strict`.
+- Report a 95% interval for kappa beside the point estimate, with n. Use the asymptotic standard error sqrt(po(1-po) / (n(1-pe)^2)) or a bootstrap over the rows. Call the judge calibrated only when the lower bound clears your floor. If the point estimate clears the floor but the lower bound does not, there is not enough evidence: label more items before you trust the judge. The script reports the interval as `kappa_low` and `kappa_high` and fails the run in that case (exit code 1), with or without `--strict`.
 - Read the disagreements. Decide whether the judge was wrong, the human was sloppy or the rubric is ambiguous.
 
 ## Fix what fails

@@ -124,7 +124,7 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Graph RAG: entities and relationships extracted from the documents go into a graph database beside the vectors; the query retrieves nodes, relationships and passages.
 - Agentic RAG: an agent picks tools (web search, a database, APIs), gathers context and loops until it has enough to answer.
 - Decision order: plain RAG first, with the keyword baseline inside it when exact identifiers matter; Graph RAG when single passages cannot answer relationship questions; Agentic RAG when no fixed pipeline can plan the lookups.
-- ILLUSTRATIVE (not from any run): plain RAG 78/100 correct at 420 ms p50 and $0.004 per query versus Agentic RAG 86/100 at 2,100 ms and $0.031. A real decision needs paired per-question outcomes for both patterns on the same questions, with a run identifier, and adopts the complex pattern only when the gain is worth the latency and cost.
+- ILLUSTRATIVE (not from any run): plain RAG 78/100 correct at 420 ms p50 and 0.004 USD per query versus Agentic RAG 86/100 at 2,100 ms and 0.031 USD. A real decision needs paired per-question outcomes for both patterns on the same questions, with a run identifier, and adopts the complex pattern only when the gain is worth the latency and cost.
 
 ## Audit before you add a pattern
 

@@ -20,7 +20,7 @@ Audit an agent harness with evidence, through one of two lenses, and fix each ga
 - Safety (settings, hooks, the stop-and-record subsystem) is never N/A.
 - Score from what you observed, not from what config claims. A hook that never fired is not a control. A subagent never called is not orchestration.
 - Fix a gap in the subsystem where it lives, not by patching the prompt. A missing hook is a safety gap, not a wording problem.
-- Most projects have one small piece of a harness, usually a context file. Galster et al. (arXiv:2602.14690, 2,853 repos, as cited in the video) found context files the top mechanism at 90.6 percent and every other mechanism under 20 percent.
+- Most projects have one small piece of a harness, usually a context file. Galster et al. (arXiv:2602.14690, 2,853 repos, as cited in the video) found context files the top mechanism at 90.6 percent and every other mechanism under 20 percent (an independent study of public repos, read second hand through the video).
 
 ## Lens A: the 8 pillars
 

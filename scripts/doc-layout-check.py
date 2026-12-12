@@ -59,8 +59,10 @@ the result.
 
 Exit code 0 means no failing check; 1 means at least one check failed
 (overlapping blocks, interleaved columns, a broken table, or a figure
-with no caption). With --strict, warnings also fail the run. Standard
-library only.
+with no caption). With --strict, warnings also fail the run. Exit code
+2 means the input could not be used: no such file, no single .json
+file in the folder, or a file that is not UTF-8 text; the run prints
+one line saying so. Standard library only.
 
 A check never passes on zero items: a document with no pages, or a
 page with no blocks, fails the gate, because there is nothing to
@@ -124,7 +126,7 @@ def finding(check_id, severity, message, evidence="", remediation="",
 
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _bbox(block):
@@ -679,6 +681,9 @@ def main(argv=None):
     try:
         with open(layout_path, "r", encoding="utf-8") as f:
             doc = json.load(f)
+    except UnicodeDecodeError:
+        print(f"doc-layout-check: {layout_path} is not UTF-8 text; save it as UTF-8 JSON and re-run", file=sys.stderr)
+        return 2
     except (OSError, json.JSONDecodeError) as exc:
         doc = None
         findings = [finding(

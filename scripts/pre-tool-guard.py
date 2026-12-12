@@ -53,6 +53,11 @@ import sys
 import types
 from datetime import datetime, timezone
 
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
+
 HOOK_ID = "pre-tool-guard"
 # The folder of this script, which holds its query patterns and self-test cases.
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -469,7 +474,9 @@ def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, c
 # License). No code is copied from it: the rules below are written for this guard. Each rule is judged at a word that
 # runs as a command (_command_positions), on that command's own arguments, so the same words inside a commit message,
 # a grep pattern or a file name are text and pass. The data-file-truncate rule and the SQL fed to a database CLI as
-# text (_sql_fed_as_text) are this repo's own additions. gstack's notice, kept here so it travels with every copy of this file:
+# text (_sql_fed_as_text) are this repo's own additions, and so are the container and volume rule
+# (_container_destructive), kubectl delete of a persistent volume (claim), dropdb through a container and MongoDB drops.
+# gstack's notice, kept here so it travels with every copy of this file:
 #
 #   Copyright (c) 2026 Garry Tan
 #
@@ -487,14 +494,37 @@ def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, c
 #   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
 #   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 #   DEALINGS IN THE SOFTWARE.
-SQL_CLIENTS = frozenset(("psql", "mysql", "mariadb", "sqlite3", "mongosh", "sqlcmd"))
-SQL_DESTRUCTIVE_RE = re.compile(r"\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(?:TABLE\s+)?\w|DELETE\s+FROM\b(?![^;]*\bWHERE\b))",
-                                re.IGNORECASE)
+SQL_CLIENTS = frozenset(("psql", "mysql", "mariadb", "sqlite3", "mongosh", "mongo", "sqlcmd"))
+# DROP and TRUNCATE in SQL, and a MongoDB shell's .dropDatabase() and .drop() (db.users.drop()).
+SQL_DROP_RE = re.compile(r"\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(?:TABLE\s+)?\w)"
+                         r"|\.\s*drop(?:Database)?\s*\(", re.IGNORECASE)
+# The start of a DELETE statement, and the SQL comments a WHERE does not count in.
+SQL_DELETE_RE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
+SQL_COMMENT_RE = re.compile(r"/\*.*?(?:\*/|$)|--[^\r\n]*", re.DOTALL)
+SQL_WHERE_RE = re.compile(r"\bWHERE\b", re.IGNORECASE)
 SQL_CLIENT_NAME_RE = re.compile("|".join(sorted(SQL_CLIENTS)), re.IGNORECASE)
-# Programs that run a database CLI somewhere else and hand it their own standard input (docker exec -i db psql).
-SQL_CARRIERS = frozenset(("docker", "podman", "nerdctl", "kubectl", "oc"))
+# Programs that run a database CLI somewhere else and hand it their own standard input (docker exec -i db psql), and
+# their verbs that start a command in a container or pod (docker run, docker compose exec, kubectl exec).
+SQL_CARRIERS = frozenset(("docker", "podman", "nerdctl", "kubectl", "oc", "docker-compose", "podman-compose"))
+CARRIER_VERBS = ("exec", "run")
+# Programs that take dropdb as text when a container runs them (docker exec web grep -rn dropdb scripts/).
+TEXT_COMMANDS = frozenset(("grep", "egrep", "fgrep", "rg", "cat", "echo", "printf", "sed", "awk", "ls", "find",
+                           "head", "tail", "less", "more", "man", "which", "type", "file", "git", "wc"))
+# Container CLIs, their compose front ends, and the options before a subcommand that take the next word.
+CONTAINER_CLIS = frozenset(("docker", "podman", "nerdctl"))
+COMPOSE_CLIS = frozenset(("docker-compose", "podman-compose"))
+CONTAINER_VALUE_OPTIONS = frozenset(("-H", "--host", "-c", "--context", "--config", "-l", "--log-level",
+                                     "-n", "--namespace", "--address", "--url", "--connection"))
+COMPOSE_VALUE_OPTIONS = frozenset(("-f", "--file", "-p", "--project-name", "--project-directory", "--env-file",
+                                   "--profile", "--ansi", "--progress", "--parallel"))
+KUBECTL_VOLUME_KINDS = frozenset(("pvc", "pv", "persistentvolumeclaim", "persistentvolumeclaims",
+                                  "persistentvolume", "persistentvolumes"))
 KUBECTL_VALUE_OPTIONS = frozenset(("-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s",
                                    "--server", "--as"))
+KUBECTL_NAMESPACE_KINDS = frozenset(("namespace", "namespaces", "ns"))
+# aws options that take the next word and may stand before the service or the verb (aws --profile prod s3 rm).
+AWS_VALUE_OPTIONS = frozenset(("--profile", "--region", "--endpoint-url", "--output", "--query", "--color",
+                               "--ca-bundle", "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format"))
 PROTECTED_BRANCHES = frozenset(("main", "master", "develop", "trunk", "production", "prod", "release"))
 DD_SAFE_DEVICES = frozenset(("/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr", "/dev/tty"))
 DISK_CMDLETS = frozenset(("format-volume", "clear-disk", "initialize-disk"))
@@ -509,9 +539,10 @@ DESTRUCTIVE_REASONS = {
                         "branch) is blocked by the pre-tool guard",
     "sql-destructive-cli": "destructive SQL (DROP, TRUNCATE, DELETE with no WHERE, dropdb) through a database CLI is "
                            "blocked by the pre-tool guard",
-    "infra-destructive": "a destructive infrastructure command (terraform destroy, kubectl delete of a namespace, all "
-                         "or a manifest, docker system prune -a, helm uninstall, aws s3 rm --recursive, npm unpublish) "
-                         "is blocked by the pre-tool guard",
+    "infra-destructive": "a destructive infrastructure command (terraform destroy, kubectl delete of a namespace, all, "
+                         "a manifest or a persistent volume (claim), docker system prune -a or --volumes, removing "
+                         "container volumes (docker compose down -v, docker volume rm or prune, docker rm -v), helm "
+                         "uninstall, aws s3 rm --recursive, npm unpublish) is blocked by the pre-tool guard",
     "disk-destructive": "a destructive disk or root-permission command (mkfs, dd to a device, Format-Volume, recursive "
                         "chmod/chown on /) is blocked by the pre-tool guard",
     "data-file-truncate": "emptying a database file (truncate to size 0 on a .db, .sqlite, .duckdb or similar file) "
@@ -558,7 +589,8 @@ def _git_destructive(args):
         return "git-discard-tree"
     if verb == "stash" and plain[:1] == ["clear"]:
         return "git-discard-tree"
-    if verb == "branch" and ("D" in short or ("--delete" in rest and "--force" in rest)) and any(
+    forced_delete = "D" in short or (("d" in short or "--delete" in rest) and ("f" in short or "--force" in rest))
+    if verb == "branch" and forced_delete and any(
             word.split("/")[-1].lower() in PROTECTED_BRANCHES for word in plain):
         return "git-discard-tree"
     return None
@@ -571,20 +603,59 @@ def _infra_destructive(name, args):
         return plain[:1] == ["destroy"] or (plain[:1] == ["apply"] and bool({"-destroy", "--destroy"} & set(lowered)))
     if name == "kubectl":
         plain = _operands(lowered, KUBECTL_VALUE_OPTIONS)
+        kind = "".join(plain[1:2])  # the resource type, also in type/name form (ns/prod)
         return plain[:1] == ["delete"] and (
-            plain[1:2] in (["namespace"], ["namespaces"], ["ns"], ["all"]) or bool(
+            kind == "all" or kind.split("/")[0] in KUBECTL_NAMESPACE_KINDS | KUBECTL_VOLUME_KINDS or bool(
                 {"--all", "--all-namespaces", "-f", "--filename", "-k", "--kustomize"} & set(lowered))
             or "A" in _short_flags(args) or any(word.startswith(("--filename=", "-f=")) for word in lowered))
-    if name == "docker":
-        plain = _operands(lowered)
-        return plain[:2] == ["system", "prune"] and ("a" in _short_flags(lowered) or "--all" in lowered)
+    if name in CONTAINER_CLIS or name in COMPOSE_CLIS:
+        return _container_destructive(name, lowered)
     if name == "helm":
         return _operands(lowered)[:1] in (["uninstall"], ["delete"], ["del"], ["un"]) and not any(
             word.startswith("--dry-run") for word in lowered)
     if name == "aws":
-        plain = _operands(lowered)
+        plain = _operands(lowered, AWS_VALUE_OPTIONS)
         return plain[:2] in (["s3", "rm"], ["s3", "rb"]) and bool({"--recursive", "--force"} & set(lowered))
     return name == "npm" and _operands(lowered)[:1] == ["unpublish"]
+
+
+def _subcommand(args, value_options):
+    """(the first word of args that is not an option nor the value of an option in value_options, the words after it),
+    or (None, []) when there is none."""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if not word.startswith("-") or word == "-":
+            return word, args[i + 1:]
+        i += 2 if word in value_options else 1
+    return None, []
+
+
+def _removes_volumes(args):
+    """True when the options of a compose down or rm, or of a container rm, ask for its volumes to go (-v, -fsv,
+    --volumes, --volumes=true)."""
+    return "v" in _short_flags(args) or any(
+        word == "--volumes" or (word.startswith("--volumes=") and word != "--volumes=false") for word in args)
+
+
+def _container_destructive(name, args):
+    """True when a docker, podman or nerdctl command (also docker-compose and podman-compose; args lowercased) deletes
+    volumes or everything: compose down or rm with -v, volume rm or prune, system prune with -a or --volumes, system
+    reset, and rm or container rm with -v. A -v anywhere else (docker run -v /data:/data) is a mount and passes."""
+    verb, rest = (None, []) if name in COMPOSE_CLIS else _subcommand(args, CONTAINER_VALUE_OPTIONS)
+    if name in COMPOSE_CLIS or verb == "compose":
+        verb, rest = _subcommand(args if name in COMPOSE_CLIS else rest, COMPOSE_VALUE_OPTIONS)
+        return verb in ("down", "rm") and _removes_volumes(rest)
+    if verb == "container":
+        verb, rest = _subcommand(rest, ())
+        verb = "rm" if verb == "remove" else verb
+    if verb == "volume":
+        return _subcommand(rest, ())[0] in ("rm", "remove", "prune")
+    if verb == "system":
+        sub, after = _subcommand(rest, ())
+        return sub == "reset" or (sub == "prune" and (
+            "a" in _short_flags(after) or "--all" in after or any(word.startswith("--volumes") for word in after)))
+    return verb == "rm" and _removes_volumes(rest)
 
 
 def _disk_destructive(name, args):
@@ -630,14 +701,44 @@ def _truncates_data_file(args):
     return emptied and any(DATA_FILE_RE.search(word) for word in args)
 
 
-def _check_gstack_destructive(words, positions):
-    """Judge each word of a segment that runs as a command against the destructive-command rules."""
+def _sql_destructive(text, cut=False):
+    """True when text holds DROP TABLE, DATABASE or SCHEMA, TRUNCATE, or a DELETE FROM with no WHERE before its ;,
+    the next DELETE FROM or the end of the text. A WHERE inside a SQL comment (-- to the end of the line, /* ... */)
+    does not count. With cut (the text stops where a separator inside a quote cut it, shell.cut_segments) a DELETE is
+    not judged: the rest of its statement is in another reading."""
+    if SQL_DROP_RE.search(text):
+        return True
+    tails = () if cut else SQL_DELETE_RE.split(text)[1:]
+    return any(not SQL_WHERE_RE.search(SQL_COMMENT_RE.sub(" ", tail).split(";")[0]) for tail in tails)
+
+
+def _carried_sql(args, cut, nested=True):
+    """True when the words after a container or pod exec or run (docker, podman or nerdctl exec or run, docker compose
+    exec or run, kubectl or oc exec) run dropdb, or a database CLI with destructive SQL in its arguments, also one
+    level inside a quoted command line (docker exec db sh -c "psql -c 'DROP TABLE users'")."""
+    as_text = False
+    for i, word in enumerate(args):
+        as_text = as_text or _name(word) in TEXT_COMMANDS
+        if (_name(word) == "dropdb" and not as_text) or (
+                _name(word) in SQL_CLIENTS and _sql_destructive(" ".join(args[i + 1:]), cut)):
+            return True
+        if nested and len(word.split()) > 1 and _carried_sql(_shell().words_of(word, True), cut, False):
+            return True
+    return False
+
+
+def _check_gstack_destructive(words, positions, cut=False):
+    """Judge each word of a segment that runs as a command against the destructive-command rules. cut: the segment is
+    one a separator inside a quote cut short (shell.cut_segments)."""
     for i in positions:
         name, args = _name(words[i]), list(words[i + 1:])
         rule = None
         if name == "git":
             rule = _git_destructive(args)
-        elif name == "dropdb" or (name in SQL_CLIENTS and SQL_DESTRUCTIVE_RE.search(" ".join(args))):
+        elif name == "dropdb" or (name in SQL_CLIENTS and _sql_destructive(" ".join(args), cut)):
+            rule = "sql-destructive-cli"
+        elif name in SQL_CARRIERS and any(verb in args and _carried_sql(args[args.index(verb) + 1:], cut)
+                                          for verb in CARRIER_VERBS):
             rule = "sql-destructive-cli"
         elif _infra_destructive(name, args):
             rule = "infra-destructive"
@@ -650,8 +751,9 @@ def _check_gstack_destructive(words, positions):
     return None
 
 
-def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
-    """Judge one simple command (context as _check_command reads it). Returns (deny result or None, unresolved)."""
+def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context, cut=False):
+    """Judge one simple command (context as _check_command reads it; cut as _check_gstack_destructive reads it).
+    Returns (deny result or None, unresolved)."""
     positions, wrapped = _command_positions(words, dialect)
     dialects = _word_dialects(words, positions, dialect)
     unresolved = False
@@ -661,7 +763,7 @@ def _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context):
         unresolved = unresolved or found
     if _shell().writes_guard_file(words, positions):
         return _deny("guard-tamper", GUARD_TAMPER_REASON), False
-    gstack_denied = _check_gstack_destructive(words, positions)
+    gstack_denied = _check_gstack_destructive(words, positions, cut)
     if gstack_denied is not None:
         return gstack_denied, False
     if _env_dump(words, dialects, context.drive, context.dumpers):
@@ -718,13 +820,13 @@ def _sql_fed_as_text(command, dialect):
     shell, whole = _shell(), False
     for stages in shell.all_pipelines(command, dialect):
         clients = [i for i, stage in enumerate(stages) if _runs_sql_client(stage, dialect)]
-        if any(SQL_DESTRUCTIVE_RE.search(" ".join(stages[:i])) for i in clients):
+        if any(_sql_destructive(" ".join(stages[:i])) for i in clients):
             return True
         # A heredoc body, and the inside of a group or loop that feeds the pipe ({ ...; } | psql, done | psql), are
         # not in the stage's own text: the whole command is searched then.
         whole = whole or (dialect == "bash" and any(
             HEREDOC_RE.search(" ".join(stages[:i + 1])) or (i and GROUP_END_RE.match(stages[i - 1])) for i in clients))
-    return whole and bool(SQL_DESTRUCTIVE_RE.search(command))
+    return whole and _sql_destructive(command)
 
 
 def _check_pipe(left, right, allowed_hosts, dialect, depth, context):
@@ -785,8 +887,11 @@ def _judge_command(command, allowed_hosts, dialect, depth, context):
     drive = context.drive or (dialect == "bash" and _may_reach_powershell(command, segments))
     grep_ok = context.grep_ok and dialect == "bash" and not _shell().grep_unsure(command)
     context = JudgeContext(drive, context.dumpers | _dump_variables(segments), grep_ok)
+    # Only a command that holds a DELETE has a segment the SQL rule must not judge when it is cut short.
+    cut = _shell().cut_segments(command, dialect) if SQL_DELETE_RE.search(command) else ()
     for words in segments:
-        denied, segment_unresolved = _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context)
+        denied, segment_unresolved = _check_segment(words, allowed_hosts, dialect, depth, echo_ok, context,
+                                                    tuple(words) in cut)
         if denied is not None:
             return denied
         unresolved = unresolved or segment_unresolved

@@ -53,7 +53,9 @@ result):
   50). A calibration verdict on fewer items is not evidence.
 
 Exit code 0 means the judge is calibrated on this split; 1 means it
-is not, or the input is unusable. With --strict, warnings also fail.
+is not, or the input is unusable (a file that cannot be read, is not
+UTF-8 text, or holds a malformed row prints one line per problem).
+With --strict, warnings also fail.
 Standard library only.
 
 Interface for rag-eval.py (the RAG cluster's tighten #1): this script
@@ -98,6 +100,8 @@ def read_jsonl(path):
             lines = f.readlines()
     except OSError as exc:
         return [], [(0, f"cannot read file: {exc}")]
+    except UnicodeDecodeError:
+        return [], [(0, f"{path} is not UTF-8 text; save it as UTF-8 JSONL and re-run")]
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue

@@ -126,7 +126,8 @@ material without naming its author.
   Shandilya, Ryan, Jiang, Potts, Sen, Dimakis, Stoica, Klein, Zaharia,
   Khattab, arXiv:2507.19457. Source for dspy.GEPA as a reflective
   optimizer (Genetic-Pareto) evolving textual components from scalar
-  scores and text feedback; beats GRPO by 6 percent on average and up to
+  scores and text feedback; by the paper's own results it
+  beats GRPO by 6 percent on average (author self-eval) and up to
   20 percent with up to 35 times fewer rollouts; beats MIPROv2 by over
   10 percent including 12 percent better accuracy on AIME-2025. The
   abstract also says RL methods such as Group Relative Policy
@@ -253,8 +254,8 @@ material without naming its author.
 - **Anthropic engineering post, "Code execution with MCP: Building more
   efficient agents"** — https://www.anthropic.com/engineering/code-execution-with-mcp
   (published 4 November 2025). The worked example where token use fell
-  from 150,000 to 2,000 tokens, a saving of 98.7 percent. Cited in:
-  `mcp-code-mode`. Status: **verified** — page read 2026-12-06; the
+  from 150,000 to 2,000 tokens, a saving of 98.7 percent (vendor claim: one worked example, not a benchmark).
+  Cited in: `mcp-code-mode`. Status: **verified** — page read 2026-12-06; the
   title and the 150,000 to 2,000 token figure match.
 - **Research Note — "Cherny-inspired harness prompt — Opus 5.5"** — a
   research note the author saved, adapted from Claude Code habits Boris
@@ -492,7 +493,8 @@ material without naming its author.
   in: `system-design-fundamentals`. Status: **no link given in the skill**.
 - **Prime Video engineering post on scaling the audio-video monitoring
   service** — the source for the 5 percent scaling limit and the over
-  90 percent cost cut after consolidating into a single process. Cited
+  90 percent cost cut (vendor claim) after consolidating into a single
+  process. Cited
   in: `system-design-fundamentals`. Status: **as cited in the skill —
   not independently verified** — the original post has since been removed
   from the Prime Video site and the text was verified through
@@ -869,7 +871,7 @@ material without naming its author.
 - **DSPy documentation, GEPA optimization tutorial** — source for the
   Shopify figure: Shopify converted a single-prompt GPT-5 task to DSPy,
   moved to a small Qwen model, optimized with GEPA, yielding about 75
-  times cheaper and about 2 times more reliable; the GEPA walkthrough
+  times cheaper and about 2 times more reliable (vendor claim); the GEPA walkthrough
   result of a small model rising from 78.1 percent to 90.1 percent,
   beating an unoptimized frontier model at 82.4 percent. Cited in:
   `prompt-compilation-and-post-training`. Status: **verified** — read
@@ -1207,7 +1209,12 @@ material without naming its author.
   read on 9 December 2026, and both repositories confirmed public and not
   archived through the GitHub API the same day. The second repository is
   not a GitHub fork and its contents were not compared. The demos were not
-  run, and no figure is quoted from a run of them.
+  run, and no figure is quoted from a run of them. Licence: Apache-2.0 in
+  both repositories, read on 11 December 2026 from each LICENSE file and
+  pyproject.toml (microsoft/HarnessMinusMinus at commit 03724aa, which
+  also carries an MIT file named LICENSE-MICROSOFT; YuhuaJiang2002/HarnessMM
+  at commit 6467fb9). The skill is prose only and copies no code from
+  either repository.
 
 - **gstack** — https://github.com/garrytan/gstack (commit 2905d06), by
   Garry Tan, MIT License. The list of destructive commands blocked by
@@ -1219,6 +1226,25 @@ material without naming its author.
   `THIRD_PARTY_NOTICES.md` and in the guard file. Cited in:
   `agent-harness-safety`. Status: **verified** — the licence file and the
   script were opened on 11 December 2026.
+
+## Tools a skill tells the reader to install
+
+- **@anthropic-ai/sandbox-runtime (`srt`)** — the OS sandbox that
+  `mcp-code-mode` tells the reader to install with npm for
+  `scripts/codemode.mjs exec`. Licence: Apache-2.0, read on 11 December
+  2026 from the package.json of version 0.0.83 as npm installed it and
+  from the npm registry record. Nothing from the package is copied into
+  this repo. Cited in: `mcp-code-mode`. Status: **licence verified**;
+  the Windows sandbox was not run (see the round 4 follow-up report).
+- **playwright** — the browser automation package that
+  `real-world-testing` tells the reader to install with npm for its
+  scripted contrast and de-slop check. Licence: Apache-2.0, read on
+  11 December 2026 from the npm registry record of version 1.66.0. The
+  Chromium build that `npx playwright install chromium` downloads comes
+  under Chromium's own licences, which were not read for this entry.
+  Nothing from the package is copied into this repo. Cited in:
+  `real-world-testing`. Status: **licence verified** for the npm package
+  only.
 
 ## Own-project evidence
 
@@ -1247,6 +1273,17 @@ the method, not the numbers.
 - **Gemini CLI hooks reference** — Google, github.com/google-gemini/gemini-cli, `docs/hooks/reference.md` (main branch). The source for the `BeforeTool` stdin JSON shape (`session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, plus `tool_name` and `tool_input`), the `run_shell_command` and `read_file` tool names, and the exit-code rules (2 blocks with stderr as the reason). The `run_shell_command` `command` field and the file-tool `file_path` field were checked against the Gemini CLI tools reference. Cited in: `agent-harness-safety`. Status: **verified** — read from the official repo docs 2026-12-04.
 - **Harness²: Recursive Agent Harnessing for an Open World** — Ruiyao Xu, Yanfei Chen, Zhongying CuiZhu, Bhavana Dalvi Mishra, Yifei Ming, Han Yu, Rujun Han, Chen-Yu Lee and Tomas Pfister (Google Research), arXiv:2610.14224, Apache 2.0 code at `https://github.com/google-research/harness2`. The source for the eight editable harness components (`c1..c8`), task-level Propose–Probe–Compose (`4k` rollouts, `3k` stages, `STAGE_ATTEMPTS = 2` in `harness2/core/recursion.py`), `SurfaceSpec` allowlist and reserved scripts (`harness2/core/tree.py`), blind anonymised selection and base exclusion (`harness2/core/selection.py`), per-domain experience library (`harness2/core/library.py`), grader-verdict leakage guard (`harness2/core/context.py`), deterministic local demo (`harness2/demo.py`), LAB 1,143-task count and 0.5 default split fraction (`docs/EXPERIMENTS.md`), and the unrestricted-network / `RUBRICS.json` download caveat (`docs/EXPERIMENTS.md`). Headline point gains listed in the upstream README without split/table provenance were deliberately omitted. Cited in: `recursive-improvement-loop`. Status: **verified against the cloned repository on 2026-12-10**.
 - **Caveman (`JuliusBrussee/caveman`)** — Apache 2.0, `https://github.com/JuliusBrussee/caveman`. Inspiration for stripping prose filler from agent chat while preserving technical facts; no upstream token-saving headline figure is quoted in `terse-agent-chat` (savings are measured per task with `scripts/terse-chat-check.py --measure`). Cited in: `terse-agent-chat`. Status: **verified** — repo inspected on 2026-12-10.
+- **JetBrains paired A/B of forced terse chat (Caveman)** — JetBrains reports 8.5% fewer output tokens for forced Caveman against a claimed 65% (independent paired A/B, 86 tasks run, 82 clean pairs, p = 0.82 for quality); the figure and its source type are taken from the owner's verification list of 11 December 2026. No link is given in the skills. Cited in: `terse-agent-chat`, `how-to-build-a-skill`. Status: **as cited in the skill — not independently verified** — the JetBrains write-up was not opened in this sweep.
+- **Snapshot against targeted find measurement** — one page cost 43,445 tokens as a full snapshot against 340 tokens with a targeted find (classed as an independent measurement on the owner's verification list of 11 December 2026; one example, never quoted as a multiple). No link is given in the skills. Cited in: `terse-agent-chat`, `how-to-build-a-skill`. Status: **as cited in the skill — not independently verified** — the measurement was not re-run or opened in this sweep.
+- **Aider unified-diff benchmark** — Aider's own 89-task Python refactoring benchmark: unified diffs raised GPT-4 Turbo from 20% to 61% and cut lazy elision comments from 12 to 4 (vendor self-eval, Aider's own benchmark, per the owner's verification list of 11 December 2026). No link is given in the skills. Cited in: `terse-agent-chat`, `how-to-build-a-skill`. Status: **as cited in the skill — not independently verified** — the Aider page was not opened in this sweep.
+- **Anthropic programmatic tool calling and context editing figures** — Anthropic reports a 37% token cut on complex research tasks with programmatic tool calling (provider self-eval) and an 84% token cut with context editing (provider self-eval); both are the provider's figures for its own features, per the owner's verification list of 11 December 2026, and never a skill saving. No link is given in the skills. Cited in: `terse-agent-chat`, `how-to-build-a-skill`. Status: **as cited in the skill — not independently verified** — the Anthropic posts for these two figures were not opened in this sweep.
+- **Chain of Draft: Thinking Faster by Writing Less** — Silei Xu, Wenhao Xie, Lingxiao Zhao and Pengcheng He, arXiv:2502.18600. The source for Chain-of-Draft: 68–92.4% fewer output tokens on math and logic tasks and 80% on GSM8K at 91% accuracy, with few-shot drafts only and far worse zero-shot (classed as independent on the owner's verification list of 11 December 2026). Cited in: `terse-agent-chat`. Status: **verified** — abstract page read 2026-12-11; title and authors match; the abstract says CoD used as little as 7.6% of the tokens (the authors' own evaluation); the per-task figures are not in the abstract and the full paper was not opened.
+- **Reinforcement Learning-Guided Chain-of-Draft for Token-Efficient Code Generation (Multi-CoD)** — Xunzhu Tang, Iyiola Emmanuel Olatunji, Tiezhu Sun, Jacques Klein and Tegawende F. Bissyande, arXiv:2509.25243. The source for Multi-CoD: +24.5 pp on SWE-bench Verified with several ranked drafts (classed as independent on the owner's verification list of 11 December 2026); a reliability fix, not a token saving. Cited in: `terse-agent-chat`. Status: **verified** — abstract page read 2026-12-11; title and authors match and the abstract names SWE-bench Verified; the +24.5 pp figure is not in the abstract and the full paper was not opened.
+- **The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management** — Tobias Lindenbauer, Igor Slinko, Ludwig Felder, Egor Bogomolov and Yaroslav Zharov, arXiv:2508.21433. The source for observation masking: about 53% lower cost while matching the solve rate of LLM summarization (JetBrains, classed as independent on the owner's verification list of 11 December 2026); a harness feature, never a skill saving. Cited in: `terse-agent-chat`, `how-to-build-a-skill`. Status: **verified** — abstract page read 2026-12-11; title and authors match; the abstract says masking halves cost relative to the raw agent; the 53% figure and the JetBrains affiliation are not on the abstract page and the full paper was not opened.
+- **LLMLingua prompt compression** — natural-language prompt compression of up to 20× (classed as independent on the owner's verification list of 11 December 2026, the authors' paper); never applied to code or to the user's prompt. No link or identifier is given in the skill. Cited in: `terse-agent-chat`. Status: **as cited in the skill — not independently verified** — the paper was not opened in this sweep.
+- **Factory.ai structured-summary evaluation** — Factory.ai's own evaluation of structured handoff summaries: 3.70 out of 5.0 against 3.44 and 3.35 for two other methods (vendor self-eval, per the owner's verification list of 11 December 2026). No link is given in the skill. Cited in: `terse-agent-chat`. Status: **as cited in the skill — not independently verified** — the Factory.ai post was not opened in this sweep.
+- **Manus context-engineering guidance** — Manus's own blog: input to output of about 100:1 for its agent (vendor claim: Manus's own telemetry, not independent, per the owner's verification list of 11 December 2026), plus the filesystem-as-context and keep-the-errors-in patterns, which carry no figure. No link is given in the skills. Cited in: `terse-agent-chat`, `how-to-build-a-skill`. Status: **as cited in the skill — not independently verified** — the Manus post was not opened in this sweep.
+- **Trae agent accumulated-input measurement (cited in the skill as OSSA/Trae)** — 99% of accumulated input is prior context (classed as independent on the owner's verification list of 11 December 2026). No link is given in the skill. Cited in: `terse-agent-chat`. Status: **as cited in the skill — not independently verified** — the measurement was not opened in this sweep.
 
 ## Creators credited in the README without a skill-level citation
 

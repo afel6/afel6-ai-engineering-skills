@@ -428,6 +428,29 @@ def _emit(buf, depth_before, start_line, depth_after, statements):
     ))
 
 
+def source_lines(text, keepends=False):
+    """Lines of text, split on "\n" only.
+
+    str.splitlines() also breaks a line at a form feed, a vertical
+    tab, U+2028, U+2029, NEL and the file/group/record separators.
+    The scanner in this module, Python's tokenizer, an editor and
+    grep do not, so a line list from splitlines() goes out of step
+    with every line number counted by "\n": the wrong line is read,
+    or the index runs past the end. Callers that pair a line list
+    with such a line number use this function. A "\r" before the
+    "\n" is dropped, as splitlines() drops it; with keepends the
+    lines are returned whole, so their lengths add up to the text.
+    """
+    parts = text.split("\n")
+    last = parts.pop()
+    if keepends:
+        lines = [part + "\n" for part in parts]
+        return lines + [last] if last else lines
+    if last:
+        parts.append(last)
+    return [part[:-1] if part.endswith("\r") else part for part in parts]
+
+
 def normalize_js_statements(text):
     """Join JS/TS text into logical statements.
 
@@ -443,7 +466,7 @@ def normalize_js_statements(text):
     it, so an ignore comment above a statement still belongs to that
     statement.
     """
-    lines = text.splitlines()
+    lines = source_lines(text)
     if not lines:
         return []
     records, _, _ = _scan_text(text)

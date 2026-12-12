@@ -85,10 +85,13 @@
   no matter what either system retrieves.
 - Score a negated answer as wrong, even when the expected text appears
   in it. "not 10" fails for an expected answer of "10", and "it is not
-  Cardionex" fails for "Cardionex": the scorer looks for not, no,
-  never, or n't in the clause around the match. It is a heuristic, not
-  a scope analysis — it catches explicit negation in the same clause,
-  not sarcasm and not a negation three sentences away.
+  Cardionex" fails for "Cardionex": the scorer looks for a negation
+  word (not, no, never, n't and the others in NEGATION_WORDS) before
+  the match in the same clause, at most two words away. A negation
+  after the match or further before it does not count, so "Cardionex
+  has no known interaction with warfarin" still matches "Cardionex".
+  It is a word-distance heuristic, not a scope analysis; the script
+  docstring lists its limits under "Limits of the negation rule".
 - Keep every document association when the same fact appears in two
   sources. If one fact text is carried by two documents, the fact stays
   linked to both of them, so source coverage still requires both

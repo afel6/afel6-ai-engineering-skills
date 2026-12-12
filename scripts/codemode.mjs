@@ -14,12 +14,25 @@
  *     generate with a stderr warning.
  *   - OS sandbox via anthropics/sandbox-runtime (srt, Apache-2.0): exec and
  *     call --filter run under srt (no network, denyRead home + project root +
- *     credential dirs, allowWrite scratch temp only). Fails closed with exit 2
- *     (NO_OS_SANDBOX) when srt is absent or unprovisioned unless explicit
- *     --os-sandbox none (which prints a stderr warning). Declarative call
- *     (--where, --index, --full) runs zero JS eval.
- *   - Real delta-RSS + Buffer.alloc guards and full process-tree kill
- *     (taskkill /T /F on Windows, -pid on POSIX).
+ *     credential dirs on Linux/macOS, allowWrite scratch temp only). Fails
+ *     closed with exit 2 (NO_OS_SANDBOX) when srt is absent or unprovisioned
+ *     unless explicit --os-sandbox none (which prints a stderr warning).
+ *     Before any caller code runs, the sandboxed worker checks that it cannot
+ *     list the real home folder or the project root and exits 2
+ *     (SANDBOX_HOME_READABLE / SANDBOX_ROOT_READABLE) when it can; on Windows
+ *     that happens while srt's profile read grant is in place. Declarative
+ *     call (--where, --index, --full) runs zero JS eval.
+ *   - Delta-RSS + Buffer.alloc guards on the worker process (under srt a
+ *     child process the code starts is not counted) and, on timeout, a kill
+ *     of the worker's process tree on Windows (taskkill /T /F) or process
+ *     group on POSIX (-pid; a detached child is outside that group).
+ *   - The worker starts with API keys stripped from its own environment.
+ *     With --os-sandbox none the code runs in a worker thread, in an empty
+ *     folder of its own, under Node's permission model: no file read or
+ *     write, no child process, no further thread, no native add-on. The
+ *     network and signals to other processes stay open, and Node does not
+ *     offer the model as a guarantee against malicious code. See
+ *     NO_ISOLATION_LIMITS.
  *   - Privacy tokeniser: gitleaks-attributed (MIT) secret shapes + Unicode /
  *     Arabic emails, Luhn credit cards (before phone), IBANs, JWTs, SSNs,
  *     phones, plus post-scrub raw and base64-decoded leak verification.
@@ -729,26 +742,370 @@ function readJsonSafe(filePath) {
   }
 }
 
-export function loadServerConfigs(root, explicitConfigPath = null) {
+// A deny file is only as good as the keys the bridge reads from it. A key it
+// does not know (a misspelt "denyTools", an "authpolicy", a deny list placed
+// outside authPolicy) used to be skipped without a word, so the rule the
+// author meant was never applied. Unknown keys are refused: fail closed.
+export const CONFIG_TOP_KEYS = Object.freeze(["mcpServers", "authPolicy"]);
+export const AUTH_POLICY_KEYS = Object.freeze([
+  "denyTools",
+  "allowedTools",
+  "privilegedTools",
+  "callerRole",
+  "allowedRoles",
+  "reason",
+]);
+
+function editDistance(a, b) {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length];
+}
+
+function nearestKey(key, known) {
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const k = norm(key);
+  let best = null;
+  let bestDist = 4;
+  for (const cand of known) {
+    const d = editDistance(k, norm(cand));
+    if (d < bestDist) {
+      best = cand;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+function quoteKey(key) {
+  // The key comes from a file the caller wrote: print it in one line, ASCII only.
+  return "'" + JSON.stringify(String(key)).slice(1, -1).replace(/[^\x20-\x7e]/g, "?").slice(0, 80) + "'";
+}
+
+function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+// A rule with a value of the wrong type is as dead as a misspelt key:
+// "denyTools": "demo/drop_db" (a string where a list belongs) used to load and
+// deny nothing, and a string "allowedTools" was read as "no allow-list".
+export const AUTH_POLICY_LIST_KEYS = Object.freeze({
+  denyTools: "tool names",
+  allowedTools: "tool names",
+  privilegedTools: "tool names",
+  allowedRoles: "role names",
+});
+export const AUTH_POLICY_STRING_KEYS = Object.freeze(["callerRole", "reason"]);
+
+function jsonTypeName(v) {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "a list";
+  if (typeof v === "object") return "an object";
+  if (typeof v === "string") return v.trim() === "" ? "an empty string" : "a string";
+  return `a ${typeof v}`;
+}
+
+function policyValueProblem(key, value) {
+  if (key in AUTH_POLICY_LIST_KEYS) {
+    const what = AUTH_POLICY_LIST_KEYS[key];
+    const example = what === "role names" ? '["admin"]' : '["server/tool"]';
+    if (!Array.isArray(value)) {
+      return `"${key}" must be a list of ${what}, such as ${example}, but it is ${jsonTypeName(value)}`;
+    }
+    for (let i = 0; i < value.length; i++) {
+      if (typeof value[i] !== "string" || value[i].trim() === "") {
+        return `"${key}" must be a list of ${what}, but entry ${i + 1} is ${jsonTypeName(value[i])}`;
+      }
+    }
+    return null;
+  }
+  if (AUTH_POLICY_STRING_KEYS.includes(key) && typeof value !== "string") {
+    return `"${key}" must be a string, but it is ${jsonTypeName(value)}`;
+  }
+  return null;
+}
+
+// A server entry of the wrong shape used to load: "args": "a b" was dropped
+// without a word, a misspelt "comand" left an entry the bridge could not call,
+// and "mcpServers": [...] was merged index by index. Each entry is checked
+// when the file is read. A value is never printed: it can hold a token.
+export const SERVER_ENTRY_KEYS = Object.freeze([
+  "type",
+  "url",
+  "serverUrl",
+  "headers",
+  "command",
+  "args",
+  "env",
+  "fixturePath",
+  "statePath",
+]);
+export const SERVER_ENTRY_TYPES = Object.freeze(["mock", "http", "sse", "streamable-http", "stdio"]);
+const SERVER_URL_KEYS = ["url", "serverUrl"];
+const SERVER_STRING_KEYS = ["command", "fixturePath", "statePath"];
+const SERVER_STRING_MAP_KEYS = ["env", "headers"];
+
+function isHttpUrl(value) {
+  try {
+    const u = new URL(value);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// strict: the file is the bridge's own (servers/.servers.json, --config), so a
+// key or type it does not know is refused. Not strict: the file belongs to
+// another program (a home config), so only the JSON type of each key the
+// bridge reads is checked.
+export function serverEntryProblems(name, entry, { strict = true } = {}) {
+  const who = `server ${quoteKey(name)}`;
+  if (!isPlainObject(entry)) {
+    return [`${who} must be a JSON object, but it is ${jsonTypeName(entry)}`];
+  }
+  const problems = [];
+  const has = (key) => Object.prototype.hasOwnProperty.call(entry, key);
+  if (strict) {
+    for (const key of Object.keys(entry)) {
+      if (SERVER_ENTRY_KEYS.includes(key)) continue;
+      const hint = nearestKey(key, SERVER_ENTRY_KEYS);
+      problems.push(`${who}: unknown key ${quoteKey(key)}${hint ? ` (did you mean '${hint}'?)` : ""}`);
+    }
+  }
+  let typeOk = true;
+  if (has("type")) {
+    if (typeof entry.type !== "string") {
+      typeOk = false;
+      problems.push(`${who}: "type" must be a string, but it is ${jsonTypeName(entry.type)}`);
+    } else if (strict && !SERVER_ENTRY_TYPES.includes(entry.type)) {
+      typeOk = false;
+      problems.push(`${who}: "type" is ${quoteKey(entry.type)}, which the bridge does not know (known: ${SERVER_ENTRY_TYPES.join(", ")})`);
+    }
+  }
+  for (const key of SERVER_URL_KEYS) {
+    if (!has(key)) continue;
+    if (typeof entry[key] !== "string" || (strict && entry[key].trim() === "")) {
+      problems.push(`${who}: "${key}" must be an http or https address, but it is ${jsonTypeName(entry[key])}`);
+    } else if (strict && !isHttpUrl(entry[key])) {
+      problems.push(`${who}: "${key}" must be an http or https address`);
+    }
+  }
+  for (const key of SERVER_STRING_KEYS) {
+    if (has(key) && (typeof entry[key] !== "string" || (strict && entry[key].trim() === ""))) {
+      problems.push(`${who}: "${key}" must be a string, but it is ${jsonTypeName(entry[key])}`);
+    }
+  }
+  if (has("args")) {
+    if (!Array.isArray(entry.args)) {
+      problems.push(`${who}: "args" must be a list of strings, such as ["server.js"], but it is ${jsonTypeName(entry.args)}`);
+    } else {
+      const bad = entry.args.findIndex((a) => typeof a !== "string");
+      if (bad !== -1) {
+        problems.push(`${who}: "args" must be a list of strings, but entry ${bad + 1} is ${jsonTypeName(entry.args[bad])}`);
+      }
+    }
+  }
+  for (const key of SERVER_STRING_MAP_KEYS) {
+    if (!has(key)) continue;
+    if (!isPlainObject(entry[key])) {
+      problems.push(`${who}: "${key}" must be a JSON object of string values, but it is ${jsonTypeName(entry[key])}`);
+      continue;
+    }
+    for (const [k, v] of Object.entries(entry[key])) {
+      if (typeof v !== "string") {
+        problems.push(`${who}: "${key}" value for ${quoteKey(k)} must be a string, but it is ${jsonTypeName(v)}`);
+        break;
+      }
+    }
+  }
+  if (strict && typeOk) {
+    const type = has("type") ? entry.type : null;
+    const hasUrl = has("url") || has("serverUrl");
+    if (type === "mock") {
+      if (!has("fixturePath")) problems.push(`${who}: type "mock" needs "fixturePath"`);
+    } else if (type === "stdio") {
+      if (!has("command")) problems.push(`${who}: type "stdio" needs "command"`);
+    } else if (type !== null) {
+      if (!hasUrl) problems.push(`${who}: type "${type}" needs "url" or "serverUrl"`);
+    } else if (!hasUrl && !has("command")) {
+      problems.push(`${who}: no transport; give "url" or "serverUrl", or "command", or type "mock" with "fixturePath"`);
+    }
+  }
+  return problems;
+}
+
+export function validateConfigKeys(cfg, label) {
+  if (!isPlainObject(cfg)) {
+    throw new BridgeError("INVALID_CONFIG", `${label} must hold one JSON object; refusing to run without its rules`);
+  }
+  const problems = [];
+  for (const key of Object.keys(cfg)) {
+    if (CONFIG_TOP_KEYS.includes(key)) continue;
+    if (AUTH_POLICY_KEYS.includes(key)) {
+      problems.push(`${quoteKey(key)} is a policy key and is only read inside "authPolicy"`);
+      continue;
+    }
+    const hint = nearestKey(key, CONFIG_TOP_KEYS);
+    problems.push(`unknown key ${quoteKey(key)}${hint ? ` (did you mean '${hint}'?)` : ""}`);
+  }
+  if ("authPolicy" in cfg) {
+    if (!isPlainObject(cfg.authPolicy)) {
+      problems.push('"authPolicy" must be a JSON object');
+    } else {
+      for (const key of Object.keys(cfg.authPolicy)) {
+        if (AUTH_POLICY_KEYS.includes(key)) {
+          const typeProblem = policyValueProblem(key, cfg.authPolicy[key]);
+          if (typeProblem) problems.push(typeProblem);
+          continue;
+        }
+        const hint = nearestKey(key, AUTH_POLICY_KEYS);
+        problems.push(`unknown authPolicy key ${quoteKey(key)}${hint ? ` (did you mean '${hint}'?)` : ""}`);
+      }
+    }
+  }
+  let serverProblem = false;
+  if ("mcpServers" in cfg) {
+    if (!isPlainObject(cfg.mcpServers)) {
+      serverProblem = true;
+      problems.push(`"mcpServers" must be a JSON object of named servers, but it is ${jsonTypeName(cfg.mcpServers)}`);
+    } else {
+      for (const [name, entry] of Object.entries(cfg.mcpServers)) {
+        const found = serverEntryProblems(name, entry, { strict: true });
+        if (found.length > 0) serverProblem = true;
+        problems.push(...found);
+      }
+    }
+  }
+  if (problems.length > 0) {
+    throw new BridgeError(
+      "INVALID_CONFIG",
+      `${label}: ${problems.join("; ")}. A key the bridge does not know, or a value of the wrong type, would be ignored, so the file is refused. ` +
+        `Known keys: ${CONFIG_TOP_KEYS.join(", ")}; inside authPolicy: ${AUTH_POLICY_KEYS.join(", ")}` +
+        (serverProblem ? `; inside a server entry: ${SERVER_ENTRY_KEYS.join(", ")}` : "")
+    );
+  }
+}
+
+// Reads a config file that must be JSON when it is there. Absent is fine
+// (null); present but unreadable or not JSON is refused. `lost` says what the
+// bridge would run without, `fix` what the reader can do about it.
+function readConfigJsonStrict(file, label, { lost, fix, emptyIsAbsent = false }) {
+  if (!fs.existsSync(file)) return null;
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    throw new BridgeError(
+      "INVALID_CONFIG",
+      `${label} exists but cannot be read (${(err && err.code) || "read error"}); refusing to run without ${lost}`
+    );
+  }
+  if (emptyIsAbsent && text.trim() === "") return null;
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    const why =
+      text.trim() === ""
+        ? "the file is empty"
+        : text.charCodeAt(0) === 0xfeff
+          ? "it starts with a byte-order mark; save it as UTF-8 without BOM"
+          : "check for a trailing comma, a comment or a missing quote";
+    // The parser's own message can quote the file, which may hold tokens: it is not printed.
+    throw new BridgeError(
+      "INVALID_CONFIG",
+      `${label} is not valid JSON (${why}); refusing to run without ${lost}. ${fix}`
+    );
+  }
+}
+
+// servers/.servers.json is the policy floor. A file that is there but cannot
+// be read as JSON used to count as absent, so its deny rules vanished without
+// a word. Absent stays fine (null); present but unreadable is refused.
+function readRepoPolicyFile(root) {
+  const label = "servers/.servers.json";
+  const read = readConfigJsonStrict(repoPolicyPath(root), label, {
+    lost: "its rules",
+    fix: "Fix the file, or delete it if you mean to have no policy, then run pin again",
+  });
+  if (!read) return null;
+  // null, false or 0 are valid JSON but no policy: refused here, never read as "absent".
+  validateConfigKeys(read.value, label);
+  return read.value;
+}
+
+// The two home configs belong to other programs (Claude Code, Antigravity).
+// They were read with readJsonSafe, so a file with one trailing comma counted
+// as absent and its servers vanished without a word. They are now refused
+// when they are there but cannot be read, are not JSON, are not one JSON
+// object, hold an "mcpServers" that is not an object, or hold a server entry
+// whose "type", "url", "serverUrl", "command", "args", "env", "headers",
+// "fixturePath" or "statePath" has the wrong JSON type.
+// Three things stay lenient, on purpose:
+//   - keys the bridge does not read (other top-level keys, other keys in a
+//     server entry, a "type" it does not know): the other program owns the
+//     file and adds keys of its own, and the bridge reads no rule from them;
+//   - a home file that is empty or only whitespace counts as "no servers":
+//     it holds no server and no rule, so nothing is lost;
+//   - the bridge takes no authPolicy from a home file, so no deny rule can
+//     be lost there. Rules live in servers/.servers.json and --config only.
+export const HOME_CONFIG_FILES = Object.freeze([
+  { label: "~/.claude.json", parts: [".claude.json"], source: "claude" },
+  { label: "~/.gemini/antigravity/mcp_config.json", parts: [".gemini", "antigravity", "mcp_config.json"], source: "antigravity" },
+]);
+
+export function loadHomeServers(home = os.homedir()) {
   const merged = {};
+  for (const { label, parts, source } of HOME_CONFIG_FILES) {
+    const read = readConfigJsonStrict(path.join(home, ...parts), label, {
+      lost: "the servers it defines",
+      fix: "Fix the file, or move it aside if you do not use its servers here",
+      emptyIsAbsent: true,
+    });
+    if (!read) continue;
+    const cfg = read.value;
+    if (!isPlainObject(cfg)) {
+      throw new BridgeError(
+        "INVALID_CONFIG",
+        `${label} must hold one JSON object, but it holds ${jsonTypeName(cfg)}; refusing to run without the servers it defines`
+      );
+    }
+    if (!("mcpServers" in cfg) || cfg.mcpServers === null) continue;
+    const problems = [];
+    if (!isPlainObject(cfg.mcpServers)) {
+      problems.push(`"mcpServers" must be a JSON object of named servers, but it is ${jsonTypeName(cfg.mcpServers)}`);
+    } else {
+      for (const [name, entry] of Object.entries(cfg.mcpServers)) {
+        problems.push(...serverEntryProblems(name, entry, { strict: false }));
+      }
+    }
+    if (problems.length > 0) {
+      throw new BridgeError(
+        "INVALID_CONFIG",
+        `${label}: ${problems.join("; ")}. A server entry of the wrong shape cannot be called, so the file is refused. ` +
+          `Keys the bridge reads in a server entry: ${SERVER_ENTRY_KEYS.join(", ")}`
+      );
+    }
+    for (const [name, entry] of Object.entries(cfg.mcpServers)) {
+      merged[name] = { ...entry, _source: source };
+    }
+  }
+  return merged;
+}
+
+export function loadServerConfigs(root, explicitConfigPath = null) {
+  const merged = loadHomeServers();
   let policy = null;
 
-  const home = os.homedir();
-  const claudeCfg = readJsonSafe(path.join(home, ".claude.json"));
-  if (claudeCfg && claudeCfg.mcpServers) {
-    for (const [k, v] of Object.entries(claudeCfg.mcpServers)) {
-      merged[k] = { ...v, _source: "claude" };
-    }
-  }
-  const agyCfg = readJsonSafe(path.join(home, ".gemini", "antigravity", "mcp_config.json"));
-  if (agyCfg && agyCfg.mcpServers) {
-    for (const [k, v] of Object.entries(agyCfg.mcpServers)) {
-      merged[k] = { ...v, _source: "antigravity" };
-    }
-  }
-
   // Repo-local servers/.servers.json (authoritative policy floor)
-  const localCfg = readJsonSafe(repoPolicyPath(root));
+  const localCfg = readRepoPolicyFile(root);
   if (localCfg) {
     if (localCfg.mcpServers) Object.assign(merged, localCfg.mcpServers);
     if (localCfg.authPolicy) policy = localCfg.authPolicy;
@@ -763,6 +1120,7 @@ export function loadServerConfigs(root, explicitConfigPath = null) {
     if (!exp) {
       throw new BridgeError("INVALID_CONFIG", `cannot parse config JSON: ${toPosix(abs)}`);
     }
+    validateConfigKeys(exp, `config file ${toPosix(abs)}`);
     if (exp.mcpServers) {
       const repoNames = new Set(Object.keys((localCfg && localCfg.mcpServers) || {}));
       for (const [name, def] of Object.entries(exp.mcpServers)) {
@@ -1163,11 +1521,14 @@ export function extractRowsFromMcpResult(result) {
             };
           });
       }
-      const lines = joined
+      // Split the untrimmed text so `line` is the 1-based line number in the
+      // original text; blank lines are left out; leading indentation is kept.
+      const lines = texts
+        .join("\n")
         .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      return lines.map((line, idx) => ({ index: idx + 1, text: line }));
+        .map((l, i) => ({ line: i + 1, text: l.trimEnd() }))
+        .filter((l) => l.text.trim() !== "");
+      return lines.map((l, idx) => ({ index: idx + 1, line: l.line, text: l.text }));
     }
   }
   if (result && typeof result === "object") return [result];
@@ -1209,6 +1570,21 @@ function applyDeclarativeSelection(rows, { where, index, fullMode, limit }) {
 // ---------------------------------------------------------------------------
 // OS Sandbox via anthropics/sandbox-runtime (srt, Apache-2.0) + RSS & tree caps
 // ---------------------------------------------------------------------------
+
+// What --os-sandbox none leaves open. Each point is proven by a test in
+// scripts/tests/codemode.test.mjs (57 to 59); keep the two in step.
+export const NO_ISOLATION_LIMITS =
+  "no OS sandbox. The code runs in a worker thread under Node's permission model, with no API keys in its environment: " +
+  "it cannot read or write files, start a child process, start a worker thread or load a native add-on. " +
+  "Not blocked: the network and signals to your other processes. " +
+  "Node describes this model as a seat belt for trusted code, not a guarantee against malicious code, so use srt for code you do not trust";
+
+// What the timeout kill reaches. POSIX kills the worker's process group, so a
+// child that left the group (detached) is not reached unless an OS sandbox ends it.
+export const TIMEOUT_KILL_NOTE =
+  process.platform === "win32"
+    ? "the worker's process tree was killed with taskkill /T /F"
+    : "the worker's process group was killed; a detached process it started is not in that group";
 
 function buildKeylessEnv() {
   const safe = {};
@@ -1273,10 +1649,96 @@ export function resolveSrt(mode = "auto") {
   );
 }
 
+/**
+ * Isolation targets the sandboxed worker checks BEFORE it runs any caller code.
+ *
+ * The bridge promises that sandboxed code cannot list the real user's home
+ * folder or the project root. On Linux and macOS srt's denyRead list makes
+ * both look empty. On Windows the bridge passes no deny list, and srt's
+ * profile read grant (applied by `srt windows-install` unless
+ * `--skip-profile-grant` is given) makes the real profile folder listable to
+ * the sandbox account. The worker therefore tries to list each target itself
+ * and refuses to run caller code when it sees anything other than the entries
+ * that lead to a path the bridge allowed on purpose (the scratch folder, the
+ * Node folder, the srt package). Entry names are counted, never reported.
+ */
+export function isolationTargets({ home, root, allowRead = [], platform = process.platform }) {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const fold = platform === "win32";
+  const expectedUnder = (dir) => {
+    const names = new Set();
+    for (const allowed of allowRead) {
+      const rel = p.relative(dir, allowed);
+      if (!rel || rel.startsWith("..") || p.isAbsolute(rel)) continue;
+      const first = rel.split(p.sep)[0];
+      names.add(fold ? first.toLowerCase() : first);
+    }
+    return [...names];
+  };
+  const targets = [];
+  if (home) {
+    targets.push({
+      code: "SANDBOX_HOME_READABLE",
+      path: home,
+      fold,
+      expected: expectedUnder(home),
+      dirs: [".ssh", ".aws", ".gnupg"].map((d) => p.join(home, d)),
+      files: [".npmrc", ".gitconfig", ".git-credentials", ".netrc"].map((f) => p.join(home, f)),
+      message:
+        "the sandbox can read the real home folder ({n} entries or credential files visible to sandboxed code); refusing to run the code. " +
+        (fold
+          ? "On Windows this is srt's profile read grant: remove it with 'srt-win profile forget' (srt-win.exe ships inside the sandbox-runtime package under vendor/srt-win/), or install with 'srt windows-install --skip-profile-grant', then run again."
+          : "Check the sandbox-runtime install (Linux needs bubblewrap and socat) and run again."),
+    });
+  }
+  if (root) {
+    targets.push({
+      code: "SANDBOX_ROOT_READABLE",
+      path: root,
+      fold,
+      expected: expectedUnder(root),
+      dirs: [p.join(root, "servers")],
+      files: [p.join(root, "servers", ".pins.json"), p.join(root, "servers", ".servers.json")],
+      message:
+        "the sandbox can read the project root ({n} entries or files visible to sandboxed code); refusing to run the code. " +
+        (fold
+          ? "Keep the project where the sandbox account cannot read it (inside your user profile once srt's profile read grant is removed), then run again."
+          : "Check the sandbox-runtime install (Linux needs bubblewrap and socat) and run again."),
+    });
+  }
+  return targets;
+}
+
+function realOrSame(p) {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
+export function sandboxScratchBase() {
+  if (process.platform !== "win32") return os.tmpdir();
+  const explicit = process.env.CODEMODE_TMPDIR;
+  if (explicit) {
+    fs.mkdirSync(explicit, { recursive: true });
+    return explicit;
+  }
+  // On Windows without a profile read grant, %TEMP% lives inside the user's
+  // profile (AppData\Local\Temp) and is unreadable to srt-sandbox; use a
+  // non-profile scratch folder under ProgramData\srt\tmp instead.
+  const pd = path.join(process.env.ProgramData || "C:\\ProgramData", "srt", "tmp");
+  try {
+    fs.mkdirSync(pd, { recursive: true });
+    return pd;
+  } catch {
+    return os.tmpdir();
+  }
+}
+
 function srtLaunch(srtPath, root, memoryMb, bootstrapSource, runPayload) {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-sbx-"));
+  const work = fs.mkdtempSync(path.join(sandboxScratchBase(), "codemode-sbx-"));
   const bootFile = path.join(work, "boot.cjs");
-  fs.writeFileSync(bootFile, bootstrapSource, "utf8");
   if (runPayload !== undefined) {
     fs.writeFileSync(path.join(work, "input.json"), JSON.stringify(runPayload), "utf8");
   }
@@ -1297,12 +1759,27 @@ function srtLaunch(srtPath, root, memoryMb, bootstrapSource, runPayload) {
   }
 
   const home = os.homedir();
-  // On Windows, srt-sandbox is a separate restricted user account (write-restricted
-  // token) that already receives EPERM on the repo root, user profile secrets, and
-  // %TEMP% by default. Passing denyRead on Windows causes srt-win acl stamp to
-  // propagate inheriting ACEs across parent directories (C:\Users, %TEMP%), stalling
-  // past the timeout. On Linux/macOS (bubblewrap/sandbox-exec), the sandbox shares
-  // the caller's UID and requires explicit denyRead/denyWrite rules.
+  // Isolation check: the worker lists the real home folder and the project root
+  // before it runs caller code and refuses to continue if either is readable.
+  const targets = isolationTargets({
+    home: realOrSame(home),
+    root: realOrSame(root),
+    allowRead: allowRead.map(realOrSame),
+  });
+  fs.writeFileSync(
+    bootFile,
+    bootstrapSource.replace("__ISOLATION_TARGETS__", () => JSON.stringify(targets)),
+    "utf8"
+  );
+  // On Windows, srt-sandbox is a separate restricted user account. Passing denyRead
+  // on Windows causes srt-win acl stamp to propagate inheriting ACEs across parent
+  // directories (C:\Users, %TEMP%), stalling past the timeout, so no deny list is
+  // passed there. That account does NOT get EPERM on the real profile by default:
+  // srt's profile read grant makes the profile folder listable (measured on a
+  // Windows 11 laptop on 11 Dec 2026: 241 entries of the real home were listed from
+  // inside the sandbox). The isolation check above is what stops caller code in
+  // that state. On Linux/macOS (bubblewrap/sandbox-exec), the sandbox shares the
+  // caller's UID and requires explicit denyRead/denyWrite rules.
   const settings = {
     network: { allowedDomains: [], deniedDomains: isWin ? [] : ["*"] },
     filesystem: {
@@ -1354,6 +1831,91 @@ function srtLaunch(srtPath, root, memoryMb, bootstrapSource, runPayload) {
   };
 }
 
+// --os-sandbox none used to start the worker as a plain Node process: the code
+// could read any file, start child processes and start threads. It now runs
+// under Node's permission model. Two processes' worth of care are needed:
+//   - The memory watchdog must sit on another thread than the code, or a
+//     synchronous loop starves it. A process that may start threads
+//     (--allow-worker) can also start one with its own, empty flags, and
+//     that thread is outside the permission model (seen on Node 22 and 24).
+//   - So the process started here is a small supervisor that holds
+//     --allow-worker and runs no caller code. It starts the worker source in
+//     one thread whose own flags are the permission flag alone: no file
+//     access, no child process, no further thread. The supervisor passes
+//     stdin and stdout through and watches the memory.
+// Not blocked by Node's permission model: the network, and signals to other
+// processes. Node documents the model as a seat belt for trusted code.
+export function pickPermissionFlag(allowedFlags = process.allowedNodeEnvironmentFlags) {
+  if (!allowedFlags.has("--allow-worker")) return null;
+  if (allowedFlags.has("--permission")) return "--permission";
+  if (allowedFlags.has("--experimental-permission")) return "--experimental-permission";
+  return null;
+}
+
+const NO_SANDBOX_SUPERVISOR = [
+  '"use strict";',
+  'const { Worker } = require("node:worker_threads");',
+  'const fs = require("node:fs");',
+  'const MAX_RSS_BYTES = __MAX_RSS_BYTES__;',
+  'const capError = (message) => JSON.stringify({ type: "error", code: "MEMORY_CAP_EXCEEDED", message }) + "\\n";',
+  'const capMb = Math.floor(MAX_RSS_BYTES / 1048576);',
+  'let exitCode = null;',
+  'let watchdog = null;',
+  'const worker = new Worker(__WORKER_SOURCE__, {',
+  '  eval: true,',
+  '  execArgv: [__PERMISSION_FLAG__],',
+  '  stdin: true,',
+  '  resourceLimits: { maxOldGenerationSizeMb: capMb },',
+  '});',
+  '// The worker cannot run caller code before it is handed stdin, so the base',
+  '// is measured first: what the two threads use before any caller code.',
+  'worker.once("online", () => {',
+  '  const base = process.memoryUsage().rss;',
+  '  watchdog = setInterval(() => {',
+  '    if (process.memoryUsage().rss - base > MAX_RSS_BYTES) {',
+  '      try { fs.writeSync(1, capError("MEMORY_CAP_EXCEEDED: sandbox RSS exceeded " + capMb + " MB cap")); } catch {}',
+  '      process.kill(process.pid, "SIGKILL");',
+  '    }',
+  '  }, 20);',
+  '  process.stdin.pipe(worker.stdin);',
+  '});',
+  'worker.on("error", (err) => {',
+  '  if (err && err.code === "ERR_WORKER_OUT_OF_MEMORY") {',
+  '    process.stdout.write(capError("MEMORY_CAP_EXCEEDED: sandbox heap exceeded " + capMb + " MB cap"));',
+  '    exitCode = 2;',
+  '  } else {',
+  '    process.stderr.write(String((err && err.stack) || err) + "\\n");',
+  '    exitCode = 1;',
+  '  }',
+  '});',
+  'worker.on("exit", (code) => {',
+  '  if (watchdog) clearInterval(watchdog);',
+  '  try { process.stdin.unpipe(worker.stdin); process.stdin.pause(); process.stdin.unref(); } catch {}',
+  '  // No process.exit(): let stdout drain, then end with the worker\'s code.',
+  '  process.exitCode = exitCode === null ? code : exitCode;',
+  '});',
+].join("\n");
+
+export function noSandboxLaunch({ memoryMb, workerSource, allowedFlags = process.allowedNodeEnvironmentFlags }) {
+  const flag = pickPermissionFlag(allowedFlags);
+  if (!flag) {
+    throw new BridgeError(
+      "NO_PERMISSION_MODEL",
+      `this Node (${process.version}) has no permission model (--permission with --allow-worker), so --os-sandbox none would run the code with no limits at all; use Node 22 or later, or srt`
+    );
+  }
+  const supervisor = NO_SANDBOX_SUPERVISOR.replace("__MAX_RSS_BYTES__", String(Math.floor(memoryMb) * 1024 * 1024))
+    .replace("__PERMISSION_FLAG__", () => JSON.stringify(flag))
+    .replace("__WORKER_SOURCE__", () => JSON.stringify(workerSource));
+  return {
+    cmd: process.execPath,
+    // --no-warnings: Node warns on every start that --allow-worker needs care;
+    // the comment above says how it is used here.
+    args: [`--max-old-space-size=${Math.floor(memoryMb)}`, flag, "--allow-worker", "--no-warnings", "-e", supervisor],
+    work: null,
+  };
+}
+
 export function runInKeylessSandbox({
   code,
   inputData,
@@ -1370,6 +1932,27 @@ export function runInKeylessSandbox({
     'const readline = require("node:readline");',
     'const _fs = require("node:fs");',
     'const _path = require("node:path");',
+    '',
+    '// Isolation check, before any caller code: refuse to run when the sandbox',
+    '// can list the real home folder or the project root. Names are counted only.',
+    'for (const _t of __ISOLATION_TARGETS__) {',
+    '  let _seen = 0;',
+    '  try {',
+    '    for (const _name of _fs.readdirSync(_t.path)) {',
+    '      if (!_t.expected.includes(_t.fold ? _name.toLowerCase() : _name)) _seen += 1;',
+    '    }',
+    '  } catch {}',
+    '  for (const _d of _t.dirs) {',
+    '    try { if (_fs.readdirSync(_d).length > 0) _seen += 1; } catch {}',
+    '  }',
+    '  for (const _f of _t.files) {',
+    '    try { _fs.closeSync(_fs.openSync(_f, "r")); _seen += 1; } catch {}',
+    '  }',
+    '  if (_seen > 0) {',
+    '    try { _fs.writeSync(1, JSON.stringify({ type: "error", code: _t.code, message: _t.message.replace("{n}", String(_seen)) }) + "\\n"); } catch {}',
+    '    process.exit(2);',
+    '  }',
+    '}',
     '',
     '// Enforce real delta-RSS cap (covers V8 heap + native Buffers / ArrayBuffers)',
     'const MAX_RSS_BYTES = __MAX_RSS_BYTES__;',
@@ -1416,7 +1999,9 @@ export function runInKeylessSandbox({
     'let nextId = 1;',
     'const pending = new Map();',
     'const _inputFile = typeof __dirname === "string" ? _path.join(__dirname, "input.json") : null;',
-    'const _useFileIpc = Boolean(_inputFile && _fs.existsSync(_inputFile));',
+    'let _useFileIpc = false;',
+    '// Under Node\'s permission model (--os-sandbox none) a file check is denied: no file IPC there.',
+    'try { _useFileIpc = Boolean(_inputFile && _fs.existsSync(_inputFile)); } catch {}',
     '',
     'if (!_useFileIpc) {',
     '  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
@@ -1493,13 +2078,12 @@ export function runInKeylessSandbox({
     '      "return (async () => {\\n" + code + "\\n})();"',
     '    );',
     '    const result = await asyncFn(inputData, callMCP, pollUntil, Object.keys(process.env));',
-    '    process.stdout.write(JSON.stringify({ type: "done", result }) + "\\n");',
-    '    process.exit(0);',
+    '    process.stdout.write(JSON.stringify({ type: "done", result }) + "\\n", () => process.exit(0));',
+    '    return;',
     '  } catch (err) {',
     '    const msg = err && err.message ? err.message : String(err);',
     '    const codeTag = msg.includes("MEMORY_CAP_EXCEEDED") ? "MEMORY_CAP_EXCEEDED" : "SANDBOX_SCRIPT_ERROR";',
-    '    process.stdout.write(JSON.stringify({ type: "error", code: codeTag, message: msg }) + "\\n");',
-    '    process.exit(1);',
+    '    process.stdout.write(JSON.stringify({ type: "error", code: codeTag, message: msg }) + "\\n", () => process.exit(1));',
     '  }',
     '}',
     '',
@@ -1510,13 +2094,16 @@ export function runInKeylessSandbox({
   ].join("\n");
   const workerSource = workerBootstrap.replace("__MAX_RSS_BYTES__", String(memBytes));
 
+  // Under srt the launcher fills in the isolation targets. With --os-sandbox none
+  // (the one explicit, warned opt-out) there is no OS isolation to check: the
+  // worker source runs in a thread under Node's permission model instead.
   const launch = srtPath
     ? srtLaunch(srtPath, root, memoryMb, workerSource, { code, inputData })
-    : {
-        cmd: process.execPath,
-        args: [`--max-old-space-size=${Math.floor(memoryMb)}`, "-e", workerSource],
-        work: null,
-      };
+    : noSandboxLaunch({ memoryMb, workerSource: workerSource.replace("__ISOLATION_TARGETS__", "[]") });
+  // Node lets a worker thread read its working folder even under the
+  // permission model (seen on Node 22 and 24). Without srt the worker
+  // therefore gets a fresh, empty folder of its own, never the caller's.
+  const scratch = srtPath ? null : fs.mkdtempSync(path.join(os.tmpdir(), "codemode-none-"));
 
   const sendMcpResponse = (child, payload) => {
     if (launch.work) {
@@ -1532,7 +2119,7 @@ export function runInKeylessSandbox({
   return new Promise((resolve, reject) => {
     const child = spawn(launch.cmd, launch.args, {
       stdio: [launch.work ? "ignore" : "pipe", "pipe", "pipe"],
-      cwd: launch.work || undefined,
+      cwd: launch.work || scratch || undefined,
       detached: process.platform !== "win32",
       env: srtPath ? buildSrtHostEnv() : buildKeylessEnv(),
     });
@@ -1542,9 +2129,10 @@ export function runInKeylessSandbox({
     let settled = false;
 
     const cleanup = () => {
-      if (launch.work) {
+      for (const dir of [launch.work, scratch]) {
+        if (!dir) continue;
         try {
-          fs.rmSync(launch.work, { recursive: true, force: true });
+          fs.rmSync(dir, { recursive: true, force: true });
         } catch {
           // ignore
         }
@@ -1562,7 +2150,7 @@ export function runInKeylessSandbox({
     };
 
     const timer = setTimeout(() => {
-      finish(new BridgeError("SANDBOX_TIMEOUT", `sandbox exceeded time cap of ${timeoutMs}ms (process tree terminated)`));
+      finish(new BridgeError("SANDBOX_TIMEOUT", `sandbox exceeded time cap of ${timeoutMs}ms (${TIMEOUT_KILL_NOTE})`));
     }, timeoutMs);
 
     child.on("error", (err) => {
@@ -1690,6 +2278,9 @@ export function writeSafeToolFile(serversDir, serverName, toolObj) {
 }
 
 export async function generateCatalogue(root, { includeLive = [], configPath = null, timeoutMs = 15000 } = {}) {
+  // Read and check servers/.servers.json and --config before anything is
+  // written, with or without --include-live: a bad file stops generate too.
+  const { servers } = loadServerConfigs(root, configPath);
   const serversDir = path.join(root, "servers");
   fs.mkdirSync(serversDir, { recursive: true });
   const written = [];
@@ -1702,8 +2293,15 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
       const jsonFiles = fs.readdirSync(sDir).filter((f) => f.endsWith(".json")).sort();
       if (jsonFiles.length === 0) continue;
       for (const jf of jsonFiles) {
+        // A tool file here is a cache another program wrote, not a config:
+        // one broken file is skipped, with a warning that names it, and the
+        // rest are still written. Its content is not printed.
         const parsed = readJsonSafe(path.join(sDir, jf));
-        if (!parsed || !parsed.name) continue;
+        if (parsed === null) {
+          process.stderr.write(`WARNING: skipped ~/.gemini/antigravity/mcp/${`${ent.name}/${jf}`.replace(/[^\x20-\x7e]/g, "?")}: not valid JSON\n`);
+          continue;
+        }
+        if (!parsed.name) continue;
         if (!isSafeName(parsed.name) || !isSafeName(ent.name)) {
           process.stderr.write(`UNSAFE_NAME: skipped tool '${ent.name}/${parsed.name}'\n`);
           continue;
@@ -1715,7 +2313,6 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
   }
 
   if (includeLive.length > 0) {
-    const { servers } = loadServerConfigs(root, configPath);
     for (const serverName of includeLive) {
       if (!isSafeName(serverName)) {
         throw new BridgeError("UNSAFE_NAME", `refusing unsafe server name '${serverName}'`);
@@ -1980,7 +2577,7 @@ export async function runCli(argv) {
         },
       });
       if (!usedSrt) {
-        process.stderr.write("WARNING: call --filter ran with --os-sandbox none: no filesystem, network or process isolation\n");
+        process.stderr.write(`WARNING: call --filter ran with --os-sandbox none: ${NO_ISOLATION_LIMITS}\n`);
       }
     } else {
       const sel = applyDeclarativeSelection(rows, { where: whereExpr, index: indexVal, fullMode, limit });
@@ -2056,7 +2653,7 @@ export async function runCli(argv) {
     });
 
     if (!srtPath) {
-      process.stderr.write("WARNING: exec ran with --os-sandbox none: no filesystem, network or process isolation\n");
+      process.stderr.write(`WARNING: exec ran with --os-sandbox none: ${NO_ISOLATION_LIMITS}\n`);
     }
     const scrubbed = tokeniser.scrubValue(result);
     const outStr = JSON.stringify(scrubbed, null, 2);
@@ -2084,9 +2681,29 @@ if (isMain) {
     process.exit(res.status ?? 2);
   }
 
+  // stdout on a pipe is non-blocking: process.exit() right after a large
+  // write drops whatever the pipe has not taken yet (64 KB). Wait for stdout
+  // to drain before exiting, and fail (not exit 0) if it cannot be written.
+  let stdoutError = null;
+  process.stdout.on("error", (err) => {
+    stdoutError = stdoutError || err;
+  });
+  const exitAfterStdout = (code) => {
+    const finish = (err) => {
+      const e = err || stdoutError;
+      if (e) {
+        process.stderr.write(`OUTPUT_ERROR: stdout could not be fully written (${e.code || e.message})\n`);
+        process.exit(code === 0 ? 2 : code);
+      }
+      process.exit(code);
+    };
+    if (stdoutError || process.stdout.destroyed) return finish(stdoutError);
+    process.stdout.write("", finish);
+  };
+
   runCli(process.argv.slice(2))
     .then((code) => {
-      process.exit(code);
+      exitAfterStdout(code);
     })
     .catch((err) => {
       let msg =

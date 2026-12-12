@@ -104,6 +104,7 @@ verify the run behind it.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -112,7 +113,7 @@ MAX_SPRINT_ATTEMPTS = 9  # with issue labels: three issues' worth of attempts in
 
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _fail(findings, cid, sprint, message):

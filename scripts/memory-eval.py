@@ -37,6 +37,34 @@ numbers matched as numbers with their sign and unit, not substrings,
 and negated answers scored as wrong. Top-1 accuracy scores the same rule against the top
 fact alone, so a multi-document question fails at top-1 by construction.
 
+The same rule decides which fact carries an answer when the fact set is
+loaded (the single- and multi-document placement checks above), so a
+question the loader accepts can be scored right by retrieving its fact.
+
+Limits of the negation rule. An answer counts as negated only when a
+negation word (not, no, never, neither, nor, cannot, n't, and the Arabic
+la, laysa, laysat, lastu, lam, lan, ghayr) stands BEFORE it in the same
+clause with at most two words between them and no "but" (Arabic bal) in
+between; clauses end at . ! ? ; : a line break and a comma. It is a
+word-distance heuristic, not a parse of the sentence, so it is wrong in
+both directions:
+- Negations it does not see, so a wrong answer or a non-carrier fact is
+  accepted: a negation after the answer ("10 mg is not the dose",
+  "Tripoli is not the capital"); a negation more than two words before
+  it ("not the same as 10 mg", "did not prescribe the drug Cardionex");
+  a negation in an earlier clause ("It is not true: the dose is
+  10 mg" reads as stating 10 mg); negation without a listed word
+  ("hardly", "nobody", "anything but", "it is false that", "isnt"
+  with no apostrophe); a negation word glued to another word (Arabic
+  wa-laysat written as one word); any other language (French pas,
+  German nicht, Turkish degil, Arabic ma and dialect mish).
+- Negations it sees that do not negate the answer, so a right answer or
+  an honest fact is refused: a negation word that is close before the
+  answer but belongs to other words ("no later than 10 mg", "does not
+  exceed 10 mg", "no doubt Cardionex").
+When an honest fact is refused, reword it so the negation word is not
+within two words before the answer.
+
 One scoring rule, three results, for BOTH systems. Every question,
 single- or multi-document, is scored on the same three results with
 the same definitions: (a) answer correctness — the shared verbatim
@@ -93,6 +121,11 @@ import json
 import os
 import re
 import sys
+
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -190,6 +223,16 @@ NEGATION_WORDS = {
     "\u0644\u0633\u062a", "\u0644\u0645", "\u0644\u0646",
     "\u063a\u064a\u0631",
 }
+# A negation word negates the answer only when it stands before the
+# answer, in the same clause, with at most this many words between
+# them: "not 10 mg", "did not prescribe Cardionex", "is not exactly
+# 10 mg". A negation after the answer, or further before it, belongs
+# to another part of the sentence ("Cardionex has no known
+# interaction with warfarin").
+NEGATION_REACH = 2
+# A contrast word between the negation and the answer ends the
+# negation: "not Benghazi but Tripoli" states Tripoli. Arabic: bal.
+CONTRAST_WORDS = {"but", "\u0628\u0644"}
 # Numerals and separators written the Arabic or the European way,
 # rewritten to the one spelling the number patterns below read.
 _NUMERAL_TABLE = {0x066B: ".", 0x066C: ",", 0x066A: "%", 0x2019: "'"}
@@ -238,18 +281,20 @@ def _parse_expected_number(text):
 
 
 def _extract_numbers(text):
-    """Every number in the text, as (value, sign, unit) dicts.
+    """Every number in the text, as (value, sign, unit, start) dicts.
 
     Sign is "-", "+", or None; unit is the $ prefix, the word after
     the number, or None. A word the scorer does not know is still
     returned as the unit — _number_matches decides whether it counts.
+    start is the offset of the number's first digit in the text.
     """
     found = []
     for match in OUTPUT_NUMBER_RE.finditer(text):
         prefix, sign, digits, word = match.groups()
         unit = prefix or (word.lower() if word else None)
         found.append(
-            {"value": float(digits.replace(",", "")), "sign": sign or None, "unit": unit}
+            {"value": float(digits.replace(",", "")), "sign": sign or None,
+             "unit": unit, "start": match.start(3)}
         )
     return found
 
@@ -314,59 +359,78 @@ def _number_matches(found, expected):
     return _numbers_equal(found["value"], expected["value"])
 
 
-def _clause_is_negated(clause, words, check_contraction):
-    """True when the clause contains a negation word as a whole
-    token, or a contraction ending in n't."""
-    text = clause.lower()
-    if check_contraction and "n't" in text:
-        return True
-    return bool(words & set(TOKEN_RE.findall(text)))
-
-
-def _match_clauses(output, expected_answer, expected):
-    """The clauses of the output that contain the match: a number
-    matching the expected one (sign, unit, and value — see
-    _number_matches) or the expected answer verbatim (substring
-    rule). Empty when the match spans a clause boundary, as a
-    two-part answer split by a comma does."""
-    clauses = CLAUSE_SPLIT_RE.split(output)
-    matched = []
+def _match_starts(text, expected_answer, expected):
+    """Offsets in text (already lower-case) where the match begins:
+    the first digit of a number matching the expected one (sign,
+    unit, and value — see _number_matches), or the first word of the
+    expected answer where its words appear in order as whole words
+    (substring rule)."""
     if expected is not None:
-        for clause in clauses:
-            if any(
-                _number_matches(n, expected)
-                for n in _extract_numbers(clause)
-            ):
-                matched.append(clause)
-    else:
-        expected_norm = normalize(expected_answer)
-        for clause in clauses:
-            if expected_norm and f" {expected_norm} " in f" {normalize(clause)} ":
-                matched.append(clause)
-    return matched
+        return [
+            n["start"] for n in _extract_numbers(text)
+            if _number_matches(n, expected)
+        ]
+    wanted = word_tokens(expected_answer)
+    tokens = list(TOKEN_RE.finditer(text))
+    words = [t.group() for t in tokens]
+    return [
+        tokens[i].start()
+        for i in range(len(words) - len(wanted) + 1)
+        if wanted and words[i:i + len(wanted)] == wanted
+    ]
+
+
+def _negated_at(text, start, words, check_contraction):
+    """True when a negation governs the match that begins at start:
+    a negation word (or a contraction ending in n't) stands before
+    it in text, with at most NEGATION_REACH words between the two
+    and no contrast word among them."""
+    before = [t for t in TOKEN_RE.finditer(text, 0, start)]
+    for token in reversed(before[-(NEGATION_REACH + 1):]):
+        word = token.group()
+        if word in CONTRAST_WORDS:
+            return False
+        if word in words:
+            return True
+        if (check_contraction and word == "t"
+                and text[max(0, token.start() - 2):token.start()] == "n'"):
+            return True
+    return False
 
 
 def _is_negated(output, expected_answer, expected):
-    """True when the match is negated: every clause containing it
-    carries a negation word (not, no, never, n't). A match in a clean
-    clause passes even when another clause negates the same words —
-    "It is not 10. The dose is 10." states the answer correctly once.
-    Negation words the expected answer itself contains do not count
-    against it: an expected answer of "not applicable" must be able
-    to match. When the match spans a clause boundary, the whole
-    output is checked instead. This is a heuristic: it catches
-    explicit negation in the same clause, not sarcasm, and not a
-    negation three sentences away. Splitting clauses on commas keeps
-    the check short, so "The answer is 10, not 20" passes — the
-    negation belongs to the 20, not the 10."""
+    """True when the match is negated: every place the output states
+    the answer has a negation word (see NEGATION_WORDS, or n't)
+    before it in the same clause, at most NEGATION_REACH words away,
+    with no contrast word (but, bal) in between. "The dose is not
+    10 mg", "did not prescribe Cardionex" and "never prescribed" are
+    negated. A negation after the answer, or further before it, is
+    about something else: "Cardionex has no known interaction with
+    warfarin" states Cardionex, and "10 mg and not 20 mg" states
+    10 mg. A match in a clean clause passes even when another clause
+    negates the same words — "It is not 10. The dose is 10." states
+    the answer correctly once. Negation words the expected answer
+    itself contains do not count against it: an expected answer of
+    "not applicable" must be able to match. When the match spans a
+    clause boundary, the whole output is read as one clause.
+    Splitting clauses on commas keeps the check short, so "The
+    answer is 10, not 20" passes — the negation belongs to the 20,
+    not the 10.
+
+    This is a heuristic on word distance, not a scope analysis. The
+    module docstring lists what it gets wrong ("Limits of the
+    negation rule")."""
     words = NEGATION_WORDS - set(TOKEN_RE.findall(expected_answer.lower()))
     check_contraction = "n't" not in expected_answer.lower()
-    clauses = _match_clauses(output, expected_answer, expected)
-    if not clauses:
-        return _clause_is_negated(output, words, check_contraction)
-    return all(
-        _clause_is_negated(clause, words, check_contraction)
-        for clause in clauses
+    hits = []
+    for clause in CLAUSE_SPLIT_RE.split(output):
+        text = clause.lower()
+        hits.extend((text, at) for at in _match_starts(text, expected_answer, expected))
+    if not hits:
+        text = output.lower()
+        hits = [(text, at) for at in _match_starts(text, expected_answer, expected)]
+    return bool(hits) and all(
+        _negated_at(text, at, words, check_contraction) for text, at in hits
     )
 
 
@@ -431,11 +495,15 @@ def answer_matches(output, expected_answer):
       match "10 mg". The scorer does not understand numbers
       written as words ("ten"), compound units ("mg/dL"), or units
       outside the list.
-    - A negated answer is not a match. When every clause containing
-      the match carries a negation word (not, no, never, n't), the
-      answer is incorrect even though the expected text appears:
-      "not 10" does not match "10", and "it is not Cardionex" does
-      not match "Cardionex". The check is a heuristic — see
+    - A negated answer is not a match. When every place the output
+      states the match has a negation word (not, no, never, n't, and
+      the rest of NEGATION_WORDS) close before it in the same
+      clause, the answer is incorrect even though the expected text
+      appears: "not 10" does not match "10", and "it is not
+      Cardionex" does not match "Cardionex". A negation that stands
+      after the match, or more than NEGATION_REACH words before it,
+      does not count: "Cardionex has no known interaction with
+      warfarin" matches "Cardionex". The check is a heuristic — see
       _is_negated — not a scope analysis.
 
     Answer correctness and source coverage are separate numbers:
@@ -579,7 +647,14 @@ def _answer_placement_problem(obj):
     question, or None. A multi-document question whose answer one
     fact carries whole is a single-document question: a retriever
     passes it without combining anything. A single-document question
-    whose answer no fact carries scores 0 whatever is retrieved."""
+    whose answer no fact carries scores 0 whatever is retrieved.
+
+    Both checks use one carrier rule, and it is the scoring rule: a
+    fact carries the answer when answer_matches() would credit that
+    fact as an output. So a fact the loader accepts as the carrier
+    is a fact the scorer credits, and a fact the scorer would credit
+    cannot hide from the multi-document check behind a negation word
+    that is about something else."""
     carriers = [f for f in obj["facts"] if answer_matches(f, obj["answer"])]
     if is_multi_doc(obj):
         if carriers:

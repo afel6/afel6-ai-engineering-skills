@@ -15,7 +15,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -41,7 +41,7 @@ function hasWorkingSrt() {
     const srt = bridge.resolveSrt("auto");
     if (!srt) return false;
     if (process.platform === "win32") {
-      work = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-srt-probe-"));
+      work = fs.mkdtempSync(path.join(bridge.sandboxScratchBase(), "codemode-srt-probe-"));
       const settingsFile = path.join(work, "srt-settings.json");
       fs.writeFileSync(
         settingsFile,
@@ -397,27 +397,25 @@ rl.on("line", (line) => {
       (err) => err && err.code === "MEMORY_CAP_EXCEEDED"
     );
 
+    // With --os-sandbox none the code can no longer start a child (r8, tests
+    // 57 to 59), so the tree kill is tested on a process tree the test starts:
+    // a parent in its own group, as the bridge starts its worker, and a grandchild.
     const pidFile = path.join(proj.dir, "grandchild.pid");
-    await assert.rejects(
-      () =>
-        bridge.runInKeylessSandbox({
-          code: `
-            const { spawn } = require("node:child_process");
-            const fs = require("node:fs");
-            const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
-            fs.writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));
-            await new Promise((r) => setTimeout(r, 30000));
-          `,
-          inputData: {},
-          timeoutMs: 600,
-          memoryMb: 128,
-          onCallMcp: async () => [],
-          srtPath: null,
-          root: proj.dir,
-        }),
-      (err) => err && err.code === "SANDBOX_TIMEOUT"
+    const parent = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const { spawn } = require("node:child_process");
+         const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+         require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));
+         setTimeout(() => {}, 30000);`,
+      ],
+      { stdio: "ignore", detached: process.platform !== "win32" }
     );
-    if (fs.existsSync(pidFile)) {
+    for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(fs.existsSync(pidFile), "the grandchild did not start");
+    bridge.killProcessTree(parent.pid);
+    {
       const gcPid = Number(fs.readFileSync(pidFile, "utf8").trim());
       // A killed process can stay a zombie until its new parent reaps it (slow
       // when PID 1 is a container init), and kill(pid, 0) still succeeds on a
@@ -435,8 +433,23 @@ rl.on("line", (line) => {
         await new Promise((r) => setTimeout(r, 100));
         alive = isAlive();
       }
-      assert.equal(alive, false, `grandchild PID ${gcPid} survived timeout`);
+      assert.equal(alive, false, `grandchild PID ${gcPid} survived the tree kill`);
     }
+
+    // The time cap still stops code that never yields.
+    await assert.rejects(
+      () =>
+        bridge.runInKeylessSandbox({
+          code: "while (true) {}",
+          inputData: {},
+          timeoutMs: 600,
+          memoryMb: 128,
+          onCallMcp: async () => [],
+          srtPath: null,
+          root: proj.dir,
+        }),
+      (err) => err && err.code === "SANDBOX_TIMEOUT"
+    );
   });
 
   it("15. memory cap also stops typed arrays allocated in a synchronous loop", async () => {
@@ -588,6 +601,91 @@ rl.on("line", (line) => {
     assert.equal(row6.rows[0].id, "INV-006");
     assert.equal(row6.rows[0].email, "[EMAIL_1]");
   });
+  it("20. isolationTargets lists the real home and project root with only the entries that lead to allowed paths", () => {
+    const targets = bridge.isolationTargets({
+      home: "/home/u",
+      root: "/srv/proj",
+      allowRead: ["/tmp/codemode-sbx-1", "/home/u/.nvm/versions/node/v22/bin"],
+      platform: "linux",
+    });
+    const home = targets.find((t) => t.code === "SANDBOX_HOME_READABLE");
+    const root = targets.find((t) => t.code === "SANDBOX_ROOT_READABLE");
+    assert.equal(home.path, "/home/u");
+    assert.deepEqual(home.expected, [".nvm"]);
+    assert.equal(root.path, "/srv/proj");
+    assert.deepEqual(root.expected, []);
+    assert.ok(home.dirs.includes(path.posix.join("/home/u", ".ssh")));
+    assert.ok(home.files.includes(path.posix.join("/home/u", ".npmrc")));
+
+    const win = bridge.isolationTargets({
+      home: "C:\\Users\\Asus",
+      root: "C:\\Users\\Asus\\proj",
+      allowRead: ["C:\\Users\\Asus\\AppData\\Local\\Temp\\codemode-sbx-1"],
+      platform: "win32",
+    });
+    const winHome = win.find((t) => t.code === "SANDBOX_HOME_READABLE");
+    assert.deepEqual(winHome.expected, ["appdata"]);
+    assert.equal(winHome.fold, true);
+    assert.match(winHome.message, /srt-win profile forget/);
+    assert.match(winHome.message, /--skip-profile-grant/);
+  });
+
+  it("21. exec refuses to run code when the sandbox can list the real home folder (SANDBOX_HOME_READABLE)", { skip: process.platform === "win32" && "leaky stub is a POSIX shell script" }, () => {
+    // A stand-in for a sandbox that does not hide the home folder (what the
+    // Windows profile read grant does): it drops --settings and runs the command.
+    const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-leaky-srt-"));
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-fake-home-"));
+    const marker = path.join(os.tmpdir(), `codemode-leaky-ran-${process.pid}.txt`);
+    try {
+      const stub = path.join(stubDir, "srt");
+      fs.writeFileSync(stub, '#!/bin/sh\nif [ "$1" = "--settings" ]; then shift 2; fi\nexec "$@"\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(fakeHome, "tax-return-2026.pdf"), "private", "utf8");
+      fs.writeFileSync(path.join(fakeHome, ".npmrc"), "//registry.example/:_authToken=fake", "utf8");
+      const code = `const fs = await import("node:fs"); fs.writeFileSync(${JSON.stringify(marker)}, "ran"); return "ran";`;
+      const res = runCli(["exec", "--code", code, "--root", proj.dir], {
+        env: { CODEMODE_SRT: stub, HOME: fakeHome, USERPROFILE: fakeHome },
+      });
+      assert.equal(res.status, 2, res.stdout + res.stderr);
+      assert.match(res.stderr, /SANDBOX_HOME_READABLE/);
+      assert.equal(fs.existsSync(marker), false, "user code must not run after a failed isolation check");
+      assert.doesNotMatch(res.stdout + res.stderr, /tax-return/, "entry names must not be echoed");
+
+      // call --filter goes through the same sandbox and must refuse too.
+      const filt = runCli(["call", "demo", "list_invoices", "--filter", "row.amount > 0", "--root", proj.dir], {
+        env: { CODEMODE_SRT: stub, HOME: fakeHome, USERPROFILE: fakeHome },
+      });
+      assert.equal(filt.status, 2, filt.stdout + filt.stderr);
+      assert.match(filt.stderr, /SANDBOX_HOME_READABLE/);
+    } finally {
+      fs.rmSync(stubDir, { recursive: true, force: true });
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+      fs.rmSync(marker, { force: true });
+    }
+  });
+
+  it("22. exec refuses to run code when the sandbox can list the project root (SANDBOX_ROOT_READABLE)", { skip: process.platform === "win32" && "leaky stub is a POSIX shell script" }, () => {
+    const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-leaky-srt-"));
+    const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-empty-home-"));
+    try {
+      const stub = path.join(stubDir, "srt");
+      fs.writeFileSync(stub, '#!/bin/sh\nif [ "$1" = "--settings" ]; then shift 2; fi\nexec "$@"\n', { mode: 0o755 });
+      const res = runCli(["exec", "--code", "return 1;", "--root", proj.dir], {
+        env: { CODEMODE_SRT: stub, HOME: emptyHome, USERPROFILE: emptyHome },
+      });
+      assert.equal(res.status, 2, res.stdout + res.stderr);
+      assert.match(res.stderr, /SANDBOX_ROOT_READABLE/);
+    } finally {
+      fs.rmSync(stubDir, { recursive: true, force: true });
+      fs.rmSync(emptyHome, { recursive: true, force: true });
+    }
+  });
+
+  it("23. --os-sandbox none stays the one explicit opt-out and runs no isolation check", () => {
+    const res = runCli(["exec", "--code", "return 2;", "--os-sandbox", "none", "--root", proj.dir]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /WARNING: exec ran with --os-sandbox none/);
+    assert.doesNotMatch(res.stderr, /SANDBOX_HOME_READABLE|SANDBOX_ROOT_READABLE/);
+  });
 });
 
 describe("bridge under sandbox-runtime (srt)", { skip: !SRT_READY && "srt not provisioned on this host" }, () => {
@@ -638,5 +736,1038 @@ describe("bridge under sandbox-runtime (srt)", { skip: !SRT_READY && "srt not pr
       fs.rmSync(p.dir, { recursive: true, force: true });
       fs.rmSync(outside, { force: true });
     }
+  });
+
+  it("24. exec under srt passes the isolation check and sees no entry of the real home folder", () => {
+    const p = makeProject({ withPins: true });
+    try {
+      const home = os.homedir();
+      const code = `
+        const fs = await import("node:fs");
+        let entries = -1;
+        try { entries = fs.readdirSync(${JSON.stringify(home)}).length; } catch { entries = 0; }
+        return { entries };
+      `;
+      const res = runCli(["exec", "--code", code, "--root", p.dir]);
+      assert.equal(res.status, 0, res.stderr);
+      const allowedNames = bridge.isolationTargets({ home, root: p.dir, allowRead: [os.tmpdir(), path.dirname(process.execPath)], platform: process.platform })
+        .find((t) => t.code === "SANDBOX_HOME_READABLE").expected.length;
+      assert.ok(JSON.parse(res.stdout).entries <= allowedNames, res.stdout);
+    } finally {
+      fs.rmSync(p.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// r5: large output on a pipe, and text-row line numbers
+// ---------------------------------------------------------------------------
+
+const STUB_MCP_SERVER = `
+import fs from "node:fs";
+import readline from "node:readline";
+const tools = [
+  { name: "read_text", description: "Read a text file", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
+  { name: "big_text", description: "Return n bytes of text in lines", inputSchema: { type: "object", properties: { n: { type: "number" } } } },
+];
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "stub", version: "0.0.1" } } });
+  if (msg.method === "tools/list") return send({ jsonrpc: "2.0", id: msg.id, result: { tools } });
+  if (msg.method === "tools/call") {
+    const { name, arguments: a = {} } = msg.params || {};
+    let text;
+    if (name === "read_text") text = fs.readFileSync(a.path, "utf8");
+    else if (name === "big_text") { const n = Number(a.n); const l = "x".repeat(99) + "\\n"; text = l.repeat(Math.ceil(n / 100)).slice(0, n); }
+    else return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "unknown tool" } });
+    return send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
+  }
+  send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "unknown method" } });
+});
+`;
+
+const PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NODE_USE_ENV_PROXY", "CODEMODE_PROXY_REEXEC"];
+
+function envWithoutProxy(extra = {}) {
+  const env = { ...process.env };
+  for (const k of PROXY_KEYS) delete env[k];
+  return { ...env, ...extra };
+}
+
+function makeStdioProject() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-pipe-"));
+  const serverFile = path.join(dir, "stub-server.mjs");
+  fs.writeFileSync(serverFile, STUB_MCP_SERVER, "utf8");
+  fs.mkdirSync(path.join(dir, "servers"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "servers", ".servers.json"),
+    JSON.stringify({ mcpServers: { stub: { command: process.execPath, args: [serverFile] } } }),
+    "utf8"
+  );
+  const env = envWithoutProxy();
+  const gen = runCli(["generate", "--include-live", "stub", "--root", dir], { env });
+  assert.equal(gen.status, 0, gen.stderr);
+  const pin = runCli(["pin", "--root", dir], { env });
+  assert.equal(pin.status, 0, pin.stderr);
+  return dir;
+}
+
+// Spawn the bridge with stdout as a pipe and read it to the end.
+function runCliPiped(args, { env, closeAfterBytes = null, timeoutMs = 60000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args], { cwd: os.tmpdir(), env, stdio: ["ignore", "pipe", "pipe"] });
+    const out = [];
+    let outLen = 0;
+    let err = "";
+    let closedEarly = false;
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`bridge did not end within ${timeoutMs} ms; stderr: ${err}`));
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      out.push(chunk);
+      outLen += chunk.length;
+      if (closeAfterBytes !== null && outLen >= closeAfterBytes && !closedEarly) {
+        closedEarly = true;
+        child.stdout.destroy();
+      }
+    });
+    child.stderr.on("data", (c) => { err += c; });
+    child.on("error", (e) => { clearTimeout(timer); reject(e); });
+    child.on("close", (status, signal) => {
+      clearTimeout(timer);
+      resolve({ status, signal, stdout: Buffer.concat(out), stderr: err });
+    });
+  });
+}
+
+// The same command with stdout redirected to a file.
+function runCliToFile(args, env) {
+  const outFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "codemode-out-")), "out.txt");
+  const fd = fs.openSync(outFile, "w");
+  try {
+    const res = spawnSync(process.execPath, [CLI, ...args], { cwd: os.tmpdir(), env, stdio: ["ignore", fd, "pipe"], encoding: "utf8", timeout: 60000 });
+    assert.equal(res.status, 0, res.stderr);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const buf = fs.readFileSync(outFile);
+  fs.rmSync(path.dirname(outFile), { recursive: true, force: true });
+  return buf;
+}
+
+describe("r5: output larger than a pipe buffer is delivered whole", () => {
+  let dir;
+  before(() => { dir = makeStdioProject(); });
+  after(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const bigCall = () => ["call", "stub", "big_text", "--args", JSON.stringify({ n: 300000 }), "--full", "--root", dir];
+
+  it("25. call --full on a pipe gives the same bytes and JSON as a file redirect (direct path)", async () => {
+    const env = envWithoutProxy();
+    const fileOut = runCliToFile(bigCall(), env);
+    assert.ok(fileOut.length > 300000, `file output only ${fileOut.length} bytes`);
+    const res = await runCliPiped(bigCall(), { env });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.length, fileOut.length);
+    assert.deepEqual(JSON.parse(res.stdout.toString("utf8")), JSON.parse(fileOut.toString("utf8")));
+  });
+
+  it("26. call --full on a pipe is whole on the proxy re-run path too", async () => {
+    // A proxy that nothing listens on: the stdio stub never uses the network,
+    // but the variable makes the bridge re-run itself with NODE_USE_ENV_PROXY=1.
+    const env = envWithoutProxy({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    const fileOut = runCliToFile(bigCall(), envWithoutProxy());
+    const res = await runCliPiped(bigCall(), { env });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.length, fileOut.length);
+    assert.deepEqual(JSON.parse(res.stdout.toString("utf8")), JSON.parse(fileOut.toString("utf8")));
+  });
+
+  it("27. exec output larger than 64 KB on a pipe is whole", async () => {
+    const env = envWithoutProxy();
+    const args = ["exec", "--code", 'return "y".repeat(300000);', "--os-sandbox", "none", "--root", dir];
+    const fileOut = runCliToFile(args, env);
+    const res = await runCliPiped(args, { env });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.length, fileOut.length);
+    assert.equal(JSON.parse(res.stdout.toString("utf8")).length, 300000);
+  });
+
+  it("28. a reader that closes the pipe early gives a non-zero exit, no stack trace, no hang", async () => {
+    const res = await runCliPiped(bigCall(), { env: envWithoutProxy(), closeAfterBytes: 100, timeoutMs: 30000 });
+    assert.notEqual(res.status, 0, `exit ${res.status} although the output was not fully written; stderr: ${res.stderr}`);
+    assert.doesNotMatch(res.stderr, /^\s+at /m, res.stderr);
+  });
+});
+describe("r5: text rows keep file line numbers and indentation", () => {
+  const TEXT = "line one\n\nline three\n\n\nline six\n";
+
+  it("29. text rows carry the original 1-based line; blank lines skipped; index unchanged", () => {
+    const rows = bridge.extractRowsFromMcpResult({ content: [{ type: "text", text: TEXT }] });
+    assert.deepEqual(rows.map((r) => r.line), [1, 3, 6]);
+    assert.deepEqual(rows.map((r) => r.index), [1, 2, 3]);
+    assert.deepEqual(rows.map((r) => r.text), ["line one", "line three", "line six"]);
+  });
+
+  it("30. leading indentation is kept in a row's text", () => {
+    const rows = bridge.extractRowsFromMcpResult({ content: [{ type: "text", text: "    lead\ndef f():\n    return 1\n" }] });
+    assert.deepEqual(rows.map((r) => r.text), ["    lead", "def f():", "    return 1"]);
+    assert.deepEqual(rows.map((r) => r.line), [1, 2, 3]);
+  });
+
+  it("31. call --where line=6 returns the row for file line 6", () => {
+    const dir = makeStdioProject();
+    try {
+      const file = path.join(dir, "lines.txt");
+      fs.writeFileSync(file, TEXT, "utf8");
+      const res = runCli(["call", "stub", "read_text", "--args", JSON.stringify({ path: file }), "--where", "line=6", "--root", dir], { env: envWithoutProxy() });
+      assert.equal(res.status, 0, res.stderr);
+      const out = JSON.parse(res.stdout);
+      assert.equal(out.count, 1, res.stdout);
+      assert.equal(out.rows[0].text, "line six");
+      assert.equal(out.rows[0].line, 6);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("r6: a deny file with a key the bridge does not know is refused", () => {
+  let proj;
+
+  beforeEach(() => {
+    proj = makeProject({
+      withPins: true,
+      repoPolicy: {
+        callerRole: "viewer",
+        allowedRoles: ["admin"],
+        privilegedTools: ["demo/drop_db"],
+        denyTools: ["demo/drop_db"],
+      },
+    });
+  });
+
+  afterEach(() => {
+    fs.rmSync(proj.dir, { recursive: true, force: true });
+  });
+
+  function writeConfig(name, obj) {
+    const file = path.join(proj.dir, name);
+    fs.writeFileSync(file, JSON.stringify(obj), "utf8");
+    return file;
+  }
+
+  function assertRefused(res, key) {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, /INVALID_CONFIG/);
+    assert.ok(res.stderr.includes(`'${key}'`), `stderr does not name the key ${key}: ${res.stderr}`);
+    assert.equal(res.stdout.trim(), "", "nothing may be printed on stdout when the deny file is refused");
+  }
+
+  it("32. --config with a misspelt authPolicy key (denyTool) is refused, not ignored", () => {
+    const cfg = writeConfig("typo-inner.json", { authPolicy: { denyTool: ["demo/list_invoices"] } });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assertRefused(res, "denyTool");
+    assert.match(res.stderr, /did you mean 'denyTools'/);
+    assert.ok(res.stderr.includes("typo-inner.json"), res.stderr);
+  });
+
+  it("33. --config with a misspelt top-level key (authpolicy) is refused", () => {
+    const cfg = writeConfig("typo-top.json", { authpolicy: { denyTools: ["demo/list_invoices"] } });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assertRefused(res, "authpolicy");
+    assert.match(res.stderr, /did you mean 'authPolicy'/);
+  });
+
+  it("34. --config with a deny rule outside authPolicy (top-level denyTools) is refused", () => {
+    const cfg = writeConfig("no-wrapper.json", { denyTools: ["demo/list_invoices"] });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assertRefused(res, "denyTools");
+    assert.match(res.stderr, /authPolicy/);
+  });
+
+  it("35. servers/.servers.json with a misspelt authPolicy key is refused even when pinned", () => {
+    const typo = makeProject({ withPins: true, repoPolicy: { denyTols: ["demo/drop_db"] } });
+    try {
+      const res = runCli(["call", "demo", "drop_db", "--root", typo.dir]);
+      assertRefused(res, "denyTols");
+      assert.ok(res.stderr.includes("servers/.servers.json"), res.stderr);
+    } finally {
+      fs.rmSync(typo.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("36. exec refuses the same misspelt deny file", () => {
+    const cfg = writeConfig("typo-exec.json", { authPolicy: { deny_tools: ["demo/list_invoices"] } });
+    const res = runCli(["exec", "--code", "return 1;", "--root", proj.dir, "--config", cfg, "--os-sandbox", "none"]);
+    assertRefused(res, "deny_tools");
+  });
+
+  it("37. an authPolicy that is not a JSON object is refused", () => {
+    const cfg = writeConfig("list-policy.json", { authPolicy: ["demo/list_invoices"] });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assert.equal(res.status, 2, res.stdout);
+    assert.match(res.stderr, /INVALID_CONFIG/);
+    assert.match(res.stderr, /authPolicy/);
+  });
+
+  it("38. loadServerConfigs throws INVALID_CONFIG and lists the keys it does know", () => {
+    const cfg = writeConfig("typo-unit.json", { authPolicy: { privilegedTool: ["demo/drop_db"], allowTools: [] } });
+    assert.throws(
+      () => bridge.loadServerConfigs(proj.dir, cfg),
+      (err) => {
+        assert.equal(err.code, "INVALID_CONFIG");
+        assert.ok(err.message.includes("'privilegedTool'"), err.message);
+        assert.ok(err.message.includes("'allowTools'"), err.message);
+        for (const known of ["denyTools", "allowedTools", "privilegedTools", "callerRole", "allowedRoles", "reason"]) {
+          assert.ok(err.message.includes(known), `${known} missing from: ${err.message}`);
+        }
+        return true;
+      }
+    );
+  });
+
+  it("39. a deny file that uses every known key correctly still loads and still denies", () => {
+    const cfg = writeConfig("good.json", {
+      mcpServers: {},
+      authPolicy: {
+        denyTools: ["demo/get_job_status"],
+        allowedTools: ["demo/list_invoices", "demo/get_job_status"],
+        privilegedTools: ["demo/drop_db"],
+        callerRole: "viewer",
+        allowedRoles: ["admin"],
+        reason: "blocked by the r6 test policy",
+      },
+    });
+    const ok = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assert.equal(ok.status, 0, ok.stderr);
+    const denied = runCli(["call", "demo", "get_job_status", "--root", proj.dir, "--config", cfg]);
+    assert.equal(denied.status, 2, denied.stdout);
+    assert.match(denied.stderr, /AUTH_DENIED/);
+  });
+});
+
+describe("r7: an authPolicy value of the wrong type is refused", () => {
+  let proj;
+
+  beforeEach(() => {
+    proj = makeProject({
+      withPins: true,
+      repoPolicy: {
+        callerRole: "viewer",
+        allowedRoles: ["admin"],
+        privilegedTools: ["demo/drop_db"],
+        denyTools: ["demo/drop_db"],
+      },
+    });
+  });
+
+  afterEach(() => {
+    fs.rmSync(proj.dir, { recursive: true, force: true });
+  });
+
+  function writeConfig(name, obj) {
+    const file = path.join(proj.dir, name);
+    fs.writeFileSync(file, JSON.stringify(obj), "utf8");
+    return file;
+  }
+
+  function assertRefusedType(res, key) {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, /INVALID_CONFIG/);
+    assert.ok(res.stderr.includes(`"${key}"`), `stderr does not name the key ${key}: ${res.stderr}`);
+    assert.equal(res.stdout.trim(), "", "nothing may be printed on stdout when the deny file is refused");
+  }
+
+  it("40. --config with denyTools as a string is refused, not accepted while denying nothing", () => {
+    const cfg = writeConfig("string-deny.json", { authPolicy: { denyTools: "demo/list_invoices" } });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assertRefusedType(res, "denyTools");
+    assert.match(res.stderr, /must be a list of tool names/);
+    assert.ok(res.stderr.includes("string-deny.json"), res.stderr);
+  });
+
+  it("41. servers/.servers.json with a string denyTools (\"demo/drop_db\") is refused even when pinned", () => {
+    const typed = makeProject({ withPins: true, repoPolicy: { denyTools: "demo/drop_db" } });
+    try {
+      const res = runCli(["call", "demo", "drop_db", "--root", typed.dir]);
+      assertRefusedType(res, "denyTools");
+      assert.ok(res.stderr.includes("servers/.servers.json"), res.stderr);
+    } finally {
+      fs.rmSync(typed.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("42. allowedTools as a string is refused, not read as 'no allow-list'", () => {
+    const cfg = writeConfig("string-allow.json", { authPolicy: { allowedTools: "demo/get_job_status" } });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assertRefusedType(res, "allowedTools");
+  });
+
+  it("43. a list entry that is not a non-empty string is refused", () => {
+    for (const bad of [7, "", null, ["demo/list_invoices"], { tool: "demo/list_invoices" }]) {
+      const cfg = writeConfig("bad-entry.json", { authPolicy: { denyTools: ["demo/get_job_status", bad] } });
+      const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+      assertRefusedType(res, "denyTools");
+      assert.match(res.stderr, /entry 2/);
+    }
+  });
+
+  it("44. exec refuses the same wrongly typed deny file", () => {
+    const cfg = writeConfig("string-deny-exec.json", { authPolicy: { privilegedTools: "demo/drop_db" } });
+    const res = runCli(["exec", "--code", "return 1;", "--root", proj.dir, "--config", cfg, "--os-sandbox", "none"]);
+    assertRefusedType(res, "privilegedTools");
+  });
+
+  it("45. loadServerConfigs names every wrongly typed value and the type it expects", () => {
+    const cfg = writeConfig("types-unit.json", {
+      authPolicy: {
+        denyTools: { "demo/drop_db": true },
+        allowedRoles: "admin",
+        callerRole: ["admin"],
+        reason: 42,
+      },
+    });
+    assert.throws(
+      () => bridge.loadServerConfigs(proj.dir, cfg),
+      (err) => {
+        assert.equal(err.code, "INVALID_CONFIG");
+        assert.match(err.message, /"denyTools" must be a list of tool names/);
+        assert.match(err.message, /"allowedRoles" must be a list of role names/);
+        assert.match(err.message, /"callerRole" must be a string/);
+        assert.match(err.message, /"reason" must be a string/);
+        assert.ok(err.message.includes("types-unit.json"), err.message);
+        return true;
+      }
+    );
+  });
+
+  it("46. correctly typed values, empty lists included, still load", () => {
+    const cfg = writeConfig("typed-ok.json", {
+      authPolicy: { denyTools: [], allowedTools: [], privilegedTools: [], allowedRoles: ["admin"], callerRole: "viewer", reason: "ok" },
+    });
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", cfg]);
+    assert.equal(res.status, 0, res.stderr);
+    const { policy } = bridge.loadServerConfigs(proj.dir, cfg);
+    assert.deepEqual(policy.denyTools, ["demo/drop_db"]);
+  });
+});
+
+describe("r7: a servers/.servers.json that is not JSON is refused", () => {
+  let proj;
+
+  function brokenProject(text) {
+    const p = makeProject({ withPins: false });
+    fs.writeFileSync(p.repoServersPath, text, "utf8");
+    const pinRes = runCli(["pin", "--root", p.dir]);
+    assert.equal(pinRes.status, 0, pinRes.stderr);
+    return p;
+  }
+
+  function assertRefusedFile(res) {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, /INVALID_CONFIG/);
+    assert.ok(res.stderr.includes("servers/.servers.json"), res.stderr);
+    assert.match(res.stderr, /not valid JSON/);
+    assert.equal(res.stdout.trim(), "", "nothing may be printed on stdout when the policy file is refused");
+  }
+
+  afterEach(() => {
+    if (proj) fs.rmSync(proj.dir, { recursive: true, force: true });
+    proj = null;
+  });
+
+  // A deny rule the author wrote, with one trailing comma that makes the file invalid JSON.
+  const TRAILING_COMMA = '{ "authPolicy": { "denyTools": ["demo/list_invoices"], } }';
+
+  it("47. call refuses a pinned servers/.servers.json that is not JSON, instead of reading it as absent", () => {
+    proj = brokenProject(TRAILING_COMMA);
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", proj.configPath]);
+    assertRefusedFile(res);
+  });
+
+  it("48. exec refuses the same file", () => {
+    proj = brokenProject(TRAILING_COMMA);
+    const res = runCli(["exec", "--code", "return 1;", "--root", proj.dir, "--config", proj.configPath, "--os-sandbox", "none"]);
+    assertRefusedFile(res);
+  });
+
+  it("49. an empty servers/.servers.json is refused too", () => {
+    proj = brokenProject("");
+    const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", proj.configPath]);
+    assertRefusedFile(res);
+  });
+
+  it("50. loadServerConfigs throws INVALID_CONFIG for it, and still loads when the file is absent", () => {
+    proj = brokenProject("not json at all");
+    assert.throws(
+      () => bridge.loadServerConfigs(proj.dir, proj.configPath),
+      (err) => {
+        assert.equal(err.code, "INVALID_CONFIG");
+        assert.ok(err.message.includes("servers/.servers.json"), err.message);
+        return true;
+      }
+    );
+    fs.rmSync(proj.repoServersPath);
+    const { servers, policy } = bridge.loadServerConfigs(proj.dir, proj.configPath);
+    assert.ok(servers.demo, "the --config server is still loaded when there is no servers/.servers.json");
+    assert.equal(policy, null);
+  });
+
+  it("51. a servers/.servers.json holding JSON that is not an object (null, false, 0) is refused, not read as absent", () => {
+    for (const text of ["null", "false", "0", '""']) {
+      proj = brokenProject(text);
+      const res = runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", proj.configPath]);
+      assert.equal(res.status, 2, `${text}: exit ${res.status}; stdout: ${res.stdout}`);
+      assert.match(res.stderr, /INVALID_CONFIG: servers\/\.servers\.json must hold one JSON object/);
+      assert.equal(res.stdout.trim(), "");
+      fs.rmSync(proj.dir, { recursive: true, force: true });
+      proj = null;
+    }
+  });
+});
+
+describe("r7: generate reads and checks the config without --include-live", () => {
+  let proj;
+  let home;
+
+  beforeEach(() => {
+    proj = makeProject({ withPins: true, repoPolicy: { denyTools: ["demo/drop_db"] } });
+    // A home folder of our own, holding one local Antigravity tool for generate to write.
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-r7-home-"));
+    const toolDir = path.join(home, ".gemini", "antigravity", "mcp", "localsrv");
+    fs.mkdirSync(toolDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolDir, "ping.json"),
+      JSON.stringify({ name: "ping", description: "Ping the local server", inputSchema: { type: "object", properties: {} } }),
+      "utf8"
+    );
+  });
+
+  afterEach(() => {
+    fs.rmSync(proj.dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  function generate(extra = []) {
+    return runCli(["generate", "--root", proj.dir, ...extra], { env: { HOME: home, USERPROFILE: home } });
+  }
+
+  function assertGenerateRefused(res, code = "INVALID_CONFIG") {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, new RegExp(`^${code}: `, "m"));
+    assert.equal(res.stdout.trim(), "");
+    assert.ok(
+      !fs.existsSync(path.join(proj.dir, "servers", "localsrv")),
+      "a refused generate must not write tool files"
+    );
+  }
+
+  it("52. generate refuses a misspelt key in servers/.servers.json", () => {
+    fs.writeFileSync(proj.repoServersPath, JSON.stringify({ authPolicy: { denyTool: ["demo/drop_db"] } }), "utf8");
+    const res = generate();
+    assertGenerateRefused(res);
+    assert.ok(res.stderr.includes("'denyTool'"), res.stderr);
+  });
+
+  it("53. generate refuses a wrongly typed value in --config", () => {
+    const cfg = path.join(proj.dir, "string-deny.json");
+    fs.writeFileSync(cfg, JSON.stringify({ authPolicy: { denyTools: "demo/drop_db" } }), "utf8");
+    const res = generate(["--config", cfg]);
+    assertGenerateRefused(res);
+    assert.match(res.stderr, /"denyTools" must be a list/);
+  });
+
+  it("54. generate refuses a servers/.servers.json that is not JSON", () => {
+    fs.writeFileSync(proj.repoServersPath, "{ not json", "utf8");
+    const res = generate();
+    assertGenerateRefused(res);
+    assert.match(res.stderr, /not valid JSON/);
+  });
+
+  it("55. generate reports a --config file that does not exist", () => {
+    const res = generate(["--config", path.join(proj.dir, "no-such-file.json")]);
+    assertGenerateRefused(res, "MISSING_CONFIG");
+  });
+
+  it("56. generate with a good config still writes the local tool files", () => {
+    const extra = path.join(proj.dir, "extra-deny.json");
+    fs.writeFileSync(extra, JSON.stringify({ authPolicy: { denyTools: ["demo/get_job_status"] } }), "utf8");
+    const res = generate(["--config", extra, "--json"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).files, ["servers/localsrv/ping.ts"]);
+    assert.ok(fs.existsSync(path.join(proj.dir, "servers", "localsrv", "ping.ts")));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// r7 proved three things --os-sandbox none left open: a key read from another
+// process's environment, a child process the memory cap did not count, and a
+// detached child that outlived the time cap. r8 closes them: with none the
+// code runs in a worker thread under Node's permission model. Tests 57 to 59
+// run the same kind of code through the bridge and now expect it to be
+// denied; 60 and 61 check that the bridge and the skill text say what is
+// blocked and what is still open.
+// ---------------------------------------------------------------------------
+
+describe("r8: --os-sandbox none runs the code under Node's permission model", () => {
+  let proj;
+  const NONE = ["--os-sandbox", "none"];
+  const skillText = () => fs.readFileSync(path.join(REPO_ROOT, "mcp-code-mode", "SKILL.md"), "utf8");
+  const execLine = () => skillText().split(/\r?\n/).find((l) => l.includes("`exec` and `call --filter '<js>'` execute inside"));
+  // Each probe returns the error code Node gave, or what the call returned.
+  const PROBE = `
+    const probe = (fn) => { try { return { ok: fn() }; } catch (e) { return { code: e.code || String(e.message) }; } };
+  `;
+
+  beforeEach(() => {
+    proj = makeProject({ withPins: true });
+  });
+  afterEach(() => {
+    fs.rmSync(proj.dir, { recursive: true, force: true });
+  });
+
+  it("57. with --os-sandbox none the code cannot read a file: not a secret in the project, and not another process's environment under /proc", () => {
+    const secretFile = path.join(proj.dir, "r8-secret.txt");
+    fs.writeFileSync(secretFile, "sk-r8-file-secret-0000000000", "utf8");
+    const code = `${PROBE}
+      const fs = process.getBuiltinModule("node:fs");
+      return {
+        envKeys,
+        file: probe(() => fs.readFileSync(${JSON.stringify(secretFile)}, "utf8")),
+        dir: probe(() => fs.readdirSync(${JSON.stringify(proj.dir)}).length),
+        parentEnv: probe(() => fs.readFileSync("/proc/" + process.ppid + "/environ", "utf8").length),
+        relative: probe(() => fs.readFileSync("r8-secret.txt", "utf8")),
+        cwdEntries: probe(() => fs.readdirSync(".").length),
+        cwd: process.cwd(),
+      };
+    `;
+    // Node lets a worker thread read its working folder even under the
+    // permission model (seen on Node 22 and 24), so the bridge is run from the
+    // project folder here: the worker must get an empty folder of its own.
+    const res = runCli(["exec", "--code", code, ...NONE, "--root", proj.dir], {
+      cwd: proj.dir,
+      env: { R7_FAKE_API_KEY: "sk-r7-fake-key-0000000000" },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.ok(!out.envKeys.includes("R7_FAKE_API_KEY"));
+    assert.deepEqual(out.file, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.dir, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.parentEnv, { code: "ERR_ACCESS_DENIED" });
+    assert.notEqual(out.relative.ok, "sk-r8-file-secret-0000000000");
+    assert.ok(out.cwdEntries.ok === 0 || out.cwdEntries.code === "ERR_ACCESS_DENIED", JSON.stringify(out.cwdEntries));
+    assert.notEqual(path.resolve(out.cwd), path.resolve(proj.dir));
+    assert.equal(fs.existsSync(out.cwd), false, "the worker's own folder is removed after the run");
+    assert.ok(!res.stdout.includes("sk-r8-file-secret"));
+    assert.match(res.stderr, /WARNING: exec ran with --os-sandbox none/);
+    assert.match(res.stderr, /cannot read or write files/);
+  });
+
+  it("58. with --os-sandbox none the code cannot start a child process, so none escapes the memory cap or outlives the time cap", async () => {
+    const marker = path.join(proj.dir, "survivor.txt");
+    const childCode = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(marker)}, "alive"), 300);`;
+    const code = `${PROBE}
+      const cp = process.getBuiltinModule("node:child_process");
+      return {
+        sync: probe(() => cp.spawnSync(process.execPath, ["-e", "1"]).status),
+        detached: probe(() => { cp.spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { detached: true, stdio: "ignore" }).unref(); return "started"; }),
+        exec: probe(() => String(cp.execSync("echo r8"))),
+      };
+    `;
+    const scriptFile = path.join(proj.dir, "t58.js");
+    fs.writeFileSync(scriptFile, code, "utf8");
+    const res = runCli(["exec", "--file", scriptFile, "--memory-mb", "64", ...NONE, "--root", proj.dir]);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.deepEqual(out.sync, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.detached, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.exec, { code: "ERR_ACCESS_DENIED" });
+    assert.match(res.stderr, /start a child process/);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(fs.existsSync(marker), false, "no detached child may have run");
+  });
+
+  it("59. with --os-sandbox none the code cannot write a file, start a worker thread (not even one with its own execArgv) or load a native binding", () => {
+    const target = path.join(proj.dir, "r8-written.txt");
+    const code = `${PROBE}
+      const fs = process.getBuiltinModule("node:fs");
+      const wt = process.getBuiltinModule("node:worker_threads");
+      const escape = "require('node:fs').writeFileSync(" + JSON.stringify(${JSON.stringify(target)}) + ", 'escaped')";
+      return {
+        write: probe(() => fs.writeFileSync(${JSON.stringify(target)}, "x")),
+        worker: probe(() => { new wt.Worker(escape, { eval: true }); return "started"; }),
+        workerOwnFlags: probe(() => { new wt.Worker(escape, { eval: true, execArgv: [] }); return "started"; }),
+        binding: probe(() => typeof process.binding("fs")),
+        isMainThread: wt.isMainThread,
+      };
+    `;
+    const res = runCli(["exec", "--code", code, ...NONE, "--root", proj.dir]);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.deepEqual(out.write, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.worker, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.workerOwnFlags, { code: "ERR_ACCESS_DENIED" });
+    assert.deepEqual(out.binding, { code: "ERR_ACCESS_DENIED" });
+    assert.equal(out.isMainThread, false);
+    assert.equal(fs.existsSync(target), false);
+    assert.match(res.stderr, /start a worker thread/);
+  });
+
+  it("60. call --filter with --os-sandbox none prints the same text as exec, and it names what is still open", () => {
+    const res = runCli(["call", "demo", "list_invoices", "--filter", "true", ...NONE, "--config", proj.configPath, "--root", proj.dir]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /WARNING: call --filter ran with --os-sandbox none/);
+    assert.match(res.stderr, /cannot read or write files, start a child process, start a worker thread or load a native add-on/);
+    assert.match(res.stderr, /Not blocked: the network and signals to your other processes/);
+    assert.match(res.stderr, /not a guarantee against malicious code/);
+    assert.equal(bridge.NO_ISOLATION_LIMITS.includes("can read every file you can read"), false);
+  });
+
+  it("61. the skill text states what none blocks and what it leaves open, and no longer calls the sandbox keyless", () => {
+    const line = execLine();
+    assert.ok(line, "the exec line of mcp-code-mode/SKILL.md was not found");
+    assert.match(line, /Node's permission model/);
+    assert.match(line, /cannot read or write files, start a child process, start a worker thread or load a native add-on/);
+    assert.match(line, /it can reach the network and send signals to your other processes/);
+    assert.match(line, /not a guarantee against malicious code/);
+    assert.doesNotMatch(line, /the code can read every file you can read/);
+    assert.doesNotMatch(line, /full process-tree kill/);
+    for (const rel of ["mcp-code-mode/SKILL.md", "mcp-code-mode/skill.yaml"]) {
+      const desc = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8").split(/\r?\n/).find((l) => l.startsWith("description:"));
+      assert.doesNotMatch(desc, /keyless/, `${rel}: the description still says keyless`);
+      assert.match(desc, /no API keys in its environment/, rel);
+    }
+    const row = fs.readFileSync(path.join(REPO_ROOT, "scripts", "README.md"), "utf8").split(/\r?\n/).find((l) => l.startsWith("| `mcp-code-mode` |"));
+    assert.doesNotMatch(row, /keyless/);
+    const header = fs.readFileSync(CLI, "utf8").split("*/")[0];
+    assert.doesNotMatch(header, /full process-tree kill/);
+    assert.doesNotMatch(header, /can read any file/);
+    assert.match(header, /Node's permission model/);
+  });
+
+  it("78. the worker is started with a permission flag this Node knows, and --os-sandbox none is refused where Node has none", () => {
+    assert.equal(bridge.pickPermissionFlag(new Set(["--permission", "--experimental-permission", "--allow-worker"])), "--permission");
+    assert.equal(bridge.pickPermissionFlag(new Set(["--experimental-permission", "--allow-worker"])), "--experimental-permission");
+    assert.equal(bridge.pickPermissionFlag(new Set(["--max-old-space-size"])), null);
+    const launch = bridge.noSandboxLaunch({ memoryMb: 64, workerSource: "/* worker */", allowedFlags: new Set(["--experimental-permission", "--allow-worker"]) });
+    assert.equal(launch.cmd, process.execPath);
+    assert.ok(launch.args.includes("--experimental-permission"));
+    assert.ok(launch.args.includes("--max-old-space-size=64"));
+    for (const open of ["--allow-fs-read", "--allow-fs-write", "--allow-child-process", "--allow-addons", "--allow-wasi"]) {
+      assert.ok(!launch.args.some((a) => a.startsWith(open)), `${open} must not be passed`);
+    }
+    assert.throws(
+      () => bridge.noSandboxLaunch({ memoryMb: 64, workerSource: "/* worker */", allowedFlags: new Set() }),
+      (err) => err && err.code === "NO_PERMISSION_MODEL"
+    );
+  });
+
+  it("79. an error thrown outside the awaited code still ends the run with exit 2 and its message", () => {
+    const code = `setTimeout(() => { throw new Error("r8-late-boom"); }, 10); await new Promise((r) => setTimeout(r, 2000)); return 1;`;
+    const res = runCli(["exec", "--code", code, ...NONE, "--root", proj.dir]);
+    assert.equal(res.status, 2, res.stdout);
+    assert.match(res.stderr, /^SANDBOX_EXIT: /m);
+    assert.match(res.stderr, /r8-late-boom/);
+    assert.equal(res.stdout.trim(), "");
+  });
+
+  it("81. a heap that outgrows the cap in a synchronous loop ends as MEMORY_CAP_EXCEEDED, not as a V8 crash", async () => {
+    await assert.rejects(
+      () =>
+        bridge.runInKeylessSandbox({
+          code: "const xs = []; while (true) { xs.push(new Array(100000).fill(xs.length)); }",
+          inputData: {},
+          timeoutMs: 20000,
+          memoryMb: 64,
+          onCallMcp: async () => [],
+          srtPath: null,
+          root: proj.dir,
+        }),
+      (err) => err && err.code === "MEMORY_CAP_EXCEEDED" && !/Last few GCs/.test(err.message)
+    );
+  });
+
+  it("80. callMCP and a large result still work with --os-sandbox none", () => {
+    const code = `
+      const rows = await callMCP("demo/list_invoices", {});
+      return { n: rows.length, inputType: typeof input, pad: "y".repeat(200000) };
+    `;
+    const res = runCli(["exec", "--code", code, ...NONE, "--config", proj.configPath, "--root", proj.dir]);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.n, 12);
+    assert.equal(out.inputType, "object");
+    assert.equal(out.pad.length, 200000);
+  });
+});
+
+describe("r8: an mcpServers entry of the wrong shape is refused", () => {
+  let proj;
+
+  beforeEach(() => {
+    proj = makeProject({ withPins: true, repoPolicy: { callerRole: "viewer", denyTools: ["demo/drop_db"] } });
+  });
+
+  afterEach(() => {
+    fs.rmSync(proj.dir, { recursive: true, force: true });
+  });
+
+  function callWithConfig(obj) {
+    const file = path.join(proj.dir, "r8-extra.json");
+    fs.writeFileSync(file, JSON.stringify(obj), "utf8");
+    return runCli(["call", "demo", "list_invoices", "--root", proj.dir, "--config", file]);
+  }
+
+  function assertRefusedEntry(res, ...needles) {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, /INVALID_CONFIG/);
+    for (const n of needles) assert.ok(res.stderr.includes(n), `stderr does not hold ${n}: ${res.stderr}`);
+    assert.equal(res.stdout.trim(), "", "nothing may be printed on stdout when a server entry is refused");
+  }
+
+  it("62. --config with mcpServers as a list is refused", () => {
+    assertRefusedEntry(callWithConfig({ mcpServers: [{ command: "node" }] }), '"mcpServers" must be a JSON object');
+  });
+
+  it("63. --config with a server entry that is a string is refused, and the entry is named", () => {
+    assertRefusedEntry(callWithConfig({ mcpServers: { extra: "node server.js" } }), "server 'extra'", "must be a JSON object");
+  });
+
+  it("64. a server entry with a key the bridge does not know is refused with the nearest known key", () => {
+    assertRefusedEntry(
+      callWithConfig({ mcpServers: { extra: { comand: "node", args: ["server.js"] } } }),
+      "server 'extra'",
+      "unknown key 'comand'",
+      "did you mean 'command'?"
+    );
+  });
+
+  it("65. a server entry with args as one string is refused", () => {
+    assertRefusedEntry(
+      callWithConfig({ mcpServers: { extra: { command: "node", args: "server.js --port 1" } } }),
+      "server 'extra'",
+      '"args" must be a list of strings'
+    );
+  });
+
+  it("66. a wrong-typed env or headers value is refused and its value is never printed", () => {
+    const envRes = callWithConfig({ mcpServers: { extra: { command: "node", env: { R8_PORT: 8080 } } } });
+    assertRefusedEntry(envRes, "server 'extra'", '"env"');
+    const hdrRes = callWithConfig({
+      mcpServers: { extra: { url: "https://example.invalid/mcp", headers: ["Authorization: Bearer R8-SECRET-TOKEN"] } },
+    });
+    assertRefusedEntry(hdrRes, "server 'extra'", '"headers" must be a JSON object');
+    assert.ok(!hdrRes.stderr.includes("R8-SECRET-TOKEN"), "a header value must not be printed");
+    const urlRes = callWithConfig({ mcpServers: { extra: { url: "ftp://example.invalid/?key=R8-SECRET-TOKEN" } } });
+    assertRefusedEntry(urlRes, "server 'extra'", '"url"');
+    assert.ok(!urlRes.stderr.includes("R8-SECRET-TOKEN"), "a url must not be printed");
+  });
+
+  it("67. an unknown type, an entry with no transport, and a mock with no fixture are each refused", () => {
+    assertRefusedEntry(
+      callWithConfig({ mcpServers: { extra: { type: "htpp", url: "https://example.invalid/mcp" } } }),
+      "server 'extra'",
+      '"type"',
+      "'htpp'"
+    );
+    assertRefusedEntry(callWithConfig({ mcpServers: { extra: {} } }), "server 'extra'", "no transport");
+    assertRefusedEntry(callWithConfig({ mcpServers: { extra: { type: "mock" } } }), "server 'extra'", '"fixturePath"');
+    assertRefusedEntry(callWithConfig({ mcpServers: { extra: { type: "http" } } }), "server 'extra'", '"url"');
+    assertRefusedEntry(callWithConfig({ mcpServers: { extra: { type: "stdio", args: [] } } }), "server 'extra'", '"command"');
+  });
+
+  it("68. servers/.servers.json with a malformed server entry is refused by call and by exec", () => {
+    const p = makeProject({ withPins: false });
+    try {
+      const cfg = JSON.parse(fs.readFileSync(p.configPath, "utf8"));
+      cfg.mcpServers.broken = { command: ["node", "server.js"] };
+      cfg.authPolicy = { denyTools: ["demo/drop_db"] };
+      fs.writeFileSync(p.repoServersPath, JSON.stringify(cfg), "utf8");
+      const pinRes = runCli(["pin", "--root", p.dir]);
+      assert.equal(pinRes.status, 0, pinRes.stderr);
+      const callRes = runCli(["call", "demo", "list_invoices", "--root", p.dir]);
+      assertRefusedEntry(callRes, "servers/.servers.json", "server 'broken'", '"command" must be a string');
+      const execRes = runCli(["exec", "--code", "return 1;", "--root", p.dir, "--os-sandbox", "none"]);
+      assertRefusedEntry(execRes, "servers/.servers.json", "server 'broken'");
+    } finally {
+      fs.rmSync(p.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("69. every well-formed kind of entry still loads", () => {
+    const good = {
+      mcpServers: {
+        mock1: { type: "mock", fixturePath: "fixture.json", statePath: "state.json" },
+        http1: { type: "http", url: "https://example.invalid/mcp", headers: { Authorization: "Bearer x" } },
+        http2: { serverUrl: "http://127.0.0.1:8080/mcp" },
+        sse1: { type: "sse", url: "https://example.invalid/sse" },
+        stdio1: { command: "node", args: ["server.js"], env: { PORT: "8080" } },
+        stdio2: { type: "stdio", command: "npx" },
+      },
+    };
+    assert.doesNotThrow(() => bridge.validateConfigKeys(good, "test config"));
+    const res = callWithConfig(good);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual([...bridge.SERVER_ENTRY_KEYS].sort(), [
+      "args", "command", "env", "fixturePath", "headers", "serverUrl", "statePath", "type", "url",
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// r8: the two home config files are read strictly. Each test gives the bridge
+// a home folder of its own (HOME and USERPROFILE), so the real one is not read.
+// ---------------------------------------------------------------------------
+describe("r8: a malformed home config is refused", () => {
+  let proj;
+  let home;
+
+  beforeEach(() => {
+    proj = makeProject({ withPins: true, repoPolicy: { callerRole: "viewer", denyTools: ["demo/drop_db"] } });
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-r8-home-"));
+    fs.mkdirSync(path.join(home, ".gemini", "antigravity"), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(proj.dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  const claudeFile = () => path.join(home, ".claude.json");
+  const agyFile = () => path.join(home, ".gemini", "antigravity", "mcp_config.json");
+  const withHome = (args) => runCli(args, { env: { HOME: home, USERPROFILE: home } });
+  const call = () => withHome(["call", "demo", "list_invoices", "--root", proj.dir]);
+
+  function assertRefusedHome(res, label, ...needles) {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, /^INVALID_CONFIG: /m);
+    assert.ok(res.stderr.includes(label), `stderr does not name ${label}: ${res.stderr}`);
+    for (const n of needles) assert.ok(res.stderr.includes(n), `stderr does not hold ${n}: ${res.stderr}`);
+    assert.equal(res.stdout.trim(), "", "nothing may be printed on stdout when a home config is refused");
+  }
+
+  it("70. a ~/.claude.json that is not JSON is refused by call, exec and generate", () => {
+    fs.writeFileSync(claudeFile(), '{ "mcpServers": { "x": { "command": "node", } } }', "utf8");
+    assertRefusedHome(call(), "~/.claude.json", "not valid JSON");
+    assertRefusedHome(
+      withHome(["exec", "--code", "return 1;", "--root", proj.dir, "--os-sandbox", "none"]),
+      "~/.claude.json",
+      "not valid JSON"
+    );
+    assertRefusedHome(withHome(["generate", "--root", proj.dir]), "~/.claude.json", "not valid JSON");
+  });
+
+  it("71. a ~/.gemini/antigravity/mcp_config.json that is not JSON is refused", () => {
+    fs.writeFileSync(agyFile(), "{ not json", "utf8");
+    assertRefusedHome(call(), "~/.gemini/antigravity/mcp_config.json", "not valid JSON");
+  });
+
+  it("72. a home config that is not one JSON object, or whose mcpServers is not an object, is refused", () => {
+    fs.writeFileSync(claudeFile(), "[]", "utf8");
+    assertRefusedHome(call(), "~/.claude.json", "must hold one JSON object");
+    fs.writeFileSync(claudeFile(), JSON.stringify({ mcpServers: ["node server.js"] }), "utf8");
+    assertRefusedHome(call(), "~/.claude.json", '"mcpServers" must be a JSON object');
+    fs.rmSync(claudeFile());
+    fs.writeFileSync(agyFile(), "null", "utf8");
+    assertRefusedHome(call(), "~/.gemini/antigravity/mcp_config.json", "must hold one JSON object");
+  });
+
+  it("73. a home server entry with a wrongly typed value is refused, and the value is not printed", () => {
+    fs.writeFileSync(
+      claudeFile(),
+      JSON.stringify({ mcpServers: { homesrv: { command: "node", args: "server.js --token R8-HOME-SECRET" } } }),
+      "utf8"
+    );
+    const res = call();
+    assertRefusedHome(res, "~/.claude.json", "server 'homesrv'", '"args" must be a list of strings');
+    assert.ok(!res.stderr.includes("R8-HOME-SECRET"), "a value from a home config must not be printed");
+    fs.rmSync(claudeFile());
+    fs.writeFileSync(agyFile(), JSON.stringify({ mcpServers: { homesrv: "node server.js" } }), "utf8");
+    assertRefusedHome(call(), "~/.gemini/antigravity/mcp_config.json", "server 'homesrv'", "must be a JSON object");
+  });
+
+  it("74. stated leniency: keys and types owned by the other program, and an empty home file, still load", () => {
+    fs.writeFileSync(
+      claudeFile(),
+      JSON.stringify({
+        numStartups: 3,
+        projects: { "/x": { mcpServers: "not read by the bridge" } },
+        mcpServers: {
+          other: { type: "ws", url: "${OTHER_URL}/mcp", disabled: true, autoApprove: ["a"] },
+          stdio: { type: "stdio", command: "node", args: ["s.js"], env: { A: "1" } },
+        },
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(agyFile(), " \n", "utf8");
+    const res = call();
+    assert.equal(res.status, 0, res.stderr);
+    const loaded = bridge.loadHomeServers(home);
+    assert.deepEqual(Object.keys(loaded).sort(), ["other", "stdio"]);
+    assert.equal(loaded.stdio._source, "claude");
+    const skill = fs.readFileSync(path.join(REPO_ROOT, "mcp-code-mode", "SKILL.md"), "utf8");
+    assert.match(skill, /~\/\.claude\.json/);
+    assert.match(skill, /keys the bridge does not read/);
+  });
+
+  it("75. a home folder with neither file still works", () => {
+    const res = call();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(bridge.loadHomeServers(home), {});
+  });
+
+  it("76. generate warns about a broken tool file under ~/.gemini/antigravity/mcp and writes the rest", () => {
+    const toolDir = path.join(home, ".gemini", "antigravity", "mcp", "localsrv");
+    fs.mkdirSync(toolDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolDir, "ping.json"),
+      JSON.stringify({ name: "ping", description: "Ping the local server", inputSchema: { type: "object", properties: {} } }),
+      "utf8"
+    );
+    fs.writeFileSync(path.join(toolDir, "broken.json"), '{ "name": "broken", R8-TOOL-SECRET', "utf8");
+    const res = withHome(["generate", "--root", proj.dir, "--json"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).files, ["servers/localsrv/ping.ts"]);
+    assert.match(res.stderr, /WARNING: skipped ~\/\.gemini\/antigravity\/mcp\/localsrv\/broken\.json: not valid JSON/);
+    assert.ok(!res.stderr.includes("R8-TOOL-SECRET"), "file content must not be printed");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// r8: round 7 reported that `list` on a folder with no servers/ printed
+// MISSING_SERVERS_DIR and exited 0. On Linux that did not reproduce on the
+// round 7 tree: every command already exited 2. This test is a guard written
+// after the fact: it passed on first run, and no bridge code changed for it.
+// ---------------------------------------------------------------------------
+describe("r8: a missing servers/ folder is exit 2 for list", () => {
+  let dir;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "codemode-r8-noservers-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function assertMissingServers(res) {
+    assert.equal(res.status, 2, `exit ${res.status}; stdout: ${res.stdout}; stderr: ${res.stderr}`);
+    assert.match(res.stderr, /^MISSING_SERVERS_DIR: /m);
+    assert.equal(res.stdout.trim(), "", "nothing may be printed on stdout when servers/ is missing");
+  }
+
+  it("77. list, list --json, list <server> and search exit 2 with MISSING_SERVERS_DIR when servers/ is missing or is a file", () => {
+    for (const args of [["list"], ["list", "--json"], ["list", "demo"], ["search", "invoice"]]) {
+      assertMissingServers(runCli([...args, "--root", dir]));
+    }
+    fs.writeFileSync(path.join(dir, "servers"), "not a folder", "utf8");
+    assertMissingServers(runCli(["list", "--root", dir]));
+    // The same with no proxy re-exec in the way.
+    const noProxy = { HTTPS_PROXY: "", https_proxy: "", HTTP_PROXY: "", http_proxy: "" };
+    assertMissingServers(runCli(["list", "--root", dir], { env: noProxy }));
   });
 });

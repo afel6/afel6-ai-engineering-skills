@@ -7,7 +7,7 @@ description: "Use when a harness, prompt or skill built for an older model feels
 
 Remove the structure a newer model no longer needs, keep the structure that enforces a boundary, and prove every cut on the same tasks before and after.
 
-Source: "Unhobbling agent harnesses", Lance Martin, claude.dev blog (Playbooks), 8 December 2026, https://claude.dev/blog/unhobbling-agent-harnesses/. Its Figure 1: "The 'goldilocks' zone of harness structure changes from model to model." Its advice: "As Claude gets more capable, it's important to get out of Claude's way by removing structure that is no longer helpful." Its headline: "For models like Claude Opus 5 and Claude Fable 5, Claude Code removed over 80% of its system prompt, including many fixed rules, with no measurable loss on coding evaluations."
+Source: "Unhobbling agent harnesses", Lance Martin, claude.dev blog (Playbooks), 8 December 2026, https://claude.dev/blog/unhobbling-agent-harnesses/. Its Figure 1: "The 'goldilocks' zone of harness structure changes from model to model." Its advice: "As Claude gets more capable, it's important to get out of Claude's way by removing structure that is no longer helpful." Its headline (provider self-eval): "For models like Claude Opus 5 and Claude Fable 5, Claude Code removed over 80% of its system prompt, including many fixed rules, with no measurable loss on coding evaluations."
 
 ## Read the three benchmark caveats first
 
@@ -21,21 +21,21 @@ Grouping these as three caveats is this skill's framing; each fact is the articl
 
 Family 1, "Patching a gap that Claude no longer has":
 
-1. Verification rituals. "Double-check your work" instructions that make the agent repeat checks it already runs unprompted. Instead, remove them and check finished work against clear completion criteria. Article: a ritual of repeat lookups raised cost ~23% (1.59¢ to 1.95¢ per ticket) "without any gain in performance".
-2. Redundant review steps. A reviewer on intermediate stages, such as one that checks every tool call. Instead, move review to a single completion check of the final work; the article names `/goal` and dynamic workflows for this. Article: a per-tool-call reviewer raised cost per ticket ~89% (1.81¢ to 3.42¢) and did not improve accuracy.
+1. Verification rituals. "Double-check your work" instructions that make the agent repeat checks it already runs unprompted. Instead, remove them and check finished work against clear completion criteria. Article (provider self-eval): a ritual of repeat lookups raised cost ~23% (1.59¢ to 1.95¢ per ticket) "without any gain in performance".
+2. Redundant review steps. A reviewer on intermediate stages, such as one that checks every tool call. Instead, move review to a single completion check of the final work; the article names `/goal` and dynamic workflows for this. Article (provider self-eval): a per-tool-call reviewer raised cost per ticket ~89% (1.81¢ to 3.42¢) and did not improve accuracy.
 3. Reasoning scaffolds. Scripted thinking: reasoning written out in set tags, or dedicated "think" tools. Instead, rely on the model's native interleaved thinking. Article: "With Opus 5.5, instructions that ask Claude to write out its reasoning may even cause a request to be declined."
 
 Family 2, "Telling Claude how to solve problems":
 
-4. Fixed process guidance. Step order fixed in code, or rules that decide in advance how a task is done. Instead, give the goal, the reasons and the completion criteria, and prescribe steps only where their order or completeness matters. Claude Code's cut of over 80% of its system prompt took out "many fixed rules".
+4. Fixed process guidance. Step order fixed in code, or rules that decide in advance how a task is done. Instead, give the goal, the reasons and the completion criteria, and prescribe steps only where their order or completeness matters. Claude Code's cut of over 80% of its system prompt (provider self-eval) took out "many fixed rules".
 5. Narrow tools. Single-purpose tools that fix in advance what the agent may do; the article: "a narrow tool can become a ceiling". Instead, give general tools with simple interfaces (a shell, SQL) and avoid overlapping single-purpose ones.
-6. Mis-calibrated sub-agents. Fixed sub-agent roles and mandatory delegation. Instead, say when delegation is worthwhile and let the model divide work by the context each part needs. Article: requiring fact-finding to go to a specialist, rather than making one available, raised cost per ticket ~55% (1.63¢ to 2.52¢).
+6. Mis-calibrated sub-agents. Fixed sub-agent roles and mandatory delegation. Instead, say when delegation is worthwhile and let the model divide work by the context each part needs. Article (provider self-eval): requiring fact-finding to go to a specialist, rather than making one available, raised cost per ticket ~55% (1.63¢ to 2.52¢).
 
 Family 3, "Hiding or distorting resource signals":
 
 7. Undersized token budgets. A fixed budget too small for the task, so the agent stops before the work is done. Instead, size budgets to the task and the model. Article: a 6,000-token budget with a countdown for a 12-ticket shift resolved 41% of the last five tickets of each shift (37 of 90), against 100% (90 of 90) with the same countdown from 40,000 tokens.
 8. No sense of time. A time limit the agent cannot see elapsing. Instead, show the real time and token limits it should plan around, and say whether to finish quickly or use the resources available.
-9. Boosters. Emphatic words (IMPORTANT, MUST, CRITICAL) used to push effort; the article: "Boosters are now a secondary, uncalibrated effort signal." Instead, set the effort parameter, and try higher effort before adding instructions. Article: "be extra careful on every ticket" added a refund-history check and raised cost about 11% (1.59¢ to 1.77¢).
+9. Boosters. Emphatic words (IMPORTANT, MUST, CRITICAL) used to push effort; the article: "Boosters are now a secondary, uncalibrated effort signal." Instead, set the effort parameter, and try higher effort before adding instructions. Article (provider self-eval): "be extra careful on every ticket" added a refund-history check and raised cost about 11% (1.59¢ to 1.77¢).
 
 ## Run the audits
 

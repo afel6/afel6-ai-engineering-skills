@@ -14,7 +14,7 @@ Read 5 December 2026 on each vendor's pricing page. Prices change; check the ven
 
 Break-even: a 5-minute write pays for itself after one read, a 1-hour write after two. Anthropic has no 12-hour tier.
 
-Checked against the claude-api skill's prompt-caching reference: the 1.25x and 2x writes, the 0.1x read, the lower read multipliers above, and the break-even counts (two requests for 5-minute, three for 1-hour) all match.
+Checked against the claude-api skill's prompt-caching reference (provider pricing): the 1.25x and 2x writes, the 0.1x read, the lower read multipliers above, and the break-even counts (two requests for 5-minute, three for 1-hour) all match.
 
 ## OpenAI
 

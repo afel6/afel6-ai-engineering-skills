@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.py)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.py)
 
-33 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
+34 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -29,7 +29,8 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `deterministic-agent-harness` | Let a model change live structured state safely: propose-only tools, JSON Patch, validation on a clone, human approval, atomic commit, immutable history. | Production Critical |
 | `executable-decision-graphs` | Skip the model call after routine tool steps: graphs with literal arguments and receipt guards, guarded reuse, certified callback substitution, judged on whole-task tokens (HarnessMM paper). | Research |
 | `mcp-code-mode` | Run MCP tools as code when schemas or outputs flood the context: typed tool files loaded on demand, filtering in a sandbox, pinned server schemas. | Intermediate |
-| `terse-agent-chat` | Keep agent chat minimal during work (decisions, blockers, paths, exact numbers) and expand into a full text-and-diagram explainer artifact only at the end. | Intermediate |
+| `terse-agent-chat` | Keep agent chat minimal during work (decisions, blockers, paths, exact numbers); end ordinary tasks with result and blocker only, and write one text-and-diagram explainer only when the user asks for a deliverable. | Intermediate |
+| `how-to-build-a-skill` | Build or review a skill against one executable standard: provenance for every claim, a source type beside every token figure, no forbidden figure, a checker that can fail and survives non-ASCII input, regression tests, docs that match the code, Windows-safe scripts, stated licences and an install proof. | Intermediate |
 | `evals-and-testing` | Judge whether a change made an LLM, RAG or agent product better: frozen golden set, paired comparison, exact McNemar, CI regression gate. | Production Critical |
 | `judge-calibration` | Calibrate an LLM judge on 50+ human-labelled items (Cohen's kappa, position, length and self-preference bias) before trusting its scores. | Advanced |
 | `otel-genai-tracing` | Trace LLM calls, retrieval, tools and agents with the OpenTelemetry GenAI conventions: content off, allow-list redaction, sampling that keeps errors. | Intermediate |
@@ -211,6 +212,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 | `deterministic-agent-harness` | `scripts/patch-harness-check.py` |
 | `mcp-code-mode` | `scripts/mcp-schema-check.py`, `scripts/codemode.mjs` |
 | `terse-agent-chat` | `scripts/terse-chat-check.py` |
+| `how-to-build-a-skill` | `scripts/skill-build-check.py` |
 | `token-economics-and-caching` | `scripts/cost-check.py` |
 | `air-gapped-deployment` | `scripts/airgap-check.py` |
 | `data-pipelines` | `scripts/pipeline-check.py` |
@@ -225,7 +227,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1285 tests when 0.26.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1630 tests when 0.27.1 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux

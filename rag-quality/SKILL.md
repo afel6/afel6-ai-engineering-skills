@@ -71,7 +71,7 @@ Read references/worked-example.md when you want one project's numbers run throug
 ## Gate regressions in CI
 
 - Set a threshold for each metric before the change lands, and write the thresholds in the repo where the team can see them.
-- A release gate with a minimum score requires at least one scored question: zero scored questions fail the gate, because a minimum score cannot be satisfied by no evidence at all. An empty evaluation file is a failed gate, not a pass. Acceptance test: run the checker on an empty evaluation file with a minimum score requested — it must fail, and its verdict must say that no questions were scored.
+- A release gate with a minimum score requires at least one scored question: zero scored questions fail the gate, because a minimum score cannot be satisfied by no evidence at all. An empty evaluation file is a failed gate, not a pass. Acceptance test: run the checker on an evaluation file whose rows list no relevant documents, with a minimum score requested — it must fail, and its verdict must say that no questions were scored. A file with no record at all (empty, blank lines only, or `[]`) or one that is not UTF-8 text stops with exit code 2 and one line saying nothing was checked.
 - Print the scored count beside every verdict, so a reader can see how many questions the verdict rests on — "Recall@5 0.911 over 40 scored questions", not a bare number.
 - Block a merge when Recall at k, citation accuracy or faithfulness drops below its threshold on the golden set.
 - Block a merge when the verify script fails, when latency p95 rises above its threshold, or when any safety test fails.

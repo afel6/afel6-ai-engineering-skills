@@ -69,6 +69,11 @@ import sys
 import tempfile
 import threading
 
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF_PATH = os.path.normpath(os.path.join(
     HERE, "..", "examples", "deterministic-agent-harness", "atomic_commit.py"))

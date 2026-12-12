@@ -49,11 +49,19 @@ The checks, DEP-01 to DEP-07:
   approver.
 - DEP-07: the summary of what was checked, so the JSON output carries it.
 
-Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, warnings also fail. Standard library only.
+Exit code 0 means no failing check; 1 means at least one check failed,
+which includes a record that cannot be read (DEP-01). With --strict,
+warnings also fail. Exit code 2 means the path does not exist, a
+directory does not hold exactly one .json file, or the --waivers file
+cannot be read. Standard library only.
 
 A record that is empty, or that is missing a required section, fails
 instead of passing silently: no evidence cannot satisfy a release gate.
+A waiver (--waivers) cannot change that: a record that cannot be read,
+is not a JSON object or is empty fails DEP-01 whatever the waivers file
+says, because no check ran that a waiver could cover. A waiver entry
+whose id or file is missing, blank or not text is skipped with a
+warning on stderr; it never matches every finding.
 The number of fields checked is printed beside every verdict, so a
 reader can see what the verdict rests on.
 
@@ -113,6 +121,15 @@ def _named(value):
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def _is_positive_whole(value):
+    """True for a whole number above zero: an integer, or a float JSON
+    wrote for one (3e4, 30000.0). Booleans, NaN, Infinity and fractions
+    are not."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value > 0 and (isinstance(value, int) or value.is_integer())
 
 
 def read_record(path):
@@ -238,13 +255,10 @@ def evaluate(obj, filename):
             fail("DEP-03", "canary promotion threshold is above the rollback threshold",
                  f"promote_error_rate {canary['promote_error_rate']}, rollback_error_rate {canary['rollback_error_rate']}",
                  "A step cannot be both promotable and due for rollback: set promote_error_rate at or below rollback_error_rate.")
-        if "min_requests_per_step" in canary and not (
-                isinstance(canary["min_requests_per_step"], int)
-                and not isinstance(canary["min_requests_per_step"], bool)
-                and canary["min_requests_per_step"] > 0):
-            fail("DEP-03", "canary 'min_requests_per_step' is not a positive integer",
+        if "min_requests_per_step" in canary and not _is_positive_whole(canary["min_requests_per_step"]):
+            fail("DEP-03", "canary 'min_requests_per_step' is not a positive whole number",
                  f"min_requests_per_step: {canary['min_requests_per_step']!r}",
-                 "Record the minimum sample per step as a whole number above zero.")
+                 "Record the minimum sample per step as a whole number above zero (30000, or 3e4).")
         if "steps" in canary and not (
                 isinstance(canary["steps"], list) and canary["steps"]
                 and all(_is_number(x) and 0 < x <= 100 for x in canary["steps"])):
@@ -405,6 +419,9 @@ def load_waivers(path):
     Format: {"waivers": [{"id", "file", "reason", "owner", "expires"}]}.
     A waiver without a parseable expiry date is invalid and skipped with
     a warning on stderr — an exception with no expiry is not an exception.
+    A waiver whose id or file is missing, not a string or blank is
+    skipped the same way: an empty file string is part of every path,
+    so it would waive every finding with that id.
     """
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
@@ -428,8 +445,9 @@ def load_waivers(path):
                 file=sys.stderr,
             )
             continue
-        if "id" not in w or "file" not in w:
-            print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
+        if not all(isinstance(w.get(key), str) and w[key].strip() for key in ("id", "file")):
+            print(f"warning: skipping waiver without id and file (both must be non-empty text): {w}",
+                  file=sys.stderr)
             continue
         waivers.append(w)
     return waivers
@@ -606,7 +624,8 @@ def main(argv=None):
 
     filename = os.path.basename(record_path)
     obj, read_problems = read_record(record_path)
-    findings = [
+    # Findings no waiver covers: the record could not be read, is not an object or is empty.
+    unwaivable = [
         {
             "id": "DEP-01",
             "severity": "FAIL",
@@ -621,9 +640,11 @@ def main(argv=None):
     scanned = 1
     unreadable = sum(1 for _, msg in read_problems if msg.startswith("cannot read file"))
 
+    findings = []
     if obj is not None:
-        more, summary = evaluate(obj, filename)
-        findings += more
+        findings, summary = evaluate(obj, filename)
+        if not obj:
+            unwaivable, findings = unwaivable + findings, []
     else:
         summary = {"n_checked": 0, "n_sections": 0}
 
@@ -631,6 +652,7 @@ def main(argv=None):
     if args.waivers:
         waivers = load_waivers(args.waivers)
         waived = apply_waivers(findings, waivers)
+    findings = unwaivable + findings
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")

@@ -26,6 +26,7 @@
 # rejoined to the names the listing numbers and the code requires,
 # and the result was verified to compile with python -m py_compile.
 # Two changes of logic were made after transcription: limits raise LimitReached, and tool_bash runs one program without a shell.
+# Files are read and written, and a child's output decoded, as UTF-8 whatever the locale.
 from __future__ import annotations
 import asyncio, json, pathlib, shlex, subprocess
 from dataclasses import dataclass, field
@@ -46,20 +47,20 @@ def tool_bash(cmd: str | list[str]) -> str:
     argv = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
     if not argv:
         return "ERROR: empty command"
-    r = subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=120)
+    r = subprocess.run(argv, shell=False, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     return _truncate(f"exit={r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}")
 
 def tool_read_file(path: str, offset: int = 0, limit: int = 2000) -> str:
-    lines = pathlib.Path(path).read_text().splitlines()
+    lines = pathlib.Path(path).read_text(encoding="utf-8").splitlines()
     return _truncate("\n".join(f"{i+1:4}: {ln}" for i, ln in enumerate(lines[offset:offset + limit])))
 
 def tool_write_file(path: str, content: str) -> str:
-    pathlib.Path(path).write_text(content); return f"wrote {len(content)} bytes"
+    pathlib.Path(path).write_text(content, encoding="utf-8"); return f"wrote {len(content)} bytes"
 
 def tool_search_replace(path: str, search: str, replace: str) -> str:
-    p = pathlib.Path(path); text = p.read_text()
+    p = pathlib.Path(path); text = p.read_text(encoding="utf-8")
     if text.count(search) != 1: return f"ERROR: search string occurs {text.count(search)}x; must be unique"
-    p.write_text(text.replace(search, replace, 1)); return "OK"
+    p.write_text(text.replace(search, replace, 1), encoding="utf-8"); return "OK"
 
 TOOLS = {"bash": tool_bash, "read_file": tool_read_file,
          "write_file": tool_write_file, "search_replace": tool_search_replace}
@@ -69,7 +70,7 @@ def discover_context(cwd: pathlib.Path = pathlib.Path.cwd()) -> str:
     parts = []
     for p in reversed([cwd, *cwd.parents]):  # root-to-leaf
         md = p / "AGENTS.md"
-        if md.exists(): parts.append(f"<ctx path='{md}'>\n{md.read_text()}\n</ctx>")
+        if md.exists(): parts.append(f"<ctx path='{md}'>\n{md.read_text(encoding='utf-8')}\n</ctx>")
     return "\n".join(parts)
 
 # ---- Middleware pipeline (Recommendation 1) ----

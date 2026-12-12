@@ -19,7 +19,11 @@ With --strict, any warning also fails the run, and so does any path the
 scan could not read — a source file, a built artifact in an output
 directory, or a path the walk could not traverse — a scan with
 incomplete coverage cannot vouch for what it never saw, so the release
-verdict is withheld. Standard library only.
+verdict is withheld. A file that is not UTF-8 text (UTF-16, random
+bytes) counts as a path the scan could not read. Exit code 2 means the
+input could not be used: the path is not a directory, or it holds no
+readable source file, so nothing was checked; the run prints one line
+saying so, with or without --strict. Standard library only.
 
 A finding is a signal to look, not a verdict: read the flagged line before
 you fix or waive it. To record a justified exception, put an ignore comment
@@ -103,11 +107,17 @@ import re
 import sys
 from datetime import date
 
+# A run from an installed skill must leave the skill folder as it was
+# installed. Python would write a __pycache__ folder beside the Python
+# files this script loads, so bytecode writing is switched off first.
+sys.dont_write_bytecode = True
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from js_statements import (
         js_string_spans,
         normalize_js_statements,
+        source_lines,
         strip_js_strings,
     )
 except ModuleNotFoundError as exc:
@@ -260,11 +270,16 @@ def is_test_file(rel):
 
 
 def read_text(path):
+    """The file's text, or None when it cannot be read as UTF-8 text
+    (permission denied, UTF-16, random bytes): such a file is counted
+    and named as unreadable, never skipped in silence. A NUL character
+    marks UTF-16 without a BOM, which decodes as UTF-8 but is not text."""
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    except OSError:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
         return None
+    return None if "\x00" in text else text
 
 
 def _readable(path):
@@ -371,7 +386,7 @@ def check_vib01(path, text):
         r"|\[\s*['\"][^'\"]*(" + TOKEN_WORDS + r")[^'\"]*['\"]\s*\])",
         re.IGNORECASE,
     )
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-01"):
             continue
         if pattern.search(line) or prop.search(line):
@@ -385,7 +400,7 @@ def check_vib02(path, text):
     pattern = re.compile(
         r"\b(NEXT_PUBLIC|VITE)_([A-Z0-9_]*?(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE))\b"
     )
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-02"):
             continue
         for m in pattern.finditer(line):
@@ -552,7 +567,8 @@ def _regex_python_sql_findings(lines):
 
 
 _JS_SQL_SHAPE_RE = re.compile(
-    r"(?:^|[(;]|__X__)\s*(?:EXPLAIN\s+(?:ANALYZE\s+)?)?(?:"
+    r"(?:^|[(;]|__X__)\s*(?:(?:/\*.*?\*/|--[^\n]*(?:\n|$))\s*)*"
+    r"(?:EXPLAIN\s+(?:ANALYZE\s+)?)?(?:"
     r"(SELECT)\b.*?\b(FROM)\b"
     r"|(INSERT)\s+(INTO)\b"
     r"|(UPDATE)\s+(?:ONLY\s+)?[A-Za-z_\"][A-Za-z0-9_\".]*(?:\s+(?:AS\s+)?[A-Za-z_]\w*)?\s+(SET)\b"
@@ -569,13 +585,23 @@ def _looks_like_sql(sql_text):
     """True when text reads as a SQL statement, not an English sentence.
 
     The statement must start the text (or follow an opening bracket, a
-    semicolon or an interpolated value), and its keywords must share one
-    case style: SELECT..FROM, select..from or Select..From. A UI string
-    such as "Select a plan from the list" or "Delete from cart" mixes a
-    capitalised verb with a lower-case "from", so it is not SQL.
+    semicolon or an interpolated value); SQL comments (/* ... */ or
+    -- to the end of the line) may come before it. A UI string such as
+    "Select a plan from the list" or "Delete from cart" starts with a
+    capitalised verb and goes on with a lower-case "from", so it is not
+    SQL: a capitalised verb counts only when the second keyword is
+    capitalised too (Select..From). An all-upper or all-lower verb
+    counts with the second keyword in any case (SELECT..from,
+    select..FROM), because a sentence does not start that way but
+    hand-written SQL often does. Not caught: SQL written with a
+    capitalised verb and a lower-case second keyword ("Select * from
+    users"). Still flagged: a sentence that starts with an all-lower or
+    all-upper verb ("select a file from your computer", "DELETE FROM
+    CART?").
     """
     for m in _JS_SQL_SHAPE_RE.finditer(sql_text):
-        if len({_case_style(g) for g in m.groups() if g}) == 1:
+        verb, second = [_case_style(g) for g in m.groups() if g]
+        if verb != "mixed" or second == "mixed":
             return True
     return False
 
@@ -628,7 +654,7 @@ def check_vib03(path, text):
     it falsely flagged a static f-string with no interpolation.
     """
     findings = []
-    lines = text.splitlines()
+    lines = source_lines(text)
     # $queryRawUnsafe with ${...} interpolation (both tagged template and call form): genuinely unsafe.
     for m in re.finditer(r"\$queryRawUnsafe\s*\(?\s*`[^`]*\$\{", text, re.DOTALL):
         line_no = text.count("\n", 0, m.start()) + 1
@@ -685,7 +711,7 @@ def check_vib03(path, text):
 def check_vib04(path, text):
     """Math.random / random.* used to make a token."""
     findings = []
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-04"):
             continue
         low = line.lower()
@@ -703,7 +729,7 @@ def check_vib05(path, text):
         re.compile(r"alg\w*\s*[:=]\s*['\"]none['\"]", re.IGNORECASE),
         re.compile(r"algorithms\s*[:=]\s*\[[^\]]*['\"]none['\"]", re.IGNORECASE),
     ]
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-05"):
             continue
         if any(p.search(line) for p in patterns):
@@ -720,9 +746,9 @@ def check_vib06(path, text):
         stmt = text[m.start():text.find(";", m.start())]
         if "security_invoker" not in stmt.lower():
             line_no = text.count("\n", 0, m.start()) + 1
-            if ignored(text.splitlines()[line_no - 1], "VIB-06"):
+            if ignored(source_lines(text)[line_no - 1], "VIB-06"):
                 continue
-            findings.append((line_no, "view without security_invoker — review whether it exposes RLS-protected rows; not every view needs it", redact_evidence(text.splitlines()[line_no - 1].strip())))
+            findings.append((line_no, "view without security_invoker — review whether it exposes RLS-protected rows; not every view needs it", redact_evidence(source_lines(text)[line_no - 1].strip())))
     return findings
 
 
@@ -730,7 +756,7 @@ def check_vib07(path, text):
     """Source maps shipped in build output (config flag)."""
     findings = []
     if re.search(r"productionBrowserSourceMaps\s*:\s*true", text):
-        for i, line in enumerate(text.splitlines(), 1):
+        for i, line in enumerate(source_lines(text), 1):
             if ignored(line, "VIB-07"):
                 continue
             if "productionBrowserSourceMaps" in line:
@@ -753,7 +779,7 @@ def check_vib09(path, text):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-09"):
             continue
         if _SECRET_VALUE_RE.search(line):
@@ -786,7 +812,7 @@ def check_vib10(path, text):
     )
     cli_host = re.compile(r"--host[= ]0\.0\.0\.0\b")
     call_bind = re.compile(r"\b(bind|listen|serve)\s*\([^)]*['\"]0\.0\.0\.0['\"]")
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-10"):
             continue
         hit = False
@@ -903,7 +929,7 @@ def _js_secret_findings(path, text):
     finding VIB-09 already fires on the first line is not repeated.
     """
     findings = []
-    lines = text.splitlines()
+    lines = source_lines(text)
     for stmt in normalize_js_statements(text):
         code = strip_js_strings(stmt.text)
         # Every sensitive-named assignment or object key in the statement
@@ -993,7 +1019,7 @@ def check_vib12(path, text):
         tree = ast.parse(text)
     except SyntaxError:
         return findings
-    lines = text.splitlines()
+    lines = source_lines(text)
 
     def check_value(line_no, value_node):
         if _contains_env_call(value_node):
@@ -1232,6 +1258,13 @@ def main(argv=None):
     unreadable_paths.update(built_paths)
     unreadable_paths.update(traversal_errors)
     unreadable = len(unreadable_paths)
+    if scanned == 0 and not any(artifacts.values()):
+        # Nothing was read, so no check ran: that is not a pass.
+        gap = (f"; {unreadable} path(s) could not be read: " + ", ".join(sorted(unreadable_paths)[:5])
+               + (" ..." if unreadable > 5 else "")) if unreadable else ""
+        print(f"audit-vibecode: nothing was checked: no readable source file "
+              f"({', '.join(sorted(CODE_EXTS))} or .env) in {root}{gap}", file=sys.stderr)
+        return 2
     for cid, items in artifacts.items():
         for line_no, msg, snippet in items:
             found[cid].append((snippet if snippet else root, line_no, msg, ""))

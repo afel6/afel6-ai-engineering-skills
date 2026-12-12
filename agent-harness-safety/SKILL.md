@@ -87,7 +87,7 @@ Read references/pre-tool-guard.md for the full rule list, the payload fields, th
 ## Require human approval for risky actions
 
 - Require a human click before the agent sends an email, shares a file, deletes data or issues a refund. Show the approver the target and the effect before the action runs.
-- Bind each approval to the exact actor, target, action and amount shown. Refuse a replayed or widened one: approval for agent A to refund $50 on order 123 does not cover agent B, order 124, deletion, or $500.
+- Bind each approval to the exact actor, target, action and amount shown. Refuse a replayed or widened one: approval for agent A to refund 50 USD on order 123 does not cover agent B, order 124, deletion, or 500 USD.
 - Make every approval single-use, including simultaneous use: two requests carrying the same approval at once honour exactly one.
 - Refuse by default when approval is missing, expired or unclear.
 - Let the agent draft the risky action; never let it execute the draft on its own.
