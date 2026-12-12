@@ -79,8 +79,8 @@ Run it only on staging, with test accounts you created. Never run it against pro
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app>` checks the greppable items (localStorage tokens, public-prefix secrets, raw SQL, `Math.random` tokens, `alg: none`, source maps, exposed `.git`, hardcoded secrets, 0.0.0.0 binds) and exits non-zero on a failure.
-- Exit code 2 means nothing was checked: the path holds no readable source file. Exit code 3 means the script itself crashed. Treat either result as not checked and report the error text.
-- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --strict` also fails on warnings and on any path it could not read. Do not ship on a partial scan.
+- Exit code 2 means the scan gives no verdict, with or without `--strict`: the path holds no readable source file, or the scan could not read part of it. In the second case it still prints its findings for the files it read, then one line on stderr naming the paths. Exit code 3 means the script itself crashed. Treat either result as not checked and report the error text.
+- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --strict` also fails on warnings. Do not ship on a partial scan.
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --no-evidence` omits excerpts. Use it when you share output.
 - To waive a reviewed finding, pass `--waivers <file>`. Use `${CLAUDE_SKILL_DIR}/scripts/waivers.example.json` as the starter template: each waiver needs a reason, an owner and an expiry date.
 - The script finds a secret; it does not rotate it. See Before you build for what to do next.

@@ -15,15 +15,17 @@ Usage:
     python3 audit-vibecode.py /path/to/your/app --waivers scripts/waivers.json
 
 Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run, and so does any path the
-scan could not read — a source file, a built artifact in an output
-directory, or a path the walk could not traverse — a scan with
-incomplete coverage cannot vouch for what it never saw, so the release
-verdict is withheld. A file that is not UTF-8 text (UTF-16, random
-bytes) counts as a path the scan could not read. Exit code 2 means the
-input could not be used: the path is not a directory, or it holds no
-readable source file, so nothing was checked; the run prints one line
-saying so, with or without --strict. Standard library only.
+With --strict, any warning also fails the run. Exit code 2 means the
+input could not be used, with or without --strict, and the run prints
+one line on stderr saying so: the path is not a directory; or it holds
+no readable source file, so nothing was checked; or the scan could not
+read part of it — a source file, a built artifact in an output
+directory, or a path the walk could not traverse. A scan with
+incomplete coverage cannot vouch for what it never saw, so it gives no
+verdict: the report over the files that were read is still printed,
+but the exit code is 2 even when that report has failures. A file that
+is not UTF-8 text (UTF-16, random bytes) counts as a path the scan
+could not read. Standard library only.
 
 A finding is a signal to look, not a verdict: read the flagged line before
 you fix or waive it. To record a justified exception, put an ignore comment
@@ -1213,6 +1215,20 @@ def apply_waivers(found, waivers):
     return active, waived, expired
 
 
+def incomplete_scan_line(name, paths, scanned):
+    """The one stderr line for a scan that read some files but not all.
+
+    House rule: fail closed. A scan that could not read part of its
+    input gives no verdict, so the run exits 2 with this line, with or
+    without --strict. The report over the files that were read is still
+    printed on stdout, so a real finding is not hidden.
+    """
+    shown = ", ".join(paths[:5]) + (" ..." if len(paths) > 5 else "")
+    return (f"{name}: incomplete scan, no verdict: {len(paths)} path(s) could not be read: {shown}; "
+            f"the report covers only the {scanned} file(s) that were read; fix or remove each path "
+            "(a file must be readable UTF-8 text, a link must point inside the scanned folder), then run again")
+
+
 def main(argv=None):
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
@@ -1328,7 +1344,10 @@ def main(argv=None):
             "findings": findings,
         }
         print(json.dumps(out, indent=2))
-        return 1 if failed or (args.strict and warned) or (args.strict and unreadable) else 0
+        if unreadable:
+            print(incomplete_scan_line("audit-vibecode", sorted(unreadable_paths), scanned), file=sys.stderr)
+            return 2
+        return 1 if failed or (args.strict and warned) else 0
 
     print(f"vibecode-security audit — {root}\n")
     for cid in sorted(CHECKS):
@@ -1361,11 +1380,13 @@ def main(argv=None):
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
         shown = sorted(unreadable_paths)[:5]
         print("Unreadable: " + ", ".join(shown) + (" ..." if len(unreadable_paths) > 5 else ""))
-    if args.strict and unreadable:
-        print(f"WITHHELD — the release verdict is withheld: {unreadable} path(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
+        print(f"WITHHELD — no verdict: {unreadable} path(s) could not be read, so coverage is incomplete and this run exits 2. Fix or remove each path, then run again.")
     print("Not checked here (needs a human): IDOR console test, prompt injection,")
     print("price-from-browser, SSRF allowlist, rate limits — see vibecode-security/SKILL.md.")
-    if failed or (args.strict and warned) or (args.strict and unreadable):
+    if unreadable:
+        print(incomplete_scan_line("audit-vibecode", sorted(unreadable_paths), scanned), file=sys.stderr)
+        return 2
+    if failed or (args.strict and warned):
         return 1
     return 0
 

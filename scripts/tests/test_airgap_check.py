@@ -1084,8 +1084,10 @@ class TestNoEvidence(unittest.TestCase):
 
 
 class TestStrictCoverage(unittest.TestCase):
-    """--strict and unreadable files: a scan that could not read some
-    files cannot vouch for them, so the release verdict is withheld.
+    """Unreadable files: a scan that could not read some files cannot
+    vouch for them, so the verdict is withheld and the run exits 2,
+    with or without --strict (round 9; before that only --strict
+    failed, with exit 1).
 
     The unreadable file is a dangling symlink: chmod 0 does not stop
     root, but open() on a link with no target raises, which is exactly
@@ -1094,21 +1096,23 @@ class TestStrictCoverage(unittest.TestCase):
 
     def test_strict_fails_on_unreadable_file(self):
         code, out = run_check_with_broken_link(args=["--strict"])
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 2, out)
         self.assertIn("INCOMPLETE", out)
         self.assertIn("WITHHELD", out)
 
-    def test_non_strict_warns_but_passes(self):
-        # The default keeps working: warn, report the gap, exit 0.
+    def test_non_strict_gives_no_verdict_either(self):
+        # Round 9: the house rule is fail closed. A scan that could not
+        # read part of its input exits 2 without --strict as well, and
+        # still prints the report over what it read.
         code, out = run_check_with_broken_link()
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 2, out)
         self.assertIn("INCOMPLETE", out)
-        self.assertNotIn("WITHHELD", out)
+        self.assertIn("WITHHELD", out)
 
     def test_strict_json_fails_on_unreadable_file(self):
         code, out = run_check_with_broken_link(args=["--strict", "--json"])
         data = json.loads(out)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 2, out)
         self.assertEqual(data["unreadable_files"], 1)
 
     def test_strict_fails_on_unreadable_built_artifact(self):
@@ -1125,7 +1129,7 @@ class TestStrictCoverage(unittest.TestCase):
             cmd = [sys.executable, SCRIPT, root, "--strict", "--json"]
             proc = subprocess.run(cmd, capture_output=True, text=True)
             data = json.loads(proc.stdout)
-            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertEqual(proc.returncode, 2, proc.stdout)
             self.assertEqual(data["unreadable_files"], 1)
             self.assertIn("dist/bundle.js", data["unreadable_paths"])
 
@@ -1141,7 +1145,7 @@ class TestStrictCoverage(unittest.TestCase):
             os.symlink("missing-dir", os.path.join(src, "broken-dir"))
             cmd = [sys.executable, SCRIPT, root, "--strict"]
             proc = subprocess.run(cmd, capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertEqual(proc.returncode, 2, proc.stdout)
             self.assertIn("INCOMPLETE", proc.stdout)
             self.assertIn("WITHHELD", proc.stdout)
             self.assertIn("src/broken-dir", proc.stdout)
@@ -1200,10 +1204,10 @@ class TestProjectBoundary(unittest.TestCase):
 
             buf = io.StringIO()
             with mock.patch("builtins.open", spy):
-                with contextlib.redirect_stdout(buf):
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
                     code = airgap.main([root, "--strict"])
             out = buf.getvalue()
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 2, out)
             self.assertIn("WITHHELD", out)
             self.assertIn("src/evil.js", out)
             self.assertNotIn(external_real, opened)
@@ -1221,7 +1225,7 @@ class TestProjectBoundary(unittest.TestCase):
             cmd = [sys.executable, SCRIPT, root, "--strict", "--json"]
             proc = subprocess.run(cmd, capture_output=True, text=True)
             data = json.loads(proc.stdout)
-            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertEqual(proc.returncode, 2, proc.stdout)
             self.assertEqual(data["unreadable_files"], 1)
             self.assertIn("src/evil.js", data["unreadable_paths"])
             self.assertEqual(data["scanned_files"], 1)

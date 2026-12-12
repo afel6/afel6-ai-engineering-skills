@@ -1717,23 +1717,62 @@ function realOrSame(p) {
   }
 }
 
-export function sandboxScratchBase() {
-  if (process.platform !== "win32") return os.tmpdir();
-  const explicit = process.env.CODEMODE_TMPDIR;
+/**
+ * The folder under which each srt run gets its own scratch folder.
+ *
+ * - CODEMODE_TMPDIR, when set, is used on every system. It must be an
+ *   absolute path (on Windows with a drive letter or a \\server\share root),
+ *   because srt's settings name the run folder and a relative path would
+ *   mean a different folder to each process.
+ * - Otherwise, outside Windows: the system temp folder.
+ * - Otherwise, on Windows: <ProgramData>\srt\tmp. Reported from one Windows
+ *   11 laptop: without srt's profile read grant the sandbox account cannot
+ *   read %TEMP%, which lives inside the user's profile, and the bridge
+ *   refuses to run code while that grant is in place
+ *   (SANDBOX_HOME_READABLE).
+ *
+ * A folder that cannot be created is an error (SCRATCH_DIR_UNUSABLE, exit 2
+ * from the command line), never a silent move to another folder: on Windows
+ * the other folder is the one the sandbox account cannot read.
+ *
+ * platform, env, tmpdir and mkdir are arguments so that the Windows branch
+ * can be tested on any system; each defaults to the real one.
+ */
+export function sandboxScratchBase({
+  platform = process.platform,
+  env = process.env,
+  tmpdir = os.tmpdir,
+  mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
+} = {}) {
+  const isWin = platform === "win32";
+  const p = isWin ? path.win32 : path.posix;
+  const create = (dir, hint) => {
+    try {
+      mkdir(dir);
+    } catch (err) {
+      throw new BridgeError(
+        "SCRATCH_DIR_UNUSABLE",
+        `cannot create the sandbox scratch folder ${toPosix(dir)} (${(err && err.code) || "error"}); ${hint}, then run again`
+      );
+    }
+    return dir;
+  };
+  const explicit = env.CODEMODE_TMPDIR;
   if (explicit) {
-    fs.mkdirSync(explicit, { recursive: true });
-    return explicit;
+    const absolute = p.isAbsolute(explicit) && (!isWin || /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(explicit));
+    if (!absolute) {
+      throw new BridgeError(
+        "INVALID_TMPDIR",
+        `CODEMODE_TMPDIR must be an absolute path${isWin ? " with a drive letter" : ""} (got ${toPosix(explicit)})`
+      );
+    }
+    return create(explicit, "point CODEMODE_TMPDIR at a folder you can write to");
   }
-  // On Windows without a profile read grant, %TEMP% lives inside the user's
-  // profile (AppData\Local\Temp) and is unreadable to srt-sandbox; use a
-  // non-profile scratch folder under ProgramData\srt\tmp instead.
-  const pd = path.join(process.env.ProgramData || "C:\\ProgramData", "srt", "tmp");
-  try {
-    fs.mkdirSync(pd, { recursive: true });
-    return pd;
-  } catch {
-    return os.tmpdir();
-  }
+  if (!isWin) return tmpdir();
+  return create(
+    p.join(env.ProgramData || "C:\\ProgramData", "srt", "tmp"),
+    "set CODEMODE_TMPDIR to an absolute path of a folder outside your user profile that you can write to"
+  );
 }
 
 function srtLaunch(srtPath, root, memoryMb, bootstrapSource, runPayload) {

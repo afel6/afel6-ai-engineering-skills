@@ -105,7 +105,8 @@ class NothingChecked(unittest.TestCase):
 
 class UnreadableIsCounted(unittest.TestCase):
     """A candidate file that is not readable as text is counted and named,
-    and --strict fails even when other files were read."""
+    and the run gives no verdict (exit 2) even when other files were
+    read, with or without --strict (round 9)."""
 
     def test_strict_fails_and_names_a_file_that_is_not_text(self):
         for script in SCANNERS:
@@ -118,9 +119,9 @@ class UnreadableIsCounted(unittest.TestCase):
                     self.assertEqual(data["scanned_files"], 1, out)
                     self.assertEqual(data["unreadable_files"], 1, out)
                     self.assertIn(bad_name(script), data["unreadable_paths"])
-                    self.assertEqual(rc, 1, out + err)
+                    self.assertEqual(rc, 2, out + err)
                     rc, out, err = scan(script, files, "--strict")
-                    self.assertEqual(rc, 1, out + err)
+                    self.assertEqual(rc, 2, out + err)
                     self.assertIn("1 path(s) could not be read", out)
                     self.assertIn(bad_name(script), out)
 
@@ -130,6 +131,7 @@ class UnreadableIsCounted(unittest.TestCase):
             with self.subTest(script=script):
                 files = {good_name: good_text, bad_name(script): UNREADABLE["UTF-16 with BOM"]}
                 rc, out, err = scan(script, files)
+                self.assertEqual(rc, 2, out + err)
                 self.assertIn("INCOMPLETE", out)
                 self.assertIn(bad_name(script), out)
 
@@ -145,7 +147,7 @@ class UnreadableIsCounted(unittest.TestCase):
                     rc, out, err = run(script, d, "--strict")
                 finally:
                     os.chmod(os.path.join(d, bad_name(script)), 0o600)
-                self.assertEqual(rc, 1, out + err)
+                self.assertEqual(rc, 2, out + err)
                 self.assertIn(bad_name(script), out)
 
 

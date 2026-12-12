@@ -17,15 +17,17 @@ Usage:
     python3 airgap-check.py /path/to/your/app --no-evidence   # findings without excerpts
 
 Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run, and so does any path the
-scan could not read — a source file, a built artifact in an output
-directory, or a path the walk could not traverse — a scan with
-incomplete coverage cannot vouch for what it never saw, so the release
-verdict is withheld. A file that is not UTF-8 text (UTF-16, random
-bytes) counts as a path the scan could not read. Exit code 2 means the
-input could not be used: the path is not a directory, or it holds no
-readable code or config file, so nothing was checked; the run prints one line
-saying so, with or without --strict. Standard library only.
+With --strict, any warning also fails the run. Exit code 2 means the
+input could not be used, with or without --strict, and the run prints
+one line on stderr saying so: the path is not a directory; or it holds
+no readable code or config file, so nothing was checked; or the scan
+could not read part of it — a source file, a built artifact in an
+output directory, or a path the walk could not traverse. A scan with
+incomplete coverage cannot vouch for what it never saw, so it gives no
+verdict: the report over the files that were read is still printed,
+but the exit code is 2 even when that report has failures. A file that
+is not UTF-8 text (UTF-16, random bytes) counts as a path the scan
+could not read. Standard library only.
 
 Checks:
     AIR-01  FAIL  outbound call to a known hosted-model/API host,
@@ -1394,6 +1396,20 @@ def scan(root, allow_hosts):
     return findings, stats
 
 
+def incomplete_scan_line(name, paths, scanned):
+    """The one stderr line for a scan that read some files but not all.
+
+    House rule: fail closed. A scan that could not read part of its
+    input gives no verdict, so the run exits 2 with this line, with or
+    without --strict. The report over the files that were read is still
+    printed on stdout, so a real finding is not hidden.
+    """
+    shown = ", ".join(paths[:5]) + (" ..." if len(paths) > 5 else "")
+    return (f"{name}: incomplete scan, no verdict: {len(paths)} path(s) could not be read: {shown}; "
+            f"the report covers only the {scanned} file(s) that were read; fix or remove each path "
+            "(a file must be readable UTF-8 text, a link must point inside the scanned folder), then run again")
+
+
 def main(argv=None):
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
@@ -1446,7 +1462,10 @@ def main(argv=None):
             "findings": findings,
         }
         print(json.dumps(out, indent=2))
-        return 1 if failed or (args.strict and warned) or (args.strict and stats["unreadable_files"]) else 0
+        if stats["unreadable_files"]:
+            print(incomplete_scan_line("airgap-check", stats["unreadable_paths"], stats["scanned_files"]), file=sys.stderr)
+            return 2
+        return 1 if failed or (args.strict and warned) else 0
 
     print(f"airgap check — {root}")
     if allow_hosts:
@@ -1467,12 +1486,14 @@ def main(argv=None):
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
         shown = stats["unreadable_paths"][:5]
         print("Unreadable: " + ", ".join(shown) + (" ..." if len(stats["unreadable_paths"]) > 5 else ""))
-    if args.strict and stats["unreadable_files"]:
-        print(f"WITHHELD — the release verdict is withheld: {stats['unreadable_files']} path(s) could not be read, so coverage is incomplete. Fix the permissions, exclude the path in writing with a reason, or re-run.")
+        print(f"WITHHELD — no verdict: {stats['unreadable_files']} path(s) could not be read, so coverage is incomplete and this run exits 2. Fix or remove each path, then run again.")
     print("A clean result means only that no outbound calls were found by these patterns.")
     print("It does NOT mean this system is air-gapped — run the network-off test and")
     print("read the egress logs, as the air-gapped-deployment skill says.")
-    if failed or (args.strict and warned) or (args.strict and stats["unreadable_files"]):
+    if stats["unreadable_files"]:
+        print(incomplete_scan_line("airgap-check", stats["unreadable_paths"], stats["scanned_files"]), file=sys.stderr)
+        return 2
+    if failed or (args.strict and warned):
         return 1
     return 0
 

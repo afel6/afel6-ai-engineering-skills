@@ -1771,3 +1771,153 @@ describe("r8: a missing servers/ folder is exit 2 for list", () => {
     assertMissingServers(runCli(["list", "--root", dir], { env: noProxy }));
   });
 });
+
+// ---------------------------------------------------------------------------
+// r9: the srt scratch folder (sandboxScratchBase)
+//
+// The folder choice was first written on one Windows laptop: it read
+// process.platform and process.env directly, so no test on another system
+// could reach the Windows branch, CODEMODE_TMPDIR was ignored outside
+// Windows, and a failed create fell back to the system temp folder without a
+// word. The function now takes platform, env, tmpdir and mkdir as arguments
+// (each defaults to the real one), so the tests below run the Windows branch
+// on any system. They prove the choice the function makes. They are not a
+// Windows run: what srt's sandbox account can read is only known on Windows.
+// ---------------------------------------------------------------------------
+describe("r9: the srt scratch folder is chosen the same way on every system and never falls back in silence", () => {
+  const made = [];
+  const mkdirOk = (dir) => { made.push(dir); };
+  const mkdirFails = (code) => (dir) => {
+    made.push(dir);
+    throw Object.assign(new Error(`${code}: operation not permitted, mkdir '${dir}'`), { code });
+  };
+  const neverTmp = () => { throw new Error("the system temp folder must not be asked for here"); };
+
+  beforeEach(() => { made.length = 0; });
+
+  it("82. on Windows with no CODEMODE_TMPDIR the folder is <ProgramData>\\srt\\tmp, joined with Windows rules on any system", () => {
+    const base = bridge.sandboxScratchBase({ platform: "win32", env: { ProgramData: "D:\\PD" }, tmpdir: neverTmp, mkdir: mkdirOk });
+    assert.equal(base, "D:\\PD\\srt\\tmp");
+    assert.deepEqual(made, ["D:\\PD\\srt\\tmp"]);
+    const noVar = bridge.sandboxScratchBase({ platform: "win32", env: {}, tmpdir: neverTmp, mkdir: mkdirOk });
+    assert.equal(noVar, "C:\\ProgramData\\srt\\tmp");
+  });
+
+  it("83. on Windows a scratch folder that cannot be created is an error that names CODEMODE_TMPDIR, not a silent move to the system temp folder", () => {
+    let askedTmp = 0;
+    const tmpdir = () => { askedTmp += 1; return "C:\\Users\\u\\AppData\\Local\\Temp"; };
+    assert.throws(
+      () => bridge.sandboxScratchBase({ platform: "win32", env: { ProgramData: "C:\\ProgramData" }, tmpdir, mkdir: mkdirFails("EPERM") }),
+      (err) => {
+        assert.ok(err instanceof bridge.BridgeError, String(err));
+        assert.equal(err.code, "SCRATCH_DIR_UNUSABLE");
+        assert.match(err.message, /C:\/ProgramData\/srt\/tmp/);
+        assert.match(err.message, /EPERM/);
+        assert.match(err.message, /CODEMODE_TMPDIR/);
+        assert.ok(!/[\r\n]/.test(err.message), "one line");
+        return true;
+      }
+    );
+    assert.equal(askedTmp, 0, "the system temp folder must not be used as a fallback");
+  });
+
+  it("84. CODEMODE_TMPDIR is used on every system, must be an absolute path, and a failed create is an error", () => {
+    for (const [platform, dir] of [["linux", "/srv/scratch"], ["darwin", "/Volumes/x/scratch"], ["win32", "E:\\scratch"]]) {
+      made.length = 0;
+      const base = bridge.sandboxScratchBase({ platform, env: { CODEMODE_TMPDIR: dir, ProgramData: "C:\\ProgramData" }, tmpdir: neverTmp, mkdir: mkdirOk });
+      assert.equal(base, dir, platform);
+      assert.deepEqual(made, [dir], platform);
+    }
+    for (const [platform, dir] of [["linux", "scratch/here"], ["linux", "./scratch"], ["win32", "scratch\\here"], ["win32", "C:scratch"], ["win32", "\\scratch"], ["win32", "/srv/scratch"]]) {
+      made.length = 0;
+      assert.throws(
+        () => bridge.sandboxScratchBase({ platform, env: { CODEMODE_TMPDIR: dir }, tmpdir: neverTmp, mkdir: mkdirOk }),
+        (err) => err instanceof bridge.BridgeError && err.code === "INVALID_TMPDIR" && /absolute/.test(err.message),
+        `${platform} ${dir}`
+      );
+      assert.deepEqual(made, [], "nothing may be created for a relative CODEMODE_TMPDIR");
+    }
+    for (const platform of ["linux", "win32"]) {
+      const dir = platform === "win32" ? "E:\\locked\\scratch" : "/locked/scratch";
+      assert.throws(
+        () => bridge.sandboxScratchBase({ platform, env: { CODEMODE_TMPDIR: dir }, tmpdir: neverTmp, mkdir: mkdirFails("EACCES") }),
+        (err) => err instanceof bridge.BridgeError && err.code === "SCRATCH_DIR_UNUSABLE" && /CODEMODE_TMPDIR/.test(err.message) && /EACCES/.test(err.message),
+        platform
+      );
+    }
+  });
+
+  it("85. outside Windows with no CODEMODE_TMPDIR the folder is the system temp folder, and nothing is created", () => {
+    for (const platform of ["linux", "darwin"]) {
+      const base = bridge.sandboxScratchBase({ platform, env: { ProgramData: "C:\\ProgramData" }, tmpdir: () => "/var/tmp/sys", mkdir: mkdirFails("EPERM") });
+      assert.equal(base, "/var/tmp/sys", platform);
+    }
+    assert.deepEqual(made, []);
+    // With no arguments the real system answers, as before.
+    if (process.platform !== "win32" && !process.env.CODEMODE_TMPDIR) {
+      assert.equal(bridge.sandboxScratchBase(), os.tmpdir());
+    }
+  });
+
+  describe("through the command line", { skip: process.platform === "win32" && "the stand-in for srt is a POSIX shell script" }, () => {
+    let proj;
+    let box;
+    let stub;
+    let marker;
+
+    beforeEach(() => {
+      proj = makeProject({ withPins: true });
+      box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codemode-r9-scratch-")));
+      marker = path.join(box, "srt-ran.txt");
+      stub = path.join(box, "srt");
+      // A stand-in for srt: it records the settings path it was given and stops.
+      fs.writeFileSync(stub, `#!/bin/sh\nprintf '%s' "$2" > '${marker}'\nexit 7\n`, { mode: 0o755 });
+    });
+
+    afterEach(() => {
+      fs.rmSync(proj.dir, { recursive: true, force: true });
+      fs.rmSync(box, { recursive: true, force: true });
+    });
+
+    // No proxy variables: with one set, Node prints a warning of its own on
+    // stderr, and tests 87 and 88 count the lines there.
+    const noProxy = { HTTPS_PROXY: "", https_proxy: "", HTTP_PROXY: "", http_proxy: "" };
+    const exec = (tmpdir, cwd) => runCli(["exec", "--code", "return 1;", "--root", proj.dir], { cwd, env: { ...noProxy, CODEMODE_SRT: stub, CODEMODE_TMPDIR: tmpdir } });
+
+    it("86. exec under srt puts its run folder under CODEMODE_TMPDIR on this system too, and removes it after the run", () => {
+      const scratch = path.join(box, "scratch", "deep");
+      const res = exec(scratch);
+      assert.equal(res.status, 2, res.stdout + res.stderr);
+      assert.ok(fs.existsSync(marker), "the stand-in for srt must have been started: " + res.stderr);
+      const settingsPath = fs.readFileSync(marker, "utf8");
+      assert.ok(
+        settingsPath.startsWith(path.join(scratch, "codemode-sbx-")),
+        `the run folder must be under CODEMODE_TMPDIR (${scratch}), got ${settingsPath}`
+      );
+      assert.deepEqual(fs.readdirSync(scratch), [], "the run folder is removed after the run");
+    });
+
+    it("87. a relative CODEMODE_TMPDIR is refused with one INVALID_TMPDIR line and exit 2 before srt is started", () => {
+      const cwd = fs.mkdtempSync(path.join(box, "cwd-"));
+      const res = exec("scratch/here", cwd);
+      assert.equal(res.status, 2, res.stdout + res.stderr);
+      assert.match(res.stderr, /^INVALID_TMPDIR: /);
+      assert.equal(res.stderr.trim().split("\n").length, 1, res.stderr);
+      assert.equal(res.stdout.trim(), "");
+      assert.equal(fs.existsSync(marker), false, "srt must not be started");
+      assert.deepEqual(fs.readdirSync(cwd), [], "no folder may be created from a relative CODEMODE_TMPDIR");
+    });
+
+    it("88. a CODEMODE_TMPDIR that cannot be created is refused with one SCRATCH_DIR_UNUSABLE line and exit 2 before srt is started", () => {
+      const blocker = path.join(box, "a-file");
+      fs.writeFileSync(blocker, "not a folder", "utf8");
+      const res = exec(path.join(blocker, "scratch"));
+      assert.equal(res.status, 2, res.stdout + res.stderr);
+      assert.match(res.stderr, /^SCRATCH_DIR_UNUSABLE: /);
+      assert.match(res.stderr, /CODEMODE_TMPDIR/);
+      assert.equal(res.stderr.trim().split("\n").length, 1, res.stderr);
+      assert.equal(res.stdout.trim(), "");
+      assert.equal(fs.existsSync(marker), false, "srt must not be started");
+    });
+  });
+});

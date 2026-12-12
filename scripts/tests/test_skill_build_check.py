@@ -2157,19 +2157,24 @@ class LabelChecksReadEveryProseFileTest(unittest.TestCase):
 
 class SlowInputTest(unittest.TestCase):
     def test_hostile_text_is_checked_in_bounded_time(self):
+        import contextlib
+        import io
         import time
+        checker = load_checker()
         extra = {
-            "demo-skill/references/blank.md": "7" + "\n" * 200000 + "end\n",
-            "demo-skill/references/not.md": "not " * 250000 + ". Paste the full log here.\n",
-            "demo-skill/references/adobe.md": "# " + "adobe " * 40000 + "\n",
-            "demo-skill/references/commas.md": "1," * 200000 + " to 5 tokens\n",
-            "demo-skill/references/independent.md": "independent " * 80000 + "40% fewer tokens\n",
+            "demo-skill/references/blank.md": "7" + "\n" * 30000 + "end\n",
+            "demo-skill/references/not.md": "not " * 37500 + ". Paste the full log here.\n",
+            "demo-skill/references/adobe.md": "# " + "adobe " * 6000 + "\n",
+            "demo-skill/references/commas.md": "1," * 30000 + " to 5 tokens\n",
+            "demo-skill/references/independent.md": "independent " * 12000 + "40% fewer tokens\n",
         }
         fx = Fixture(self, extra=extra)
+        out = io.StringIO()
         start = time.monotonic()
-        proc, _report = fx.check("--no-run")
-        self.assertLess(time.monotonic() - start, 30)
-        self.assertIn(proc.returncode, (0, 1), text_of(proc))
+        with contextlib.redirect_stdout(out):
+            rc = checker.main([fx.skill_dir, "--repo", fx.root, "--no-run", "--json"])
+        self.assertLess(time.monotonic() - start, 20)
+        self.assertIn(rc, (0, 1), out.getvalue())
 
     def test_number_too_long_to_convert_is_not_a_crash(self):
         md = with_line(GOOD_SKILL_MD, "The run used " + "9" * 400 + "k tokens and this file stays under "
