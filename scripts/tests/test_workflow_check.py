@@ -1,0 +1,521 @@
+"""Tests for scripts/workflow-check.py, the agent-workflow-orchestration checker.
+
+Every check WFO-01..WFO-12 gets a planted fault that a plausible wrong
+implementation would let through, beside the nearest spec that must pass.
+The CLI tests cover exit codes 0, 1 and 2, --json, --strict, --self-test
+and hostile input: an empty file, wrong JSON types, non-ASCII and RTL
+text, huge numbers and missing fields.
+"""
+
+import copy
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+CHECKER = os.path.join(REPO_ROOT, "scripts", "workflow-check.py")
+RUN_TIMEOUT_SECONDS = 120
+
+
+def load_checker():
+    spec = importlib.util.spec_from_file_location("workflow_check", CHECKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def good_spec():
+    """A support-triage workflow that uses every step kind and passes every check."""
+    backoff = {"max_attempts": 3, "initial_s": 1, "backoff": "exponential", "max_s": 20, "jitter": "full"}
+    return {
+        "workflow": "support-triage",
+        "start": "classify",
+        "dead_letter": "support-triage-dead-letter",
+        "steps": [
+            {"id": "classify", "kind": "llm", "timeout_s": 30, "retry": dict(backoff),
+             "output_schema": {"type": "object", "required": ["intent"]}, "on_invalid": "approval"},
+            {"id": "research", "kind": "fan_out", "timeout_s": 300, "max_concurrency": 5},
+            {"id": "draft", "kind": "llm", "timeout_s": 60, "output_schema": "reply.v1"},
+            {"id": "judge", "kind": "llm", "timeout_s": 30,
+             "output_schema": {"type": "object", "required": ["score"]}},
+            {"id": "refine", "kind": "loop", "timeout_s": 600, "max_iterations": 3,
+             "stop_when": "judge.score >= 0.8"},
+            {"id": "approval", "kind": "human", "timeout_s": 86400, "on_timeout": "escalate"},
+            {"id": "refund", "kind": "tool", "timeout_s": 30, "side_effect": True,
+             "idempotency_key": "{workflow_id}:refund", "compensation": "reverse_refund",
+             "retry": {"max_attempts": 5, "initial_s": 2, "backoff": "exponential", "max_s": 60, "jitter": "full"}},
+            {"id": "send_reply", "kind": "tool", "timeout_s": 30, "side_effect": True,
+             "retry": {"max_attempts": 1}, "terminal": True},
+            {"id": "escalate", "kind": "tool", "timeout_s": 30, "side_effect": True,
+             "idempotency_key": "{workflow_id}:escalate", "retry": dict(backoff), "terminal": True},
+            {"id": "reverse_refund", "kind": "tool", "timeout_s": 30, "side_effect": True,
+             "idempotency_key": "{workflow_id}:reverse-refund",
+             "retry": {"max_attempts": 10, "initial_s": 5, "backoff": "exponential", "max_s": 300, "jitter": "full"}},
+        ],
+        "edges": [
+            {"from": "classify", "to": "research"},
+            {"from": "research", "to": "draft"},
+            {"from": "draft", "to": "judge"},
+            {"from": "judge", "to": "refine"},
+            {"from": "refine", "to": "draft", "loop": True},
+            {"from": "refine", "to": "approval"},
+            {"from": "approval", "to": "refund", "when": "approved"},
+            {"from": "approval", "to": "send_reply", "when": "rejected"},
+            {"from": "refund", "to": "send_reply"},
+        ],
+    }
+
+
+def step(spec, sid):
+    return next(s for s in spec["steps"] if isinstance(s, dict) and s.get("id") == sid)
+
+
+def run_cli(args, env=None):
+    full_env = dict(os.environ)
+    full_env.update(env or {})
+    return subprocess.run([sys.executable, "-B", CHECKER] + args, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS,
+                          cwd=tempfile.gettempdir(), env=full_env)
+
+
+class CheckerUnitBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.wc = load_checker()
+
+    def findings(self, spec):
+        return self.wc.check_spec(spec, "spec.json")
+
+    def failing(self, spec):
+        return {f["id"] for f in self.findings(spec) if f["severity"] == "FAIL"}
+
+    def warning(self, spec):
+        return {f["id"] for f in self.findings(spec) if f["severity"] == "WARN"}
+
+    def assertFails(self, spec, cid):
+        self.assertIn(cid, self.failing(spec), self.findings(spec))
+
+    def assertPasses(self, spec, cid):
+        self.assertNotIn(cid, self.failing(spec), self.findings(spec))
+
+
+class GoodSpecTest(CheckerUnitBase):
+    def test_good_spec_has_no_finding_at_all(self):
+        self.assertEqual(self.findings(good_spec()), [])
+
+    def test_every_finding_has_the_shared_fields(self):
+        spec = good_spec()
+        del step(spec, "draft")["timeout_s"]
+        for f in self.findings(spec):
+            self.assertEqual(set(f), {"id", "severity", "file", "line", "message", "evidence", "remediation"})
+            self.assertEqual(f["file"], "spec.json")
+
+
+class Wfo01StructureTest(CheckerUnitBase):
+    def test_duplicate_step_id_fails(self):
+        spec = good_spec()
+        spec["steps"].append(dict(step(spec, "draft")))
+        self.assertFails(spec, "WFO-01")
+
+    def test_unknown_kind_fails(self):
+        spec = good_spec()
+        step(spec, "draft")["kind"] = "agent"
+        self.assertFails(spec, "WFO-01")
+
+    def test_edge_to_a_missing_step_fails_without_a_crash(self):
+        spec = good_spec()
+        spec["edges"].append({"from": "draft", "to": "no_such_step"})
+        self.assertFails(spec, "WFO-01")
+
+    def test_side_effect_written_as_a_string_fails(self):
+        spec = good_spec()
+        step(spec, "send_reply")["side_effect"] = "true"
+        self.assertFails(spec, "WFO-01")
+
+    def test_missing_or_unknown_start_fails(self):
+        for start in (None, "nowhere", 7):
+            with self.subTest(start=start):
+                spec = good_spec()
+                if start is None:
+                    del spec["start"]
+                else:
+                    spec["start"] = start
+                self.assertFails(spec, "WFO-01")
+
+    def test_wrong_json_types_for_a_step_or_edges_fail_without_a_crash(self):
+        for mutate in (lambda s: s["steps"].append("draft"),
+                       lambda s: s["steps"].append({"kind": "llm"}),
+                       lambda s: s.update(edges={"from": "a"}),
+                       lambda s: s["edges"].append(["classify", "draft"]),
+                       lambda s: s["edges"].append({"from": "classify", "to": "draft", "loop": "yes"})):
+            spec = good_spec()
+            mutate(spec)
+            with self.subTest(spec=spec.get("edges")):
+                self.assertFails(spec, "WFO-01")
+
+
+class Wfo02GraphShapeTest(CheckerUnitBase):
+    def test_cycle_without_a_declared_loop_fails_and_names_its_steps(self):
+        spec = good_spec()
+        del spec["edges"][4]["loop"]
+        found = [f for f in self.findings(spec) if f["id"] == "WFO-02" and f["severity"] == "FAIL"]
+        self.assertTrue(found, self.findings(spec))
+        for name in ("draft", "judge", "refine"):
+            self.assertIn(name, found[0]["evidence"])
+        self.assertNotIn("classify", found[0]["evidence"])
+
+    def test_self_edge_without_loop_fails(self):
+        spec = good_spec()
+        spec["edges"].append({"from": "draft", "to": "draft"})
+        self.assertFails(spec, "WFO-02")
+
+    def test_loop_edge_from_a_step_that_is_not_a_loop_step_fails(self):
+        spec = good_spec()
+        spec["edges"][4] = {"from": "judge", "to": "draft", "loop": True}
+        self.assertFails(spec, "WFO-02")
+
+    def test_terminal_step_with_an_outgoing_edge_fails(self):
+        spec = good_spec()
+        spec["edges"].append({"from": "send_reply", "to": "escalate"})
+        self.assertFails(spec, "WFO-02")
+
+    def test_loop_edge_that_closes_no_cycle_is_a_warning_only(self):
+        spec = good_spec()
+        spec["edges"].append({"from": "refine", "to": "send_reply", "loop": True})
+        self.assertNotIn("WFO-02", self.failing(spec))
+        self.assertIn("WFO-02", self.warning(spec))
+
+
+class Wfo03ReachabilityTest(CheckerUnitBase):
+    def test_unreachable_step_fails(self):
+        spec = good_spec()
+        spec["steps"].append({"id": "orphan", "kind": "tool", "timeout_s": 5, "terminal": True})
+        found = [f for f in self.findings(spec) if f["id"] == "WFO-03"]
+        self.assertTrue(any("orphan" in f["evidence"] for f in found), found)
+
+    def test_non_terminal_dead_end_fails(self):
+        spec = good_spec()
+        step(spec, "send_reply")["terminal"] = False
+        self.assertFails(spec, "WFO-03")
+
+    def test_spec_with_no_terminal_step_fails(self):
+        spec = good_spec()
+        for s in spec["steps"]:
+            s.pop("terminal", None)
+        self.assertFails(spec, "WFO-03")
+
+    def test_loop_with_no_exit_fails(self):
+        spec = good_spec()
+        spec["edges"] = [e for e in spec["edges"] if not (e["from"] == "refine" and e["to"] == "approval")]
+        self.assertFails(spec, "WFO-03")
+
+    def test_compensation_step_outside_the_main_path_is_not_unreachable(self):
+        self.assertPasses(good_spec(), "WFO-03")
+
+
+class Wfo04TimeoutTest(CheckerUnitBase):
+    def test_missing_timeout_fails_on_every_kind(self):
+        for sid in ("classify", "research", "refine", "approval", "refund"):
+            with self.subTest(step=sid):
+                spec = good_spec()
+                del step(spec, sid)["timeout_s"]
+                self.assertFails(spec, "WFO-04")
+
+    def test_bad_timeout_values_fail(self):
+        for value in (0, -5, True, "30", None, float("inf"), float("nan"), [30]):
+            with self.subTest(value=value):
+                spec = good_spec()
+                step(spec, "approval")["timeout_s"] = value
+                self.assertFails(spec, "WFO-04")
+
+    def test_huge_finite_timeout_passes_without_a_crash(self):
+        spec = good_spec()
+        step(spec, "approval")["timeout_s"] = 10 ** 30
+        self.assertPasses(spec, "WFO-04")
+
+
+class Wfo05SideEffectTest(CheckerUnitBase):
+    def test_side_effect_without_a_stated_retry_policy_fails(self):
+        spec = good_spec()
+        del step(spec, "send_reply")["retry"]
+        self.assertFails(spec, "WFO-05")
+
+    def test_retried_side_effect_without_a_key_fails_even_with_compensation(self):
+        spec = good_spec()
+        del step(spec, "refund")["idempotency_key"]
+        self.assertFails(spec, "WFO-05")
+
+    def test_explicit_no_retry_without_a_key_passes(self):
+        self.assertPasses(good_spec(), "WFO-05")
+
+    def test_key_that_changes_per_attempt_or_per_call_fails(self):
+        for key in ("{workflow_id}:{attempt}", "refund-{now}", "${uuid4()}", "{ctx.attempt_number}", "{random}"):
+            with self.subTest(key=key):
+                spec = good_spec()
+                step(spec, "refund")["idempotency_key"] = key
+                self.assertFails(spec, "WFO-05")
+
+    def test_key_from_a_recorded_input_value_passes(self):
+        spec = good_spec()
+        step(spec, "refund")["idempotency_key"] = "{event.timestamp}:{input.order_uuid}"
+        self.assertPasses(spec, "WFO-05")
+        self.assertNotIn("WFO-05", self.warning(spec))
+
+    def test_constant_key_is_a_warning_only(self):
+        spec = good_spec()
+        step(spec, "refund")["idempotency_key"] = "refund"
+        self.assertPasses(spec, "WFO-05")
+        self.assertIn("WFO-05", self.warning(spec))
+
+    def test_key_that_is_not_a_non_empty_string_fails(self):
+        for key in ("", "   ", 42, ["a"]):
+            with self.subTest(key=key):
+                spec = good_spec()
+                step(spec, "refund")["idempotency_key"] = key
+                self.assertFails(spec, "WFO-05")
+
+
+class Wfo06RetryPolicyTest(CheckerUnitBase):
+    def test_unbounded_or_ambiguous_max_attempts_fails(self):
+        for value in (0, None, True, 2.5, "3", -1):
+            with self.subTest(value=value):
+                spec = good_spec()
+                step(spec, "refund")["retry"]["max_attempts"] = value
+                self.assertFails(spec, "WFO-06")
+
+    def test_missing_max_attempts_fails(self):
+        spec = good_spec()
+        del step(spec, "refund")["retry"]["max_attempts"]
+        self.assertFails(spec, "WFO-06")
+
+    def test_retry_on_a_step_without_side_effects_is_checked_too(self):
+        spec = good_spec()
+        step(spec, "classify")["retry"] = {"max_attempts": 0}
+        self.assertFails(spec, "WFO-06")
+
+    def test_retry_that_is_not_an_object_fails(self):
+        spec = good_spec()
+        step(spec, "classify")["retry"] = 3
+        self.assertFails(spec, "WFO-06")
+
+    def test_retries_without_a_backoff_interval_fail(self):
+        for mutate in (lambda r: r.pop("initial_s"), lambda r: r.update(initial_s=0),
+                       lambda r: r.update(backoff="linear"), lambda r: r.pop("backoff"),
+                       lambda r: r.update(max_s=1), lambda r: r.update(jitter="sometimes")):
+            spec = good_spec()
+            mutate(step(spec, "refund")["retry"])
+            with self.subTest(retry=step(spec, "refund")["retry"]):
+                self.assertFails(spec, "WFO-06")
+
+    def test_no_jitter_is_a_warning_that_strict_mode_fails(self):
+        spec = good_spec()
+        step(spec, "refund")["retry"]["jitter"] = "none"
+        self.assertNotIn("WFO-06", self.failing(spec))
+        self.assertIn("WFO-06", self.warning(spec))
+
+    def test_single_attempt_needs_no_backoff(self):
+        spec = good_spec()
+        self.assertEqual(step(spec, "send_reply")["retry"], {"max_attempts": 1})
+        self.assertPasses(spec, "WFO-06")
+
+
+class Wfo07CompensationTest(CheckerUnitBase):
+    def test_compensation_naming_a_missing_step_or_itself_fails(self):
+        for target in ("no_such_step", "refund", "", 5):
+            with self.subTest(target=target):
+                spec = good_spec()
+                step(spec, "refund")["compensation"] = target
+                self.assertFails(spec, "WFO-07")
+
+    def test_compensation_step_without_a_key_fails(self):
+        spec = good_spec()
+        del step(spec, "reverse_refund")["idempotency_key"]
+        self.assertFails(spec, "WFO-07")
+
+    def test_compensation_step_that_is_never_retried_fails(self):
+        spec = good_spec()
+        step(spec, "reverse_refund")["retry"] = {"max_attempts": 1}
+        self.assertFails(spec, "WFO-07")
+
+
+class Wfo08HumanStepTest(CheckerUnitBase):
+    def test_human_step_without_a_timeout_route_fails(self):
+        for value in (None, "nowhere", "approval", ""):
+            with self.subTest(on_timeout=value):
+                spec = good_spec()
+                if value is None:
+                    del step(spec, "approval")["on_timeout"]
+                else:
+                    step(spec, "approval")["on_timeout"] = value
+                self.assertFails(spec, "WFO-08")
+
+
+class Wfo09FanOutTest(CheckerUnitBase):
+    def test_fan_out_without_a_concurrency_cap_fails(self):
+        for value in (None, 0, "5", True, 1.5):
+            with self.subTest(value=value):
+                spec = good_spec()
+                if value is None:
+                    del step(spec, "research")["max_concurrency"]
+                else:
+                    step(spec, "research")["max_concurrency"] = value
+                self.assertFails(spec, "WFO-09")
+
+
+class Wfo10LlmOutputTest(CheckerUnitBase):
+    def test_llm_step_with_neither_schema_nor_fallback_fails(self):
+        spec = good_spec()
+        del step(spec, "draft")["output_schema"]
+        self.assertFails(spec, "WFO-10")
+
+    def test_empty_or_wrongly_typed_schema_fails(self):
+        for value in ({}, "", None, 3, []):
+            with self.subTest(value=value):
+                spec = good_spec()
+                step(spec, "draft")["output_schema"] = value
+                self.assertFails(spec, "WFO-10")
+
+    def test_fallback_route_alone_passes(self):
+        spec = good_spec()
+        del step(spec, "classify")["output_schema"]
+        self.assertPasses(spec, "WFO-10")
+
+    def test_fallback_route_to_a_missing_step_fails(self):
+        spec = good_spec()
+        step(spec, "classify")["on_invalid"] = "nowhere"
+        self.assertFails(spec, "WFO-10")
+
+
+class Wfo11LoopCapTest(CheckerUnitBase):
+    def test_loop_without_a_cap_or_stop_criterion_fails(self):
+        for field, value in (("max_iterations", None), ("max_iterations", 0), ("max_iterations", True),
+                             ("max_iterations", "3"), ("stop_when", None), ("stop_when", "  "),
+                             ("stop_when", 1)):
+            with self.subTest(field=field, value=value):
+                spec = good_spec()
+                if value is None:
+                    del step(spec, "refine")[field]
+                else:
+                    step(spec, "refine")[field] = value
+                self.assertFails(spec, "WFO-11")
+
+
+class Wfo12DeadLetterTest(CheckerUnitBase):
+    def test_missing_or_blank_dead_letter_fails(self):
+        for value in (None, "", " ", 0):
+            with self.subTest(value=value):
+                spec = good_spec()
+                if value is None:
+                    del spec["dead_letter"]
+                else:
+                    spec["dead_letter"] = value
+                self.assertFails(spec, "WFO-12")
+
+
+class HostileValuesUnitTest(CheckerUnitBase):
+    def test_non_ascii_and_rtl_step_ids_are_handled(self):
+        spec = good_spec()
+        text = json.dumps(spec).replace("approval", "مراجعة")
+        self.assertEqual(self.findings(json.loads(text)), [])
+
+    def test_rtl_override_in_an_id_is_escaped_in_the_finding(self):
+        spec = good_spec()
+        spec["steps"].append({"id": "evil‮txt", "kind": "tool", "timeout_s": 5, "terminal": True})
+        found = [f for f in self.findings(spec) if f["id"] == "WFO-03"]
+        self.assertTrue(found)
+        self.assertNotIn("‮", json.dumps(found, ensure_ascii=False))
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, name, content):
+        path = os.path.join(self.tmp.name, name)
+        mode = "wb" if isinstance(content, bytes) else "w"
+        with open(path, mode, **({} if mode == "wb" else {"encoding": "utf-8"})) as f:
+            f.write(content)
+        return path
+
+    def assertCleanError(self, proc):
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len([ln for ln in proc.stderr.splitlines() if ln.strip()]), 1, proc.stderr)
+
+    def test_good_spec_exits_0(self):
+        proc = run_cli([self.write("good.json", json.dumps(good_spec()))])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout)
+
+    def test_failing_spec_exits_1_and_json_lists_findings(self):
+        spec = good_spec()
+        del spec["dead_letter"]
+        proc = run_cli([self.write("bad.json", json.dumps(spec)), "--json"])
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["failed"], 1)
+        self.assertEqual([f["id"] for f in report["findings"]], ["WFO-12"])
+
+    def test_strict_fails_on_a_warning(self):
+        spec = good_spec()
+        step(spec, "refund")["retry"]["jitter"] = "none"
+        path = self.write("warn.json", json.dumps(spec))
+        self.assertEqual(run_cli([path]).returncode, 0)
+        self.assertEqual(run_cli([path, "--strict"]).returncode, 1)
+
+    def test_self_test_passes_and_collapses_to_one_line(self):
+        proc = run_cli(["--self-test"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        self.assertEqual(len(lines), 1, proc.stdout)
+        count = int(lines[0].split("/")[0].split()[-1])
+        self.assertGreaterEqual(count, 10)
+
+    def test_bad_input_exits_2_with_one_clean_line(self):
+        cases = {
+            "empty": b"",
+            "spaces": b"   \n",
+            "not_utf8": b"\xff\xfe\x00{",
+            "not_json": b"{steps: [}",
+            "root_list": b"[]",
+            "steps_missing": b'{"start": "a"}',
+            "steps_not_list": b'{"steps": "a"}',
+            "steps_empty": b'{"steps": []}',
+            "duplicate_key": b'{"steps": [{"id": "a", "id": "b"}]}',
+            "nan": b'{"steps": [{"id": "a", "timeout_s": NaN}]}',
+            "huge_digits": ('{"steps": [{"id": "a", "timeout_s": %s}]}' % ("9" * 5000)).encode("ascii"),
+            "deep": ("[" * 100000 + "]" * 100000).encode("ascii"),
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                self.assertCleanError(run_cli([self.write(name + ".json", content)]))
+
+    def test_missing_path_folder_and_no_argument_exit_2(self):
+        for args in ([os.path.join(self.tmp.name, "absent.json")], [self.tmp.name], []):
+            with self.subTest(args=args):
+                self.assertCleanError(run_cli(args))
+
+    def test_bom_is_accepted(self):
+        path = self.write("bom.json", b"\xef\xbb\xbf" + json.dumps(good_spec()).encode("utf-8"))
+        self.assertEqual(run_cli([path]).returncode, 0)
+
+    def test_non_ascii_file_name_and_ids_on_a_cp1252_console(self):
+        spec = good_spec()
+        text = json.dumps(spec, ensure_ascii=False).replace("approval", "בדיקה")
+        spec = json.loads(text)
+        del spec["dead_letter"]
+        del step(spec, "בדיקה")["on_timeout"]
+        path = self.write("مواصفة_测试.json", json.dumps(spec, ensure_ascii=False))
+        proc = run_cli([path], env={"PYTHONIOENCODING": "cp1252"})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("WFO-08", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

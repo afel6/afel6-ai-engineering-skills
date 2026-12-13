@@ -183,6 +183,124 @@ material without naming its author.
   failed the paper's 20% release gate. Cited in:
   `executable-decision-graphs` (SKILL.md, references/evidence.md). Status:
   **verified** — page opened on 9 December 2026.
+- **Text Embeddings Reveal (Almost) As Much As Text** — John X. Morris,
+  Volodymyr Kuleshov, Vitaly Shmatikov, Alexander M. Rush, EMNLP 2023,
+  arXiv:2310.06816 (https://arxiv.org/abs/2310.06816). The source for
+  embedding inversion: the abstract reports (author self-eval) 92% of 32-token
+  inputs recovered exactly, and full names from embeddings of clinical notes.
+  Cited in: `permission-aware-retrieval` (references/leakage-channels.md).
+  Status: **verified** — abstract page opened on 13 December 2026; the
+  figure is the authors' own result in their setting, not re-run here.
+- **Zanzibar: Google's Consistent, Global Authorization System** — Ruoming
+  Pang, Ramon Caceres, Mike Burrows and colleagues, USENIX ATC 2019
+  (https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/).
+  The source for relationship-based access and decisions that respect the
+  causal order of user actions. Cited in: `permission-aware-retrieval`
+  (references/acl-indexing-and-sync.md). Status: **verified** — publication
+  page and abstract opened on 13 December 2026; the full paper was not read.
+- **From Local to Global: A Graph RAG Approach to Query-Focused
+  Summarization** — Darren Edge, Ha Trinh, Newman Cheng, Joshua Bradley,
+  Alex Chao, Apurva Mody, Steven Truitt, Dasha Metropolitansky, Robert
+  Osazuwa Ness and Jonathan Larson, Microsoft, arXiv:2404.16130 (v1 24
+  April 2024, v2 19 February 2025). The source for the GraphRAG method as
+  the skill describes it: the chunk-size finding (600 against 2400 tokens
+  on HotPotQA, Appendix A.2), self-reflection gleaning with a yes or no
+  question forced by a logit bias, exact string matching for entities and
+  the note that duplicates tend to cluster together (§3.1.3), hierarchical
+  Leiden levels C0 to C3, bottom-up community summaries (§3.1.5),
+  map-reduce global answers with 0 to 100 helpfulness scores (§3.1.6),
+  persona, task and question generation (§3.2), the comprehensiveness,
+  diversity, empowerment and directness criteria (§3.3), the claim-count
+  measures (§4.2), the dataset sizes (Table 2) and the root-level token
+  figure (§5.1). Cited in: `graphrag-knowledge-graph` (SKILL.md,
+  references/build-and-update.md, references/search-and-eval.md). Status:
+  **verified** — arXiv abstract page and the v2 HTML read on 13 December
+  2026; the last tenth of the HTML (appendix tail) was not read.
+- **From Louvain to Leiden: guaranteeing well-connected communities** —
+  Vincent Traag, Ludo Waltman and Nees Jan van Eck, arXiv:1810.08473,
+  Scientific Reports 9, 5233 (2019). The source for Leiden guaranteeing
+  connected communities and for Louvain yielding badly connected or
+  disconnected ones. Cited in: `graphrag-knowledge-graph` (SKILL.md,
+  references/build-and-update.md). Status: **verified** — arXiv abstract
+  page read on 13 December 2026; the paper body was not read.
+- **LightRAG: Simple and Fast Retrieval-Augmented Generation** — Zirui
+  Guo, Lianghao Xia, Yanhua Yu, Tu Ao and Chao Huang, arXiv:2410.05779
+  (v3 28 April 2025). The source for dual-level retrieval over a graph
+  combined with vectors and for its incremental update, as the abstract
+  states them. Cited in: `graphrag-knowledge-graph` (SKILL.md,
+  references/build-and-update.md, references/search-and-eval.md). Status:
+  **verified** — arXiv abstract page read on 13 December 2026; the paper
+  body and its code were not read, and the skill links neither.
+- **Sagas** — Hector Garcia-Molina and Kenneth Salem, SIGMOD '87,
+  pages 249–259, DOI 10.1145/38713.38742; also Princeton technical
+  report TR-070-87. Link:
+  https://www.cs.princeton.edu/research/techreps/598. The saga as a
+  sequence of transactions, with compensating transactions run to amend
+  a partial execution. Cited in: `agent-workflow-orchestration`
+  (SKILL.md, references/durable-execution.md). Status: **verified** for
+  that definition — the report page (title, authors, number, abstract)
+  read on 13 December 2026; the DOI and pages come from a bibliographic
+  record found by search, and the ACM full text was not opened.
+- **Open Universal Arabic ASR Leaderboard** — Yingzhi Wang, Anas
+  Alhmoud and Muhammad Alqurishi, ELM Company, arXiv:2412.13788
+  (18 December 2024). The source for its test sets (SADA, Common Voice
+  18.0, MASC clean and noisy, MGB-2), its text normalisation (punctuation
+  and diacritics removed, hamza and madda forms normalised, Eastern
+  Arabic digits turned Western; ta marbuta and alef maqsura not
+  mentioned), WER and CER both reported, and the authors' own finding
+  that every model they ran does best on MSA and clearly worse on
+  dialects such as Egyptian and Khaliji. Cited in:
+  `arabic-voice-interfaces` (SKILL.md, references/dialects-and-vendors.md,
+  references/normalisation-and-metrics.md). Status: **verified** — the
+  arXiv listing and the v1 HTML read on 13 December 2026; the Interspeech
+  2025 venue comes from an ISCA archive entry found by search and not
+  opened; the leaderboard's code and hosted board were not opened.
+- **Speech Recognition Challenge in the Wild: Arabic MGB-3** — Ahmed
+  Ali, Stephan Vogel and Steve Renals, arXiv:1709.07276 (21 September
+  2017). The source for four transcriptions per test utterance because
+  dialectal Arabic has no clearly defined orthography, multi-reference
+  and average WER, and the five-class dialect identification task
+  (Egyptian, Levantine, Gulf, North African, MSA). Cited in:
+  `arabic-voice-interfaces` (SKILL.md, references/dialects-and-vendors.md,
+  references/normalisation-and-metrics.md). Status: **verified** — the
+  abstract page and the paper body (ar5iv HTML) read on 13 December 2026.
+- **The MGB-2 Challenge: Arabic Multi-Dialect Broadcast Media
+  Recognition** — Ahmed Ali, Peter Bell and colleagues, arXiv:1609.05625
+  (v1 19 September 2016, v3 31 August 2019). The source for MGB-2 being
+  broadcast speech from Aljazeera programmes with lightly supervised
+  transcriptions. Cited in: `arabic-voice-interfaces`
+  (references/dialects-and-vendors.md). Status: **verified** — abstract
+  page read on 13 December 2026; the paper body was not read.
+- **LSTM-TDNN with convolutional front-end for Dialect Identification in
+  the 2019 Multi-Genre Broadcast Challenge** — Xiaoxiao Miao and Ian
+  McLoughlin, arXiv:1912.09003 (19 December 2019). The source for the
+  MGB-5 dialect identification task having 17 target dialects from 17
+  Arabic countries, as this system paper describes the task. Cited in:
+  `arabic-voice-interfaces` (references/dialects-and-vendors.md). Status:
+  **verified** — abstract page and paper body (ar5iv HTML) read on
+  13 December 2026; the MGB-5 overview paper itself was not opened.
+- **Robust Speech Recognition via Large-Scale Weak Supervision** (Whisper)
+  — Alec Radford, Jong Wook Kim, Tao Xu and colleagues, arXiv:2212.04356
+  (6 December 2022). Cited only as a multilingual model evaluated
+  zero-shot that reports results per language. Cited in:
+  `arabic-voice-interfaces` (references/dialects-and-vendors.md). Status:
+  **verified** — abstract page read on 13 December 2026; the paper body
+  was not read and no figure is quoted from it.
+- **Scaling Speech Technology to 1,000+ Languages** (MMS) — Vineel Pratap
+  and colleagues, arXiv:2305.13516 (22 May 2023). The source for one ASR
+  model and TTS models covering 1,107 languages, as the abstract states.
+  Cited in: `arabic-voice-interfaces` (references/dialects-and-vendors.md).
+  Status: **verified** — abstract page read on 13 December 2026; the
+  paper body was not read and its comparison with Whisper is not quoted.
+- **Efficient Guided Generation for Large Language Models** — Brandon T.
+  Willard and Rémi Louf, arXiv:2307.09702 (v1 19 July 2023, v4 19 August
+  2023). The source for guiding generation with regular expressions and
+  context-free grammars through transitions of a finite-state machine and
+  an index over the model's vocabulary, implemented in the open-source
+  Python library Outlines. Cited in: `structured-extraction` (SKILL.md,
+  references/schema-and-output.md). Status: **verified** — abstract page
+  read on 13 December 2026; the paper body was not read, and no overhead
+  figure is quoted (the abstract gives none).
 
 ## Creator videos, posts and notes
 
@@ -281,6 +399,40 @@ material without naming its author.
   names each concept in one sentence. Cited in:
   `system-design-fundamentals`. Status: **as cited in the skill — not
   independently verified**.
+- **Tom Wilkie, the RED method** — Grafana Labs blog, "The RED Method:
+  How to instrument your services" (Julie Dam, 2018, on Wilkie's talk; he
+  created the method in 2015): rate, errors and duration of requests, for
+  services. It also describes the USE method and the four golden
+  signals.
+  https://grafana.com/blog/2018/08/02/the-red-method-how-to-instrument-your-services/
+  Cited in: `data-dashboards`. Status: **verified** — opened on
+  13 December 2026.
+- **Brendan Gregg, "The USE Method"** — for every resource, check
+  utilization, saturation and errors.
+  https://www.brendangregg.com/usemethod.html
+  Cited in: `data-dashboards`. Status: **verified** — opened on
+  13 December 2026.
+- **Stephen Few, "Save the Pies for Dessert"** — Visual Business
+  Intelligence Newsletter, August 2007: pie slices are compared by angle
+  and area, tilted 3-D pies change how slices appear to compare, and a
+  bar graph can show part-to-whole.
+  https://www.perceptualedge.com/articles/visual_business_intelligence/save_the_pies_for_dessert.pdf
+  Cited in: `data-dashboards`. Status: **verified** — the PDF was
+  downloaded on 13 December 2026 and its text read.
+- **Stephen Few, "Dual-Scaled Axes in Graphs: Are They Ever the Best
+  Solution?"** — Visual Business Intelligence Newsletter, March 2008:
+  where lines on different scales cross means nothing; he cannot think of
+  a situation that warrants dual-scaled axes in light of better
+  solutions (two graphs, or one common scale such as percent of January).
+  https://www.perceptualedge.com/articles/visual_business_intelligence/dual-scaled_axes.pdf
+  Cited in: `data-dashboards`. Status: **verified** — the PDF was
+  downloaded on 13 December 2026 and its text read.
+- **Stephen Few, "Information Dashboard Design" (book, 2006)** — a
+  dashboard as a single screen of the most important information people
+  need to do a job, read at a glance. Cited in: `data-dashboards`.
+  Status: **as cited in the skill — not independently verified** — the
+  book was not opened; the definition was checked only against a book
+  review quoted in search results, and the skill paraphrases it.
 
 ## Framework, standards and vendor documentation
 
@@ -918,6 +1070,80 @@ material without naming its author.
   4.5:1 for normal text, 3:1 for large text, 3:1 for non-text interface
   components and graphical objects. Cited in: `real-world-testing`.
   Status: **no link given in the skill**.
+- **WCAG 2.2 (W3C), success criteria 1.4.1 Use of Color, 1.4.11 Non-text
+  Contrast and 1.4.3 Contrast (Minimum)** — 1.4.1 (Level A): colour is
+  not the only visual means of conveying information; its failure F13 is
+  a chart that conveys information by colour only. 1.4.11 (Level AA):
+  graphical objects need a contrast ratio of at least 3:1 against
+  adjacent colours, with pie charts and line graphs as the Understanding
+  document's examples. 1.4.3 (Level AA): at least 4.5:1 for text, 3:1 for
+  large text. The glossary defines the contrast ratio as
+  (L1 + 0.05) / (L2 + 0.05) over relative luminance, with the sRGB
+  threshold 0.04045 (0.03928 before May 2021).
+  https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html,
+  https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html,
+  https://www.w3.org/TR/WCAG22/
+  Cited in: `data-dashboards` (SKILL.md, references/dashboard-check.md,
+  references/charts-access-performance.md, scripts/dashboard-check.py).
+  Status: **verified** — the three pages were opened on 13 December 2026
+  and state these points.
+- **Google SRE book, chapter 6 "Monitoring Distributed Systems"** — Rob
+  Ewaschuk, edited by Betsy Beyer. The four golden signals (latency,
+  traffic, errors, saturation); a healthy mean can hide a slow tail, so
+  record request counts in latency buckets (a histogram) with roughly
+  exponential boundaries; tell the latency of successful requests from
+  that of failed ones.
+  https://sre.google/sre-book/monitoring-distributed-systems/
+  Cited in: `data-dashboards`. Status: **verified** — the chapter was
+  opened on 13 December 2026 and states these points.
+- **Grafana documentation, "Grafana dashboard best practices"** — USE for
+  hardware resources, RED for services, and the four golden signals; "a
+  dashboard should tell a story or answer a question"; avoid dashboard
+  sprawl; avoid unnecessary refreshing (data that changes hourly needs no
+  30-second refresh); separate left and right Y axes for series with
+  different units.
+  https://grafana.com/docs/grafana/latest/dashboards/build-dashboards/best-practices/
+  Cited in: `data-dashboards`. Status: **verified** — opened on
+  13 December 2026.
+- **dbt documentation: "About MetricFlow", "Ratio metrics", "freshness"
+  and "Add data tests to your DAG"** — metrics in YAML kept in git;
+  semantic models with entities and dimensions; metric types simple,
+  ratio, cumulative, derived and conversion; a ratio metric names a
+  numerator and a denominator metric, each with its own optional filter,
+  aggregated apart and then joined; `warn_after` and `error_after` with a
+  `count` and a `period`, `loaded_at_field`, and the `dbt freshness`
+  command (`dbt source freshness` is the older one); a data test is a
+  select that returns failing rows, with the built-in tests unique,
+  not_null, accepted_values and relationships.
+  https://docs.getdbt.com/docs/build/about-metricflow,
+  https://docs.getdbt.com/docs/build/ratio,
+  https://docs.getdbt.com/reference/resource-properties/freshness,
+  https://docs.getdbt.com/docs/build/data-tests
+  Cited in: `data-dashboards`. Status: **verified** — the four pages were
+  opened on 13 December 2026.
+- **PostgreSQL documentation, "Materialized Views" and "REFRESH
+  MATERIALIZED VIEW"** — results kept like a table, reads often much
+  faster, data not always current; a refresh replaces the contents and,
+  without CONCURRENTLY, can block readers; CONCURRENTLY needs a populated
+  view and a unique index on column names only that covers all rows; one
+  refresh at a time per view.
+  https://www.postgresql.org/docs/current/rules-materializedviews.html,
+  https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html
+  Cited in: `data-dashboards`. Status: **verified** — both pages opened
+  on 13 December 2026 (the current release then was PostgreSQL 19).
+- **Prometheus documentation, "Histograms and summaries"** — quantiles
+  from a summary cannot be aggregated and averaging them gives
+  statistically nonsensical values; histograms aggregate with
+  `histogram_quantile()` while bucket boundaries do not change.
+  https://prometheus.io/docs/practices/histograms/
+  Cited in: `data-dashboards`. Status: **verified** — opened on
+  13 December 2026.
+- **data.europa.eu data visualisation guide, "Starting bars at zero"** —
+  when the scale does not start at zero, bar lengths are no longer
+  proportional to the values.
+  https://data.europa.eu/apps/data-visualisation-guide/starting-bars-at-zero
+  Cited in: `data-dashboards`. Status: **verified** — opened on
+  13 December 2026.
 - **Hugging Face Hub environment variables** — `HF_HUB_OFFLINE` and
   `HF_HUB_DISABLE_TELEMETRY`.
   https://github.com/huggingface/huggingface_hub/blob/main/docs/source/en/package_reference/environment_variables.md
@@ -1186,6 +1412,408 @@ material without naming its author.
   prompt-audit` read, and the prompt audit's "Every token earns its place"
   framing. Cited in: `unhobbling-agent-harnesses`. Status: **verified** —
   both files opened on 9 December 2026.
+- **OWASP Top 10 for LLM Applications 2025, LLM02:2025 Sensitive
+  Information Disclosure and LLM08:2025 Vector and Embedding Weaknesses** —
+  https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/
+  and https://genai.owasp.org/llmrisk/llm082025-vector-and-embedding-weaknesses/
+  — least-privilege access to data (LLM02); unauthorized access and data
+  leakage, cross-context leaks in multi-tenant vector stores, embedding
+  inversion, permission-aware vector stores, partitioned datasets and
+  immutable retrieval logs (LLM08). Cited in: `permission-aware-retrieval`
+  (SKILL.md, references/leakage-channels.md). Status: **verified** — both
+  pages opened on 13 December 2026.
+- **Microsoft Learn, Document-Level Access Control and Security Filter
+  Pattern, Foundry IQ (Azure AI Search)** —
+  https://learn.microsoft.com/en-us/azure/search/search-document-level-access-overview
+  and
+  https://learn.microsoft.com/en-us/azure/search/search-security-trimming-for-azure-search
+  — permission metadata on every chunk, permission fields filled only by
+  the connector, the `x-ms-query-source-authorization` header, roughly
+  daily ADLS ACL refresh with no immediate revocation, `search.in` security
+  filters with a cap on values per call, filters that leave BM25 statistics
+  unchanged, no autocomplete or suggest on Purview-label indexes. Cited in:
+  `permission-aware-retrieval` (SKILL.md, references/acl-indexing-and-sync.md,
+  references/query-enforcement.md, references/leakage-channels.md).
+  Status: **verified** — both pages opened on 13 December 2026 (updated
+  26 November and 8 December 2026).
+- **Elastic documentation, Controlling access at the document and field
+  level, and Filter approximate kNN results** —
+  https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level
+  and https://www.elastic.co/docs/solutions/search/vector/knn/filtered-knn-search
+  — role queries templated over `_user`; DLS leaves the index statistics
+  used for scoring unchanged, aggregations can still reveal the whole
+  index, suggesters are ignored; a filter inside the kNN clause returns k
+  matches while a post-filter can return fewer than k. Cited in:
+  `permission-aware-retrieval` (references/query-enforcement.md,
+  references/leakage-channels.md). Status: **verified** — both pages opened
+  on 13 December 2026.
+- **OpenSearch documentation, Document-level security** —
+  https://docs.opensearch.org/latest/security/access-control/document-level-security/
+  — role DLS queries with `${user.name}` and `${user.roles}` substitution.
+  Cited in: `permission-aware-retrieval` (references/query-enforcement.md).
+  Status: **verified** — page opened on 13 December 2026.
+- **PostgreSQL documentation, Row Security Policies** —
+  https://www.postgresql.org/docs/current/ddl-rowsecurity.html — default
+  deny when RLS is on and no policy exists; superusers, BYPASSRLS roles and
+  table owners without FORCE ROW LEVEL SECURITY bypass it. Cited in:
+  `permission-aware-retrieval` (references/query-enforcement.md). Status:
+  **verified** — page (PostgreSQL 19) opened on 13 December 2026.
+- **Qdrant documentation, Configure Multitenancy** —
+  https://qdrant.tech/documentation/guides/multitenancy/ — one collection
+  partitioned by a payload field with an `is_tenant` keyword index;
+  separate collections only for a few tenants that need strict isolation.
+  Cited in: `permission-aware-retrieval` (references/query-enforcement.md).
+  Status: **verified** — page opened on 13 December 2026.
+- **Pinecone documentation, Implement multitenancy** —
+  https://docs.pinecone.io/guides/index-data/implement-multitenancy — one
+  namespace per tenant; every read and write targets one namespace;
+  metadata filters scan the whole namespace; avoid filters on large lists
+  of user ids. Cited in: `permission-aware-retrieval`
+  (references/query-enforcement.md, references/acl-indexing-and-sync.md).
+  Status: **verified** — page opened on 13 December 2026.
+- **OpenFGA documentation, Search with permissions** —
+  https://openfga.dev/docs/interacting/search-with-permissions — three
+  ways to combine search with authorization: search then check, a local
+  index from the changes feed, or list object ids then search. Cited in:
+  `permission-aware-retrieval` (references/query-enforcement.md,
+  references/acl-indexing-and-sync.md). Status: **verified** — page opened
+  on 13 December 2026. A reference only; no code was copied.
+- **SpiceDB documentation, Consistency** —
+  https://authzed.com/docs/spicedb/concepts/consistency — the four
+  consistency levels, ZedTokens and the "new enemy" problem. Cited in:
+  `permission-aware-retrieval` (references/acl-indexing-and-sync.md).
+  Status: **verified** — page opened on 13 December 2026. A reference
+  only; no code was copied.
+- **NIST SP 800-162, Guide to Attribute Based Access Control (ABAC)
+  Definition and Considerations** — Hu, Ferraiolo, Kuhn and colleagues,
+  January 2014, updated 2 August 2019
+  (https://csrc.nist.gov/publications/detail/sp/800-162/final). Cited in:
+  `permission-aware-retrieval` (references/acl-indexing-and-sync.md).
+  Status: **verified** — publication page opened on 13 December 2026
+  (final, no newer revision listed); the PDF was not read.
+- **Microsoft GraphRAG documentation** — https://microsoft.github.io/graphrag/
+  and the package page https://pypi.org/project/graphrag/ (version 3.3.0
+  of 8 October 2026, MIT licence). Pages read: the home page (index steps,
+  query modes), index/default_dataflow (merging by title and type, claim
+  extraction off by default, FastGraphRAG), index/outputs (tables and
+  fields, the default entity types organization, person, geo and event,
+  `period` and `size` for incremental merges), index/methods (FastGraphRAG;
+  graph extraction estimated at roughly 75% of indexing cost), query/local_search,
+  query/global_search, query/drift_search, config/yaml (`max_gleanings`,
+  `cluster_graph` keys, `dynamic_search_*` keys) and cli (the `update`
+  command and its output folder, `query --method local|global|drift|basic`,
+  `prompt-tune`). The package page warns that indexing can be expensive.
+  Cited in: `graphrag-knowledge-graph`. Status: **verified** — every page
+  named here read on 13 December 2026; the config page gives no default
+  values, so the skill quotes none. No code is copied.
+- **Moving to GraphRAG 1.0 – Streamlining ergonomics for developers and
+  users** — Nathan Evans, Alonso Guevara Fernández and Joshua Bradley,
+  Microsoft Research blog, 16 December 2024,
+  https://www.microsoft.com/en-us/research/blog/moving-to-graphrag-1-0-streamlining-ergonomics-for-developers-and-users/.
+  The source for the `update` command computing the delta between an
+  index and new content, the model-call cache on re-index, and LanceDB as
+  the default local vector store at 1.0. Cited in:
+  `graphrag-knowledge-graph` (references/build-and-update.md). Status:
+  **verified** — post read on 13 December 2026; it does not say how
+  deletions are handled, and the skill says so.
+- **LazyGraphRAG: Setting a new standard for quality and cost** — Darren
+  Edge, Ha Trinh and Jonathan Larson, Microsoft Research blog, 25
+  November 2024,
+  https://www.microsoft.com/en-us/research/blog/lazygraphrag-setting-a-new-standard-for-quality-and-cost/.
+  The source for query-time deferral of model calls, the concept graph
+  from noun phrases, the relevance test budget, and the figures the skill
+  quotes as vendor self-eval: indexing cost identical to vector RAG and
+  0.1% of full GraphRAG, comparable quality to global search at more than
+  700 times lower query cost, on 5,590 AP news articles and 100 synthetic
+  queries. Cited in: `graphrag-knowledge-graph`
+  (references/build-and-update.md, references/search-and-eval.md).
+  Status: **verified** — post read on 13 December 2026, editor's note of
+  6 June 2025 included; no independent replication was found.
+- **BenchmarkQED: Automated benchmarking of RAG systems** — Darren Edge,
+  Ha Trinh, Andres Morales Esquivel and Jonathan Larson, Microsoft
+  Research blog, 5 June 2025,
+  https://www.microsoft.com/en-us/research/blog/benchmarkqed-automated-benchmarking-of-rag-systems/.
+  The source for AutoQ's local and global, data- and activity-driven
+  query classes, AutoE's pairwise judging in counterbalanced order with
+  win, tie and loss scores, assertions as answer checks, and the
+  1,397-article, 200-query comparison quoted as vendor self-eval. Cited
+  in: `graphrag-knowledge-graph` (references/search-and-eval.md).
+  Status: **verified** — post read on 13 December 2026; the post names no
+  software licence, and the skill links no code.
+- **Neo4j GraphRAG for Python, knowledge graph builder user guide** —
+  https://neo4j.com/docs/neo4j-graphrag-python/current/user_guide_kg_builder.html.
+  The source for the lexical graph (Document and Chunk nodes, entities
+  linked to the chunk they came from), the exact-match, RapidFuzz fuzzy
+  and spaCy semantic entity resolvers, and the experimental label. Cited
+  in: `graphrag-knowledge-graph` (references/build-and-update.md).
+  Status: **verified** — page read on 13 December 2026; it shows no
+  package version and no resolver thresholds, and it names the
+  chunk-to-document relationship two ways, so the skill names neither.
+- **Apache AGE** — https://age.apache.org/, a graph database extension
+  for PostgreSQL with Cypher-like queries; the page states PostgreSQL 16
+  compatibility. Cited in: `graphrag-knowledge-graph`
+  (SKILL.md, references/build-and-update.md). Status: **verified** — page
+  read on 13 December 2026; it states no licence, and the skill gives no
+  install command.
+- **Anthropic, "Building effective agents"** — Erik S. and Barry Zhang,
+  19 December 2024. Link:
+  https://www.anthropic.com/engineering/building-effective-agents. The
+  workflow and agent definitions, the advice to find the simplest
+  solution, the five workflow patterns with their "when to use" tests,
+  the gate in prompt chaining, and stopping conditions such as a maximum
+  number of iterations. Cited in: `agent-workflow-orchestration`
+  (SKILL.md, references/patterns.md). Status: **verified** — page read on
+  13 December 2026; the page itself notes that the tooling it describes
+  has changed since 2024.
+- **Temporal documentation: retry policies, activity timeouts, workflow
+  definition, approval pattern** — Links:
+  https://docs.temporal.io/encyclopedia/retry-policies,
+  https://docs.temporal.io/encyclopedia/detecting-activity-failures,
+  https://docs.temporal.io/workflow-definition,
+  https://docs.temporal.io/design-patterns/approval. Activity retry
+  defaults (1 second, coefficient 2.0, maximum interval 100 times the
+  initial one, unlimited attempts), no workflow retry by default,
+  Start-To-Close or Schedule-To-Close required, activity code not stopped
+  on a timeout, determinism and replay with LLM calls in activities,
+  Worker Versioning recommended and patching, a Signal with a timed wait
+  for approvals. Cited in: `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** — the four pages read on 13 December 2026; the retry page
+  does not mention jitter.
+- **LangGraph documentation: interrupts and checkpointers** — Links:
+  https://docs.langchain.com/oss/python/langgraph/interrupts,
+  https://docs.langchain.com/oss/python/langgraph/checkpointers.
+  `interrupt()` with a checkpointer and thread id, `Command(resume=...)`,
+  the node restarting from its start, side effects before an interrupt
+  made idempotent, no bare try/except around it, an indefinite wait; the
+  `exit`, `async` and `sync` durability modes; Postgres and MongoDB
+  checkpointers for production, SQLite and in-memory for experiments.
+  Cited in: `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** — both pages read on 13 December 2026; the
+  durable-execution page now opens as a persistence overview and was not
+  used.
+- **AWS Builders' Library, "Timeouts, retries, and backoff with
+  jitter"** — 2019. Link:
+  https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+  (the old aws.amazon.com/builders-library address redirects there).
+  Retries are selfish, retry at a single point in the stack, jitter
+  spreads retries in time, timeouts from a downstream latency percentile,
+  side effects safe to retry only with idempotency. Cited in:
+  `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md). Status: **verified** — page read on
+  13 December 2026; the skill quotes none of its figures.
+- **AWS Step Functions Developer Guide: error handling, integration
+  patterns, Inline Map, workflow types** — Links:
+  https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html,
+  https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html,
+  https://docs.aws.amazon.com/step-functions/latest/dg/state-map-inline.html,
+  https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html.
+  Retrier fields and defaults (`JitterStrategy` NONE by default,
+  `MaxAttempts` 0 never retried), `Catch`, task-token waits up to the
+  one-year quota with `HeartbeatSeconds`, `MaxConcurrency` 0 meaning no
+  limit and 40 inline iterations, Standard exactly-once up to one year,
+  Express up to five minutes. Cited in: `agent-workflow-orchestration`
+  (SKILL.md, references/durable-execution.md, references/engines.md).
+  Status: **verified** — the four pages read on 13 December 2026.
+- **Inngest documentation: error handling, step.waitForEvent, how
+  functions are executed** — Links:
+  https://www.inngest.com/docs/guides/error-handling,
+  https://www.inngest.com/docs/reference/functions/step-wait-for-event,
+  https://www.inngest.com/docs/learn/how-functions-are-executed. Four
+  retries after the first attempt, a retry counter per step,
+  `NonRetriableError`, `onFailure`, a wait that returns null on timeout,
+  memoized steps and code outside a step running again on replay. Cited
+  in: `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** for those points — the three pages read on 13 December
+  2026; the `idempotency` option (duplicate events dropped for 24 hours)
+  and per-key concurrency come from search results quoting the
+  create-function reference and the concurrency guide, which were not
+  opened.
+- **Hatchet documentation: durable execution, retry policies, timeouts,
+  concurrency** — Links: https://docs.hatchet.run/home/durable-execution,
+  https://docs.hatchet.run/home/retry-policies,
+  https://docs.hatchet.run/home/timeouts,
+  https://docs.hatchet.run/home/concurrency. Durable tasks with an event
+  log, `retries` defaulting to 0 with backoff settings,
+  `NonRetryableError`, scheduling and execution timeouts with their
+  defaults, concurrency keyed by a CEL expression with `max_runs`. Cited
+  in: `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** — the four pages read on 13 December 2026.
+- **Prefect documentation: retries, pause and resume** — Links:
+  https://www.prefect.io/docs/v3/how-to-guides/workflows/retries,
+  https://www.prefect.io/docs/v3/develop/pause-resume. `retries`,
+  `retry_delay_seconds`, `exponential_backoff`, `retry_jitter_factor`,
+  `retry_condition_fn`, and pausing or suspending a run for input. Cited
+  in: `agent-workflow-orchestration` (references/durable-execution.md,
+  references/engines.md). Status: **verified** for those points — both
+  pages read on 13 December 2026; `timeout_seconds` and the warning that
+  a timeout may not stop a blocking call in a thread pool come from
+  search results quoting the official docs, which were not opened.
+- **DBOS documentation: workflow tutorial and architecture** — Links:
+  https://docs.dbos.dev/python/tutorials/workflow-tutorial,
+  https://docs.dbos.dev/architecture. Deterministic workflows with
+  non-deterministic work in steps, a workflow id acting as an
+  idempotency key, workflow timeouts that cancel children, checkpoints in
+  Postgres with no separate orchestration server. Cited in:
+  `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** for those points — both pages read on 13 December 2026;
+  step retry settings, queue concurrency and `recv` with its timeout
+  come from search results quoting the step tutorial, the queue
+  reference and the contexts reference, which were not opened.
+- **Restate documentation: sagas and error handling** — Links:
+  https://docs.restate.dev/guides/sagas,
+  https://docs.restate.dev/guides/error-handling. Compensations run in
+  reverse order after a `TerminalError` and made idempotent, retries with
+  exponential backoff, `maxRetryAttempts`, pausing or killing an
+  exhausted invocation, `.orTimeout` on awakeables. Cited in:
+  `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** for those points — both pages read on 13 December 2026;
+  Virtual Objects (one exclusive handler per key) come from search
+  results quoting the state and services docs, which were not opened.
+- **Unicode Standard Annex #9: Unicode Bidirectional Algorithm** —
+  Unicode 18.0.0, revision 52, 2026-09-01. Link:
+  https://www.unicode.org/reports/tr9/. The source for the isolate,
+  embedding and mark controls with their code points, rules P2 and P3
+  (paragraph direction from the first strong character, skipping
+  isolates), W2, W4, W5 and W7 (digits after Arabic and Latin letters,
+  one separator between two numbers, terminators beside digits), N1 and
+  N2 (neutrals), X8 (a paragraph end closes every control), and the
+  encouragement to use isolates instead of embeddings in new documents.
+  Cited in: `arabic-voice-interfaces` (SKILL.md,
+  references/bidi-display.md, scripts/arabic-asr-eval.py). Status:
+  **verified** — read on 13 December 2026; the bidi classes of single
+  characters (slash, no-break space, Arabic punctuation and digits) were
+  read from Python's `unicodedata` rather than from the annex.
+- **W3C Internationalization: Inline markup and bidirectional text in
+  HTML** — Link: https://www.w3.org/International/articles/inline-bidi-markup/.
+  The source for `bdi` and `dir="auto"` around inserted text, spillover
+  of numbers next to opposite-direction text, embedding controls not
+  isolating text, and the isolate controls for places where markup
+  cannot be used. Cited in: `arabic-voice-interfaces` (SKILL.md,
+  references/bidi-display.md). Status: **verified** — read on
+  13 December 2026; no last-updated date was in the text read.
+- **W3C Internationalization: Structural markup and right-to-left text
+  in HTML** — Link: https://www.w3.org/International/questions/qa-html-dir.
+  The source for `dir="auto"` taking the first strongly typed character
+  and not being foolproof. Cited in: `arabic-voice-interfaces` (SKILL.md,
+  references/bidi-display.md). Status: **verified** — read on
+  13 December 2026.
+- **General Data Protection Regulation, Regulation (EU) 2016/679** —
+  Link: https://eur-lex.europa.eu/eli/reg/2016/679/oj. The source for
+  the definition of biometric data (Article 4(14)), the prohibition on
+  processing it to uniquely identify a person (Article 9(1)) and the
+  explicit-consent exception (Article 9(2)(a)). Cited in:
+  `arabic-voice-interfaces` (SKILL.md, references/privacy-and-consent.md).
+  Status: **verified** — those articles read on 13 December 2026.
+- **EDPB Guidelines 02/2021 on virtual voice assistants** — Link:
+  https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-022021-virtual-voice-assistants_en.
+  Named as further reading; final version adopted 7 July 2021. Cited in:
+  `arabic-voice-interfaces` (references/privacy-and-consent.md). Status:
+  **verified** for the title and adoption date only — the EDPB page read
+  on 13 December 2026; the guideline text (a PDF) could not be read, and
+  the skill draws no rule from it.
+- **DLA Piper, Data Protection Laws of the World: Saudi Arabia and United
+  Arab Emirates** — Links:
+  https://www.dlapiperdataprotection.com/index.html?c=SA&t=law,
+  https://www.dlapiperdataprotection.com/?t=law&c=AE. The source for the
+  Saudi Personal Data Protection Law (Royal Decree M/19, amended by
+  Royal Decree M/148, in force since 14 September 2023, SDAIA as
+  regulator, biometric data listed as sensitive) and the UAE's Federal
+  Decree-Law No. 45 of 2021 (biometric data within sensitive personal
+  data, and its definition of biometric data). Cited in:
+  `arabic-voice-interfaces` (SKILL.md, references/privacy-and-consent.md).
+  Status: **verified** — both pages read on 13 December 2026; they are a
+  law firm's summary, and the official texts of either law were not
+  opened.
+- **JSON Schema 2020-12, core and validation** — Internet-Drafts
+  draft-bhutton-json-schema-01 and
+  draft-bhutton-json-schema-validation-01 (16 June 2022). Links:
+  https://json-schema.org/draft/2020-12/json-schema-core and
+  https://json-schema.org/draft/2020-12/json-schema-validation. The
+  source for `required` checking presence only (validation §6.5.3),
+  `null` as a type and `integer` as a number with a zero fractional part
+  (§6.1.1), `enum` and `const` (§6.1.2, §6.1.3), `format` as an
+  annotation by default with `date` and `date-time` taken from RFC 3339
+  (§7), equality of numbers by mathematical value (core §4.2.2), and
+  `$ref`, `$defs`, `anyOf`, `items`, `properties` and
+  `additionalProperties` (core §8.2.3.1, §8.2.4, §10.2.1.2, §10.3.1.2,
+  §10.3.2.1, §10.3.2.3). Cited in: `structured-extraction`
+  (SKILL.md, references/schema-and-output.md, references/evaluation.md, and the
+  schema subset of scripts/extraction-eval.py). Status: **verified** —
+  both pages read on 13 December 2026.
+- **RFC 3339, Date and Time on the Internet: Timestamps** — G. Klyne and
+  C. Newman, July 2002 (updated by RFC 9557). Link:
+  https://www.rfc-editor.org/rfc/rfc3339. The source for `full-date`, a
+  `date-time` that needs `Z` or a numeric offset, `T` and `Z` that may be
+  lower case, a space that is outside the grammar, and a seconds value of
+  60 for a leap second (§5.6). Cited in: `structured-extraction`
+  (SKILL.md, references/schema-and-output.md, references/evaluation.md,
+  scripts/extraction-eval.py). Status: **verified** — §5.6 read on
+  13 December 2026.
+- **Anthropic, Structured outputs** — Link:
+  https://platform.claude.com/docs/en/build-with-claude/structured-outputs.
+  The source for `output_config.format` with `type: "json_schema"`, the
+  deprecated `output_format`, Pydantic models passed to `parse()`, the
+  supported and unsupported JSON Schema features, the SDK helpers that
+  strip unsupported constraints and validate client-side, the per-request
+  limits (20 strict tools, 24 optional parameters, 16 parameters with
+  union types), the "Schema is too complex for compilation" error and
+  the 180-second compilation timeout, the 24-hour grammar cache,
+  required properties first in the output, refusal and `max_tokens`
+  outputs that may not match the schema, enum casing that is not
+  guaranteed, the `reasoning_extraction` refusal note, map types that
+  come back as `{}`, incompatibility with Citations (a 400) and with
+  prefilling, and PHI kept out of schema definitions. Cited in:
+  `structured-extraction` (SKILL.md, references/schema-and-output.md,
+  references/provenance-and-review.md). Status: **verified** — the page
+  read on 13 December 2026.
+- **Anthropic, Define tools (Forcing tool use) and Citations** — Links:
+  https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
+  and https://platform.claude.com/docs/en/build-with-claude/citations.
+  The source for `tool_choice` `any` and `tool` returning a 400 on Claude
+  Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1,
+  with strict tools or structured outputs named instead; and for
+  structured data with citations as one `field: value` line per field,
+  prompts that ask for only JSON returning few or no citations, and
+  `cited_text` not counting toward output tokens. Cited in:
+  `structured-extraction` (SKILL.md, references/schema-and-output.md,
+  references/provenance-and-review.md). Status: **verified** — both pages
+  read on 13 December 2026. That current Claude 5.x models reject an
+  assistant prefill with a 400 is taken from Anthropic's claude-api
+  reference skill (model notes cached 3 November 2026); the migration
+  guide that states it was not opened.
+- **OpenAI, Structured model outputs** — Link:
+  https://developers.openai.com/api/docs/guides/structured-outputs (the
+  older platform.openai.com address redirects there). The source for
+  `text.format` with `type: "json_schema"` and `strict: true`, a root
+  object that is not `anyOf`, every field `required` with optional
+  fields as a union with `null`, `additionalProperties: false`, up to
+  5,000 object properties and 10 levels of nesting, the unsupported
+  composition keywords, the `refusal` field, and JSON mode giving no
+  schema adherence. Cited in: `structured-extraction` (SKILL.md,
+  references/schema-and-output.md). Status: **verified** — the page read
+  on 13 December 2026.
+- **Pydantic, Models** — Link:
+  https://pydantic.dev/docs/validation/latest/concepts/models/ (the older
+  docs.pydantic.dev address redirects there). The source for
+  `model_validate_json`, one `ValidationError` that reports every error,
+  and `model_fields_set` naming the fields set explicitly. Cited in:
+  `structured-extraction` (SKILL.md, references/schema-and-output.md).
+  Status: **verified** — the page read on 13 December 2026. No package is
+  installed or copied by the skill.
+- **instructor, Validation and re-asking** — Link:
+  https://python.useinstructor.com/concepts/reask_validation/. The source
+  for re-asking after a failed Pydantic validation by sending the error
+  back in a follow-up message, bounded by `max_retries`. Cited in:
+  `structured-extraction` (SKILL.md, references/schema-and-output.md).
+  Status: **verified** — the page read on 13 December 2026; it states no
+  default for `max_retries`, and no package is installed or copied by the
+  skill.
 
 ## Public repositories
 
@@ -1226,6 +1854,40 @@ material without naming its author.
   `THIRD_PARTY_NOTICES.md` and in the guard file. Cited in:
   `agent-harness-safety`. Status: **verified** — the licence file and the
   script were opened on 11 December 2026.
+
+- **Kùzu** — https://github.com/kuzudb/kuzu, an embedded graph database,
+  MIT License (stated in its README). The source for the repository
+  being archived by its owner on 10 October 2025 and read-only, with
+  v0.11.3 named as the latest version. Cited in:
+  `graphrag-knowledge-graph` (SKILL.md, references/build-and-update.md),
+  which advises against starting a new build on it. Status: **verified**
+  — repository page read on 13 December 2026; no code is copied or
+  recommended for install.
+
+- **CAMeL Tools** — https://github.com/CAMeL-Lab/camel_tools, by the
+  CAMeL Lab, New York University Abu Dhabi, MIT License (the header of
+  the source files read). The source for the characters its
+  `normalize_alef_ar` (U+0622, U+0623, U+0625, U+0671 to U+0627),
+  `normalize_alef_maksura_ar` (U+0649 to U+064A) and
+  `normalize_teh_marbuta_ar` (U+0629 to U+0647) map, and for
+  `dediac_ar` removing U+064B to U+0652 and U+0670 (`AR_DIAC_CHARSET`).
+  Cited in: `arabic-voice-interfaces`
+  (references/normalisation-and-metrics.md). Status: **verified** —
+  `camel_tools/utils/normalize.py`, `dediac.py` and `charsets.py` on the
+  master branch and the `camel_tools.utils.normalize` documentation page
+  read on 13 December 2026. No code is copied: the checker's steps are
+  written from the Unicode code points, and nothing is installed.
+
+- **Whisper** — https://github.com/openai/whisper, MIT License
+  (Copyright (c) 2022 OpenAI, LICENSE file read). The source for
+  `whisper/normalizers/basic.py`: `remove_symbols` applies NFKC and turns
+  every character of the Unicode mark, symbol and punctuation categories
+  into a space, and `remove_symbols_and_diacritics` applies NFKD and
+  drops nonspacing marks. Cited in: `arabic-voice-interfaces` (SKILL.md,
+  references/normalisation-and-metrics.md). Status: **verified** — the
+  file and the licence read on the main branch on 13 December 2026; the
+  effect on Arabic words was checked by running the same `unicodedata`
+  operations locally. No code is copied or recommended for install.
 
 ## Tools a skill tells the reader to install
 

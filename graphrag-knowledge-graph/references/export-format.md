@@ -1,0 +1,89 @@
+# Export format for `graph-rag-check.py`
+
+The checker reads one graph export and, with `--eval`, one eval file. It judges the export, not the store behind it: a section the export leaves out is not checked, and the run says so (`not checked` on the OK line, `not_checked` in `--json`).
+
+## The export
+
+A file ending in `.jsonl` or `.ndjson` is read as JSON Lines; any other file as one JSON document. A UTF-8 byte-order mark is accepted.
+
+JSON form: one object with the sections below. JSON Lines form: one object per line with a `kind` of `meta`, `chunk`, `entity`, `relation`, `community` or `summary` and the same fields as the JSON form; a `meta` line holds `graph_version`. Blank lines are skipped.
+
+```json
+{
+  "graph_version": 2,
+  "chunks": [{"id": "c1", "document": "d1"}, {"id": "c2", "document": "d1", "deleted": true}],
+  "entities": [{"id": "e1", "name": "Acme Corp", "type": "organization",
+                "source_chunks": ["c1"], "updated_at": 2}],
+  "relations": [{"id": "r1", "source": "e2", "target": "e1", "type": "works_for",
+                 "source_chunks": ["c1"]}],
+  "communities": [{"id": "k0", "level": 0, "parent": null, "members": ["e1", "e2"], "updated_at": 2}],
+  "summaries": [{"id": "s0", "community": "k0", "entities": ["e1"], "source_chunks": ["c1"],
+                 "built_at": 2}]
+}
+```
+
+| Section | Required fields | Optional fields |
+| --- | --- | --- |
+| `chunks` | `id` | `document`, `deleted` (boolean), `updated_at` |
+| `entities` | `id`, `name`, `type`, `source_chunks` | `updated_at`, `distinct_from` (entity ids), `aliases` |
+| `relations` | `id`, `source`, `target`, `source_chunks` | `type`, `updated_at` |
+| `communities` | `id`, `level`, `members` | `parent` (null or absent at level 0), `updated_at` |
+| `summaries` | `id`, `community`, `entities`, `source_chunks` | `built_at` |
+
+- An id is a non-empty string or a whole number; `41` and `"41"` name one record. `true`, `1.0` and `""` are not ids.
+- `level`, `graph_version`, `updated_at` and `built_at` are whole numbers of 0 or more; a boolean, a fraction, `NaN` or an infinite number is not.
+- A list of ids is a JSON array of ids. Other fields (`description`, `text`, embeddings) are ignored.
+- `chunks` and `entities` are required; an export with no entity has nothing to check and exits 2. A missing `relations`, `communities` or `summaries` section turns off the checks that need it.
+- A top-level key outside this table, such as `relationships`, is a `GRG-01` warning: a misspelt section is a check that does not run.
+
+## The eval file
+
+A JSON array of questions, a JSON object `{"questions": [...]}`, or JSON Lines with one question per line:
+
+```json
+{"id": "q2", "scope": "global", "question": "What are the main themes?",
+ "answers": {"graphrag": {"text": "...", "cited_summaries": ["s0"]},
+             "vector-rag": {"text": "...", "cited_chunks": ["c3"]}}}
+```
+
+`scope` is exactly `local` or `global`. `answers` is optional; each key names a system, and each answer has `text` and at least one of `cited_chunks` and `cited_summaries`.
+
+## What each rule checks
+
+- **`GRG-01` structure.** Every record is an object with its required fields of the right types; ids are unique within a section; a JSON Lines `kind` is one of the six. A record with a bad field is reported and the bad field is left out of the other checks.
+- **`GRG-02` provenance.** Every entity and relation has at least one source chunk, and every chunk it cites exists and is not `deleted`.
+- **`GRG-03` dangling relations.** `source` and `target` are existing entity ids.
+- **`GRG-04` likely duplicates (warning).** Two entities share a type and a name after normalisation: NFKD, combining marks dropped (accents, Arabic vowel marks), the Arabic tatweel dropped, NFKC, case-folded, every run of characters that are not letters or digits read as one space. A pair is not reported when either side lists the other in `distinct_from`. A group of more than 50 such entities is reported once, without the pair test.
+- **`GRG-05` membership.** Every member is an existing entity, no community is empty, and no entity is a member of two communities on one level.
+- **`GRG-06` hierarchy.** A level-0 community has no parent; any other has an existing parent exactly one level up; every member of a child is a member of its parent.
+- **`GRG-07` summary grounding.** A summary's community exists; it names at least one entity and every one is a member; it cites at least one chunk, and every cited chunk exists, is not deleted and is evidence of the community (cited by a member entity, or by a relation whose two ends are members). When the export has a `summaries` section, a community with no summary is a warning: global search cannot use it.
+- **`GRG-08` staleness.** A summary's `built_at` is not below its community's `updated_at` or any member entity's `updated_at`, and not above `graph_version`; no record's `updated_at` is above `graph_version`. A summary with no `built_at` in an export that has versions is a warning. With no version anywhere the check is named as not run.
+- **`GRG-09` eval coverage.** Every question has a unique id, non-empty question text and a valid scope, and the file holds at least one local and one global question.
+- **`GRG-10` eval citations.** Every answer has text and cites at least one chunk or summary; each cited chunk exists in the export and is not deleted, and each cited summary exists.
+- **`GRG-11` paired comparison.** Every system that answers any question answers every question. One system only is a warning: there is no plain vector RAG arm to compare with. With no answers the check is named as not run.
+
+## Mapping GraphRAG's output tables
+
+GraphRAG writes parquet tables. Read them with your own tooling and write this export:
+
+| This export | GraphRAG table and field |
+| --- | --- |
+| `chunks[].id`, `document` | `text_units.id`, `text_units.document_id` |
+| `entities[].source_chunks` | `entities.text_unit_ids` |
+| `relations[].source`, `target` | `relationships.source`, `target` are entity titles: map each to its entity id |
+| `relations[].source_chunks` | `relationships.text_unit_ids` |
+| `communities[].members`, `level`, `parent` | `communities.entity_ids`, `level`, `parent` (write null for a level-0 community, whatever value the table holds there) |
+| `summaries[]` | `community_reports`, one per community. The table holds no chunk ids: take `source_chunks` from `communities.text_unit_ids` of the same community and `entities` from the entities the report cites |
+| `updated_at`, `built_at`, `graph_version` | GraphRAG keeps an ISO 8601 `period` instead: number your index runs and write the run that last changed each record |
+
+## Output and exit codes
+
+Text output is one line per finding, `FAIL  GRG-03  graph.json  relations[0] r1: ...` (a JSON Lines finding names its line, `graph.jsonl:14`), then on success one OK line that names what was not checked. `--json` prints `export`, `eval`, `failed`, `warnings`, `not_checked` and `findings`; each finding has `id`, `severity`, `file`, `line`, `message`, `evidence` and `remediation`.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | No failing check. Warnings are printed. |
+| `1` | At least one check failed, or a warning under `--strict`. |
+| `2` | Bad usage; a missing, unreadable or non-UTF-8 file; malformed JSON or JSON Lines; a key stated twice in one object; a number too long to read; a section that is not a list; an export with no entity; an eval file with no question; an internal error. One line on stderr, no traceback. |
+
+`--self-test` runs one clean export and eval and one planted fault per check, and prints one line with the count of cases that behaved.

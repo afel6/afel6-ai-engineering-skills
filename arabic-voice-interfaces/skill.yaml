@@ -1,0 +1,5 @@
+name: "arabic-voice-interfaces"
+title: "Arabic Voice Interfaces"
+description: "Use when building or evaluating Arabic voice features: dialect routing (MSA, Gulf, Egyptian, Levantine, Maghrebi, Iraqi), code-switching, normalised per-dialect WER and CER to pick ASR and TTS, diacritised TTS, bidi-safe transcripts, voice-agent turn-taking, voice-data consent. Not for significance tests (evals-and-testing), LLM judges (judge-calibration) or device QA (real-world-testing)."
+category: "Work and knowledge"
+include_in_prompt: true
