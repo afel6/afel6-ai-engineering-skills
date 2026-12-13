@@ -356,6 +356,12 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
         if columns:
             seen = []
             band = []  # (column, box) of the column blocks in this band
+            # The full-width block that ended the last band, if any. The
+            # columns may start again only UNDER it: a column block that
+            # begins above it went back to the band it closed, so the
+            # columns were interleaved around it (a page footer read
+            # between two columns, for example).
+            separator = None
             for index, block, box in placed:
                 col = _column(block)
                 if col is None:
@@ -365,7 +371,22 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                     }
                     if len(under) >= 2 and all(box[1] >= cbox[3] - 1 for _c, cbox in band):
                         seen, band = [], []
+                        separator = (index, block, box)
                     continue
+                if separator is not None and box[1] < separator[2][3] - 1:
+                    findings.append(finding(
+                        "DOC-02", "FAIL",
+                        f"multi-column reading order is interleaved on "
+                        f"page {page_no}: column {col} resumes above the "
+                        f"full-width block {_label(separator[1], separator[0])} "
+                        "that ended its band",
+                        f"column order: {columns}",
+                        "Fix the reading order so each column reads "
+                        "to its end before the next begins; a block "
+                        "that spans the columns ends a band only for "
+                        "the blocks under it.",
+                    ))
+                    break
                 band.append((col, box))
                 if col not in seen:
                     seen.append(col)

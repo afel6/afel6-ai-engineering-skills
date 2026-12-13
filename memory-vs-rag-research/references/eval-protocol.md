@@ -67,7 +67,8 @@
 - The sign is part of the number. An expected answer of "-10" matches
   only a negative number: "+10" does not earn credit for "-10", and a
   bare "10" never matches "-10". A bare expected number matches the
-  same value with no sign or an explicit "+".
+  same value with no sign or an explicit "+". The minus sign U+2212
+  ("−10") counts as "-".
 - The unit is part of the number. The output's number must carry the
   same unit, or an equivalent under a defined conversion. The closed
   conversion list is: mass in mg, g, kg; length in mm, cm, m, km;

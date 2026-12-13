@@ -145,7 +145,10 @@ Checks (IDs match the skill's sections):
                   a (host, port) pair such as ("0.0.0.0", 8000),
                   the form Python's socket and http.server take; and
                   a host key set through the environment
-                  (os.environ["OLLAMA_HOST"] = "0.0.0.0"). A
+                  (os.environ["OLLAMA_HOST"] = "0.0.0.0"); and an
+                  argparse option named for a host, bind or listen
+                  address with default="0.0.0.0" on the same line
+                  (add_argument("--host", default="0.0.0.0")). A
                   name with "allow" in it is an allowlist, not a
                   bind. Not read: a host built at run time.
     VIB-12  WARN  hardcoded secret assigned across lines, or built by
@@ -155,7 +158,9 @@ Checks (IDs match the skill's sections):
                   on joined statements (js_statements.py): a secret
                   built by concatenation over several lines, a secret
                   in a template literal (which VIB-09 cannot see at
-                  all), or a secret in an object literal value.
+                  all), or a secret in an object literal value. A
+                  fetch credentials mode (credentials: "same-origin",
+                  "include" or "omit") is not a secret.
     VIB-13  FAIL  CORS open to every origin together with
                   credentials: allow_origins holding "*" (or an
                   allow_origin_regex that matches everything) with
@@ -208,7 +213,10 @@ Checks (IDs match the skill's sections):
                   that lacks a flag or sets it false; express-session
                   options with httpOnly or secure false;
                   document.cookie = "session=..."; a Set-Cookie
-                  header written as one string. Not flagged: a flag
+                  header written as one string, or sent with
+                  send_header("Set-Cookie", name) where name holds
+                  one string or f-string set in the same function.
+                  Not flagged: a flag
                   read from a setting or a variable, options passed
                   as a name or spread, a development or test file.
 
@@ -259,7 +267,30 @@ def _report_path(path, root):
 
 
 JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
-CODE_EXTS = set(JS_EXTS) | {".py", ".sql"}
+HTML_EXTS = (".html", ".htm")
+CODE_EXTS = set(JS_EXTS) | {".py", ".sql"} | set(HTML_EXTS)
+_HTML_SCRIPT_RE = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+_HTML_JS_TYPES = ("", "text/javascript", "application/javascript", "module")
+
+
+def html_inline_scripts(text):
+    """The text of an HTML file with everything but inline JavaScript blanked.
+
+    Each character outside the body of a <script> tag that has no src and a
+    JavaScript type (or none) becomes a space, and every newline is kept, so
+    line numbers stay those of the HTML file. Markup, a <script src=...> tag
+    and a JSON or template script block are not read.
+    """
+    out = [ch if ch == "\n" else " " for ch in text]
+    for m in _HTML_SCRIPT_RE.finditer(text):
+        attrs = m.group(1)
+        if re.search(r"\bsrc\s*=", attrs, re.IGNORECASE):
+            continue
+        kind = re.search(r"\btype\s*=\s*['\"]?([^'\"\s>]*)", attrs, re.IGNORECASE)
+        if (kind.group(1).lower() if kind else "") not in _HTML_JS_TYPES:
+            continue
+        out[m.start(2):m.end(2)] = text[m.start(2):m.end(2)]
+    return "".join(out)
 SKIP_DIRS = {
     "node_modules", ".git", ".venv", "venv", "__pycache__",
     ".tox", ".pytest_cache", "coverage", ".next",
@@ -1156,6 +1187,11 @@ def check_vib10(path, text):
         r"|\.\s*setdefault\s*\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*,)\s*['\"]0\.0\.0\.0['\"]"
     )
     call_bind = re.compile(r"\b(bind|listen|serve)\s*\([^)]*['\"]0\.0\.0\.0['\"]")
+    # An argparse option whose name holds host, bind or listen, with
+    # default="0.0.0.0": ap.add_argument("--host", default="0.0.0.0").
+    argparse_default = re.compile(
+        r"\badd_argument\s*\((?P<names>(?:\s*['\"]-[\w-]*['\"]\s*,)+)[^)]*?\bdefault\s*=\s*['\"]0\.0\.0\.0['\"]"
+    )
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-10"):
             continue
@@ -1169,6 +1205,11 @@ def check_vib10(path, text):
                 break
         if not hit and (cli_host.search(line) or call_bind.search(line)):
             hit = True
+        if not hit:
+            m = argparse_default.search(line)
+            names = m.group("names").lower() if m else ""
+            if m and "allow" not in names and any(w in names for w in ("host", "bind", "listen")):
+                hit = True
         if not hit and address_pair.search(line):
             target = assigned_name.match(line)
             if not (target and "allow" in target.group(1).lower()):
@@ -1264,6 +1305,9 @@ def _js_value_end(code_value):
     return len(code_value)
 
 
+_FETCH_CREDENTIALS_MODES = ("same-origin", "include", "omit")
+
+
 def _js_secret_findings(path, text):
     """VIB-12 for JavaScript/TypeScript, on joined statements.
 
@@ -1287,17 +1331,17 @@ def _js_secret_findings(path, text):
         # or comma sits inside a string (JSON text in a string, for
         # example) is not a key at all, so it is skipped.
         candidates = [
-            m.end() for m in _JS_ASSIGN_RE.finditer(code)
+            (m.end(), m.group(1)) for m in _JS_ASSIGN_RE.finditer(code)
             if _SENSITIVE_NAME_RE.search(m.group(1))
         ]
         spans = js_string_spans(stmt.text)
         candidates += [
-            m.end() for m in _JS_KEY_RE.finditer(stmt.text)
+            (m.end(), m.group(1)) for m in _JS_KEY_RE.finditer(stmt.text)
             if not any(s <= m.start() < e for s, e in spans)
             and _SENSITIVE_NAME_RE.search(m.group(1))
         ]
         raw_value = None
-        for value_at in candidates:
+        for value_at, key_name in candidates:
             code_value = code[value_at:]
             value_code = code_value[:_js_value_end(code_value)]
             # A hardcoded secret is a string expression: string literals,
@@ -1307,6 +1351,12 @@ def _js_secret_findings(path, text):
             if re.sub(r"\bas\s+(?:const|string)\b", "", value_code).strip(" \t\r\n+()"):
                 continue
             raw_value = stmt.text[value_at:value_at + len(value_code)]
+            # fetch(url, { credentials: "same-origin" }): a credentials
+            # mode is one of three fixed words, not a secret.
+            if (key_name.strip("'\"`").lower() == "credentials"
+                    and "".join(lit[1:-1] for lit in _JS_STRING_RE.findall(raw_value)) in _FETCH_CREDENTIALS_MODES):
+                raw_value = None
+                continue
             break
         if raw_value is None:
             continue
@@ -1423,7 +1473,14 @@ def check_vib12(path, text):
 # A file or folder named for development or tests: settings/dev.py,
 # settings_dev.py, local_settings.py, config/development.py.
 _DEV_PATH_WORDS = frozenset(("dev", "development", "local", "test", "tests", "testing"))
-_DEV_CLASS_RE = re.compile(r"dev|local|test", re.IGNORECASE)
+_DEV_CLASS_WORDS = frozenset(("dev", "devel", "development", "local", "test", "tests", "testing"))
+
+
+def _is_dev_class_name(name):
+    """True when a class name holds a development or test word (DevelopmentConfig, LocalSettings,
+    Dev_Settings), read word by word: DeviceConfig, LocaleSettings and ContestConfig are not."""
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", name)
+    return any(word.lower() in _DEV_CLASS_WORDS for word in words)
 
 
 def _is_dev_only_file(rel):
@@ -1475,7 +1532,7 @@ def _py_is(node, value):
 def _py_in_dev_class(node, parents):
     while node in parents:
         node = parents[node]
-        if isinstance(node, ast.ClassDef) and _DEV_CLASS_RE.search(node.name):
+        if isinstance(node, ast.ClassDef) and _is_dev_class_name(node.name):
             return True
     return False
 
@@ -1727,7 +1784,7 @@ def check_vib15(path, text):
             if isinstance(target, ast.Name) and target.id == "DEBUG":
                 if isinstance(owner, ast.Module) and settings_file:
                     out.flag_node(node, _DEBUG_MESSAGE)
-                elif isinstance(owner, ast.ClassDef) and _SETTINGS_CLASS_RE.search(owner.name) and not _DEV_CLASS_RE.search(owner.name):
+                elif isinstance(owner, ast.ClassDef) and _SETTINGS_CLASS_RE.search(owner.name) and not _is_dev_class_name(owner.name):
                     out.flag_node(node, _DEBUG_MESSAGE)
             elif isinstance(target, ast.Attribute) and target.attr == "debug" and isinstance(target.value, ast.Name) and (
                     target.value.id in ("app", "application")):
@@ -1905,7 +1962,7 @@ _NOT_SESSION_COOKIE_RE = re.compile(r"csrf|xsrf", re.IGNORECASE)
 _SET_COOKIE_HEADER_RE = re.compile(
     r"['\"`]Set-Cookie['\"`]\s*\]?\s*[,:=]\s*f?(['\"`])((?:(?!\1)[^\\\n]|\\.)*)\1", re.IGNORECASE)
 _JS_COOKIE_CALL_RE = re.compile(r"(?:\.\s*cookie|\bcookies\s*(?:\(\s*\))?\s*\.\s*set|\bsetCookie)\s*\(", re.IGNORECASE)
-_JS_DOCUMENT_COOKIE_RE = re.compile(r"\bdocument\s*\.\s*cookie\s*=(?!=)\s*")
+_JS_DOCUMENT_COOKIE_RE = re.compile(r"\bdocument\s*\.\s*cookie\s*=(?!=)")
 _JS_SESSION_CONFIG_RE = re.compile(r"\b(?:session|cookieSession|expressSession)\s*\(\s*\{")
 _DJANGO_COOKIE_SETTINGS = {"SESSION_COOKIE_SECURE": "Secure", "SESSION_COOKIE_HTTPONLY": "HttpOnly"}
 
@@ -1919,6 +1976,43 @@ def _cookie_message(missing, how=""):
             "on the cookie that holds the session (skill: Auth)")
 
 
+def _py_set_cookie_value(call, name, parents):
+    """The text of the one string (or f-string, with {} for each value) that
+    `name` is assigned in the function or module holding `call`, or None when
+    it is assigned anything else or more than once there."""
+    scope = _py_scope_of(call, parents)
+    if scope is None:
+        return None
+    values = []
+    for node in ast.walk(scope):
+        if node is not scope and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if not any(isinstance(t, ast.Name) and t.id == name for t in targets):
+                continue
+            if isinstance(node, ast.Assign) and _py_scope_of(node, parents) is scope:
+                values.append(node.value)
+            else:
+                values.append(None)
+    if len(values) != 1 or values[0] is None:
+        return None
+    value = values[0]
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value.value
+    if isinstance(value, ast.JoinedStr):
+        return "".join(part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else "{}"
+                       for part in value.values)
+    return None
+
+
+def _py_scope_of(node, parents):
+    scope = parents.get(node)
+    while scope is not None and not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+        scope = parents.get(scope)
+    return scope
+
+
 def check_vib17(path, text):
     """A session cookie set without HttpOnly or without Secure.
 
@@ -1930,7 +2024,8 @@ def check_vib17(path, text):
     no options or with an options object that lacks a flag or sets it false;
     express-session and cookie-session options with httpOnly or secure false;
     document.cookie = "session=..."; and a Set-Cookie header written as one
-    string. Not flagged: a flag read from a setting or a variable, options
+    string, or sent with send_header("Set-Cookie", name) where name is
+    assigned one string or f-string in the same function. Not flagged: a flag read from a setting or a variable, options
     passed as a name or spread, a development or test file.
     """
     if _new_check_skips(path):
@@ -1968,6 +2063,17 @@ def check_vib17(path, text):
                     missing = missing_flags(kw)
                     if missing and _is_session_cookie(name):
                         out.flag_node(node, _cookie_message(missing))
+                elif (isinstance(node.func, ast.Attribute) and node.func.attr in ("send_header", "add_header")
+                      and len(node.args) == 2 and isinstance(node.args[1], ast.Name)
+                      and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
+                      and node.args[0].value.lower() == "set-cookie"):
+                    # The header value built first in a variable: cookie = f"sid={tok}; Path=/".
+                    value = _py_set_cookie_value(node, node.args[1].id, parents)
+                    head = re.match(r"\s*([\w.\-]+)=", value or "")
+                    if head and _is_session_cookie(head.group(1)):
+                        missing = [label for label in ("HttpOnly", "Secure") if label.lower() not in value.lower()]
+                        if missing:
+                            out.flag_node(node, _cookie_message(missing))
                 elif not dev_file:
                     off = [label for key, label in _DJANGO_COOKIE_SETTINGS.items() if _py_is(kw.get(key), False)]
                     if off:
@@ -2016,7 +2122,10 @@ def check_vib17(path, text):
             if missing:
                 out.flag(_line_of(text, m.start()), _cookie_message(missing), _line_of(text, close))
         for m in _JS_DOCUMENT_COOKIE_RE.finditer(code):
-            literal = next((text[s + 1:e - 1] for s, e in spans if s == m.end()), None)
+            # Strings are blanked to spaces in code, so the literal is the first span after the
+            # "=" with only whitespace between them in the original text.
+            literal = next((text[s + 1:e - 1] for s, e in spans
+                            if s >= m.end() and not text[m.end():s].strip()), None)
             head = re.match(r"\s*([\w.\-]+)=", literal or "")
             if head and _is_session_cookie(head.group(1)):
                 out.flag(_line_of(text, m.start()), _cookie_message(["HttpOnly"], " (a cookie set from script cannot be HttpOnly)"))
@@ -2243,6 +2352,8 @@ def main(argv=None):
             continue
         scanned += 1
         rel = _report_path(path, root)
+        if path.lower().endswith(HTML_EXTS):
+            text = html_inline_scripts(text)
         for cid, fn in CODE_CHECKS.items():
             for line_no, msg, snippet in fn(rel, text):
                 found[cid].append((rel, line_no, msg, redact_evidence(snippet)))

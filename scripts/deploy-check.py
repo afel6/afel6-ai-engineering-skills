@@ -84,7 +84,9 @@ are what catch a record that passes and is still wrong.
 import argparse
 import json
 import os
+import re
 import sys
+import unicodedata
 from datetime import date, datetime, timezone
 from fractions import Fraction
 
@@ -118,6 +120,27 @@ def parse_time(value):
 _PLACEHOLDERS = {"tbd", "todo", "n/a", "na", "none", "null", "unknown", "?", "-"}
 
 
+def _visible(text):
+    """text without invisible format characters (zero-width space,
+    zero-width joiner, byte order mark and the like) and without
+    surrounding whitespace: what a reader actually sees."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").strip()
+
+
+# An unexpanded template or shell variable: '{{ ds }}', '${RUN_ID}',
+# '$RELEASE_VERSION'. The tool that wrote the file never filled it in.
+_TEMPLATE_RE = re.compile(r"\{\{.*\}\}|\$\{[^}]*\}|^\$[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _names_text(value):
+    """True for text that shows something and is not a placeholder or an
+    unexpanded template."""
+    if not isinstance(value, str):
+        return False
+    seen = _visible(value)
+    return seen.lower() not in _PLACEHOLDERS | {""} and not _TEMPLATE_RE.search(seen)
+
+
 def _named(value):
     """True when value names something: a non-blank string that is not a
     placeholder, or a non-boolean integer such as a revision number."""
@@ -125,12 +148,12 @@ def _named(value):
         return False
     if isinstance(value, int):
         return True
-    return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
+    return _names_text(value)
 
 
 def _named_text(value):
     """True for a non-blank string that is not a placeholder."""
-    return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
+    return _names_text(value)
 
 
 def _names_a_version(value):
@@ -466,12 +489,12 @@ def evaluate(obj, filename):
                      f"flag: {flag}",
                      "Give every flag the key it has in the flag platform, so "
                      "the inventory can be compared with the platform.")
-            elif str(flag["key"]).strip() in seen_keys:
+            elif _visible(str(flag["key"])) in seen_keys:
                 fail("DEP-05", f"flag {key!r} is listed more than once",
                      f"flag: {flag}",
                      "List each flag once, with one type and one owner.")
             else:
-                seen_keys.add(str(flag["key"]).strip())
+                seen_keys.add(_visible(str(flag["key"])))
             if not _named(flag.get("owner")):
                 fail("DEP-05", f"flag {key!r} has no owner",
                      f"flag: {flag}",
@@ -556,7 +579,9 @@ def evaluate(obj, filename):
 def load_waivers(path):
     """Load a waiver file. Returns a list of waiver dicts.
 
-    Format: {"waivers": [{"id", "file", "reason", "owner", "expires"}]}.
+    Format: {"waivers": [{"id", "file", "reason", "owner", "expires"}]},
+    with an optional "finding" (text from the message of the one finding
+    the waiver covers).
     A waiver without a parseable expiry date is invalid and skipped with
     a warning on stderr — an exception with no expiry is not an exception.
     A waiver whose id or file is missing, not a string or blank is
@@ -598,16 +623,36 @@ def apply_waivers(findings, waivers):
 
     A finding is waived when its check id matches and the waiver's file
     string appears in the finding's file path, and today is on or before
-    the expiry date. An expired waiver leaves the finding active, with a
-    note that it expired.
+    the expiry date. A waiver may name its finding with "finding", text
+    that must appear in the finding's message. A waiver without it that
+    matches more than one finding of its id in the file waives none of
+    them (a waiver for one finding must not hide another) and says so on
+    stderr. An expired waiver leaves the finding active, with a note that
+    it expired.
     """
     today = date.today()
+
+    def covers(w, f):
+        if f["id"] != w["id"] or w["file"] not in f["file"]:
+            return False
+        named = w.get("finding")
+        return not (isinstance(named, str) and named.strip()) or named.strip() in f["message"]
+
+    ambiguous = set()
+    for i, w in enumerate(waivers):
+        named = w.get("finding")
+        if isinstance(named, str) and named.strip():
+            continue
+        hits = [f for f in findings if covers(w, f)]
+        if len(hits) > 1:
+            ambiguous.add(i)
+            print(f"warning: waiver for {w['id']} on {w['file']} matches {len(hits)} findings and waives none; "
+                  "add \"finding\" with text from the one finding it covers: "
+                  + "; ".join(f["message"] for f in hits), file=sys.stderr)
     waived = 0
     for f in findings:
-        for w in waivers:
-            if f["id"] != w["id"]:
-                continue
-            if w["file"] not in f["file"]:
+        for i, w in enumerate(waivers):
+            if i in ambiguous or not covers(w, f):
                 continue
             if today <= w["expires_date"]:
                 f["severity"] = "WAIVED"

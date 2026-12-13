@@ -208,7 +208,11 @@ class TestBiases(unittest.TestCase):
         self.assertEqual((n_own, n_other), (2, 2))
         self.assertAlmostEqual(own, 1.0)
         self.assertAlmostEqual(other, 0.5)
-        self.assertAlmostEqual(gap, 0.5)
+        # g3 p97: the gap is other-pick agreement minus own-pick
+        # agreement, so this judge (better on its own picks) is -0.5.
+        # The old expectation of +0.5 pinned the reversed sign that let
+        # a self-favouring judge pass JUDGE-04.
+        self.assertAlmostEqual(gap, -0.5)
 
     def test_self_enhancement_gap_skips_without_model_labels(self):
         mod = load_script_module()

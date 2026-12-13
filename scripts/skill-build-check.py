@@ -2267,13 +2267,17 @@ def check_install(skill, report, probes):
                        "inside the installed skill folder when that file ships with the skill",
                        remediation="set sys.dont_write_bytecode = True before the file is loaded")
     # install.py copies a repo file only when a Markdown file names it as ${CLAUDE_SKILL_DIR}/<path>. A
-    # command that runs scripts/x.py under its plain name works in the repo and not in the installed copy.
+    # command that runs scripts/x.py under its plain name works in the repo and not in the installed copy,
+    # even when another line names the same file with the prefix: the plain path is read from the
+    # user's folder, where the file is not.
     copied = {ref for _doc, _line, ref in skill.refs}
     for doc, line_no, ref in skill.plain_runs:
         in_skill = os.path.isfile(os.path.join(skill.dir, *ref.split("/")))
-        if ref not in copied and not in_skill:
+        if not in_skill:
+            why = ("the plain path does not reach the installed copy" if ref in copied
+                   else "so install.py does not copy it")
             report.add(cid, "FAIL", doc.rel, line_no,
-                       "the doc runs %s without ${CLAUDE_SKILL_DIR}/, so install.py does not copy it" % ref,
+                       "the doc runs %s without ${CLAUDE_SKILL_DIR}/, %s" % (ref, why),
                        doc.lines[line_no - 1],
                        "name the file as ${CLAUDE_SKILL_DIR}/%s so the installed skill has it" % ref)
     installer = os.path.join(skill.repo, "install.py")

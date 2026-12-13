@@ -7,10 +7,11 @@
   - A surface the product has: pass or waive, never inapplicable.
   - A surface the product lacks: mark it inapplicable with a written reason, never passed or waived.
 - A waived item carries a `waiver` object with `reason`, `risk`, `approver` and `expires` (ISO date). An inapplicable item carries a `reason`.
-- Write real text. A `reason`, `risk` or `approver` that holds only a placeholder fails (LGC-05 for a waiver, LGC-06 for an inapplicable item), and so does such a `product` or `version` (LGC-01). Placeholders, in any letter case and with any punctuation around them: `TBD`, `TBA`, `TBC`, `TODO`, `FIXME`, `n/a`, `none`, `null`, `nil`, `unknown`, `xxx`, `placeholder`, punctuation alone (`-`, `?`, `...`), and a text that starts with `todo:` or `fixme:`. Any other text is read as written: the check does not judge whether a reason is a good one.
+- Write real text. A `reason`, `risk` or `approver` that holds only a placeholder fails (LGC-05 for a waiver, LGC-06 for an inapplicable item), and so does such a `product` or `version` (LGC-01). Placeholders, in any letter case, in fullwidth or other compatibility letters (`ＴＢＤ`), and with any punctuation around them: `TBD`, `TBA`, `TBC`, `TODO`, `FIXME`, `n/a`, `none`, `null`, `nil`, `unknown`, `xxx`, `placeholder`, punctuation alone (`-`, `?`, `...`), and a text that starts with `todo:` or `fixme:`. Any other text is read as written: the check does not judge whether a reason is a good one.
 - A waiver must still hold on launch day: an `expires` date that has passed, or that falls before the launch date in `date`, fails LGC-05. An `expires` on the launch date itself passes. The check sets no upper limit on how far ahead a waiver may run; the approver decides that.
 - Write each key once in an object. A key that appears twice in one object fails LGC-01, since JSON keeps only the last one and a reader may see the first.
 - A key in `surfaces` outside the eight names above is reported as a warning (LGC-09) and fails under `--strict`: no item depends on it, so a misspelt surface (`storage_bucket`) would otherwise look recorded.
+- An item whose id is not in the catalogue is reported as a warning (LGC-09) and fails under `--strict`. If its status is anything but `passed`, `waived` or `inapplicable` (for example `failed`), it also fails LGC-04 without `--strict`: a check the record says failed never passes the gate.
 
 ## Item ids
 
@@ -49,7 +50,8 @@ So `refused (403)`, `404 Not Found`, `403 Forbidden - no body returned`, `allowe
 
 `launch_night` holds these keys as true or false: `build_frozen`, `rollback_ready`, `privacy_policy_live`, `session_test_passed`, `payment_test_passed`, `refusal_tests_passed`.
 
-- `build_frozen`, `rollback_ready` and `privacy_policy_live` are true for every launch.
+- `build_frozen` and `rollback_ready` are true for every launch.
+- `privacy_policy_live` is true for every launch, unless the `privacy-policy` item is waived: the waiver (checked like any other, LGC-05) then covers it.
 - `session_test_passed` is true when the product has user sessions.
 - `payment_test_passed` is true when the product takes payments.
 - `refusal_tests_passed` is true when the product has a redirect, upload or storage surface.

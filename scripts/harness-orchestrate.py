@@ -97,9 +97,11 @@ Checks:
             one millionth, so 0.1 + 0.2 + 0.3 fits a ceiling of 0.6.
     ORC-05  Every pass verdict carries evidence, every cost is a
             non-negative number, a sprint whose status says it passed
-            has at least one passing attempt and its last attempt is a
-            pass, and a blocked sprint's handoff attempt count is a
-            whole number equal to the attempts actually spent.
+            has at least one passing attempt, its last attempt is a
+            pass and its handoff is null, a blocked sprint's last
+            attempt is not a pass, and a blocked sprint's handoff
+            attempt count is a whole number equal to the attempts
+            actually spent.
 
 Usage:
     python3 harness-orchestrate.py run.json
@@ -123,6 +125,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 
 MAX_ATTEMPTS = 3
 MAX_SPRINT_ATTEMPTS = 9  # with issue labels: three issues' worth of attempts in one sprint
@@ -170,8 +173,12 @@ SLOT_RE = re.compile(r"^[{<\[]+\s*[\w .-]*\s*[}>\]]+$")  # "{EVIDENCE}", "<evide
 ANCHOR_RE = re.compile(r"\d|[/\\`#@]|\w\.\w")  # a digit, a path, a code span, a file name
 
 
+# Evidence promised for later, at the end of the text: "screenshot to follow".
+LATER_RE = re.compile(r"\b(?:to follow|to come|coming soon|will follow|later)[.!]*$")
+
+
 def _is_placeholder(text):
-    low = " ".join(text.split()).lower()
+    low = " ".join(unicodedata.normalize("NFKC", text).split()).lower()
     if low in PLACEHOLDERS or low.strip(".!") in PLACEHOLDERS or SLOT_RE.match(low):
         return True
     for prefix in PLACEHOLDER_PREFIXES:
@@ -181,6 +188,8 @@ def _is_placeholder(text):
                 continue  # another word: "pending-orders page", "todo-list view"
             if rest[:1] == ":" or not ANCHOR_RE.search(rest):
                 return True
+    if LATER_RE.search(low) and not ANCHOR_RE.search(low):
+        return True
     return False
 
 
@@ -300,6 +309,10 @@ def validate(record):
         elif status in PASSED_STATUSES and not (
                 isinstance(attempts[-1], dict) and attempts[-1].get("verdict") == "pass"):
             _fail(findings, "ORC-05", sid, "sprint status is %r but its last attempt did not pass - a sprint ends passed on a passing verdict" % sprint.get("status"))
+        if status in PASSED_STATUSES and sprint.get("handoff") not in (None, {}):
+            _fail(findings, "ORC-05", sid, "sprint status is %r but it carries a handoff - a passed sprint has handoff null; a sprint handed to a human is blocked" % sprint.get("status"))
+        if status == "blocked" and isinstance(attempts[-1], dict) and attempts[-1].get("verdict") == "pass":
+            _fail(findings, "ORC-05", sid, "sprint status is blocked but its last attempt passed - a blocked sprint ends on a failing verdict, with that evidence in its handoff")
         if status == "blocked" and blocked_before is None:
             blocked_before = sid
         # ORC-03: three failures end in a blocked handoff. With issue

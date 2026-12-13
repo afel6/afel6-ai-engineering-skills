@@ -16,7 +16,10 @@ Checks (RIL-01 through RIL-06):
             candidate per round is promoted, and only when score strictly exceeds
             base_score + min_margin and no other candidate of the round scored
             higher; ties and regressions keep the incumbent (kept_base, a
-            boolean, is true exactly when no candidate is promoted).
+            boolean, is true exactly when no candidate is promoted). The
+            incumbent carries over: after a round promotes a candidate, a
+            later round's winner must beat that score too, whatever
+            base_score it records; round numbers run 1, 2, 3 in order.
     RIL-05  No candidate (its patches or any other field), round field or
             experience note contains grader-verdict leakage
             markers (RUBRICS.json, reference_answer.txt, grader_verdict,
@@ -342,6 +345,11 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             "Record at least one improvement round with base_score and candidates.",
         )
     else:
+        # The incumbent carries over: once a round promotes a candidate, the
+        # next round must beat that candidate's score, whatever base_score
+        # the next round records.
+        incumbent: float | None = None
+        prev_round_no: int | None = None
         for r_idx, rnd in enumerate(rounds, start=1):
             if not isinstance(rnd, dict):
                 _add(
@@ -355,6 +363,19 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 )
                 continue
             r_label = f"round {rnd.get('round', r_idx)}"
+            round_no = rnd.get("round")
+            if isinstance(round_no, int) and not isinstance(round_no, bool):
+                if prev_round_no is not None and round_no != prev_round_no + 1:
+                    _add(
+                        findings,
+                        "RIL-04",
+                        "FAIL",
+                        rel_file,
+                        f"{r_label}: round numbers must run 1, 2, 3 ... without repeats or gaps (previous round {prev_round_no})",
+                        f"round={round_no}",
+                        "Number the rounds in the order they ran, each once.",
+                    )
+                prev_round_no = round_no
 
             # RIL-03: reversible staging
             stage_dir = _norm_posix(rnd.get("staging_dir", "")) if isinstance(rnd.get("staging_dir"), str) else None
@@ -426,6 +447,9 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 )
                 min_margin = 0.0
 
+            bar_score = base_score
+            if incumbent is not None and _is_number(base_score) and incumbent > base_score:
+                bar_score = incumbent
             candidates = rnd.get("candidates")
             if not isinstance(candidates, list) or not candidates:
                 _add(
@@ -626,14 +650,15 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     round_scores.append((cid_label, score, promoted))
                 if _is_number(score) and promoted:
                     promoted_ids.append(cid_label)
-                    if _is_number(base_score) and not (score > base_score + min_margin):
+                    if _is_number(base_score) and not (score > bar_score + min_margin):
+                        bar_name = "base_score" if bar_score == base_score else "the incumbent promoted in an earlier round"
                         _add(
                             findings,
                             "RIL-04",
                             "FAIL",
                             rel_file,
-                            f"{r_label} candidate '{cid_label}': promoted with score {score} <= base_score + min_margin ({base_score + min_margin})",
-                            f"score={score}, base_score={base_score}, min_margin={min_margin}",
+                            f"{r_label} candidate '{cid_label}': promoted with score {score} <= {bar_name} + min_margin ({bar_score + min_margin})",
+                            f"score={score}, base_score={base_score}, incumbent={incumbent}, min_margin={min_margin}",
                             "Promote a candidate only when it strictly beats base_score + min_margin; keep the incumbent on ties or regressions.",
                         )
 
@@ -660,6 +685,10 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                         f"promoted={promoted_ids[0]} ({winner_score}), higher={', '.join(better)}",
                         "Promote the round's best-scoring candidate, or record why the higher score is void and re-score.",
                     )
+            if len(promoted_ids) == 1:
+                incumbent = next(s for c, s, p in round_scores if p)
+            elif _is_number(base_score) and (incumbent is None or base_score > incumbent):
+                incumbent = base_score
             if "kept_base" in rnd and not isinstance(rnd.get("kept_base"), bool):
                 _add(
                     findings,

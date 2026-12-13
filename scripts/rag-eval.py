@@ -115,7 +115,11 @@ except ModuleNotFoundError as exc:
     )
     sys.exit(2)
 
-NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
+# U+066B is the Arabic decimal separator, U+066C the Arabic thousands
+# separator and U+066A the Arabic percent sign: "٥٫٢" is 5.2 and
+# "١٬٥٢٠" is 1520, the same numbers as their ASCII spellings.
+NUMBER_RE = re.compile(r"\d[\d,\u066C]*(?:[.\u066B]\d+)?[%\u066A]?")
+_ARABIC_NUMBER_MARKS = str.maketrans({"\u066B": ".", "\u066C": ",", "\u066A": "%"})
 
 # Content words for the RAG-08 lexical proxy: a claim's words minus
 # these are what the proxy counts. Numbers are content words — a
@@ -397,7 +401,7 @@ def normalize_number(token):
     only: "20" never equals "2020"."""
     ascii_digits = "".join(
         str(unicodedata.digit(ch)) if ch.isdigit() and not ch.isascii() else ch
-        for ch in token)
+        for ch in token.translate(_ARABIC_NUMBER_MARKS))
     ascii_digits = ascii_digits.rstrip("%").rstrip(",")
     number = _GROUPING_COMMA_RE.sub("", ascii_digits)
     decimal_comma = _DECIMAL_COMMA_RE.match(number)

@@ -350,6 +350,11 @@ def evaluate(data, filename):
         error_problems.append(f"error rate {stated:g} is not a fraction from 0 to 1 (0.009 is 0.9 percent)")
     if not error_problems and errors is not None and stated is not None:
         computed = errors / n_requests
+        # Gate on the worse of the two figures even when they agree
+        # within the band below: at a strict maximum the band is as wide
+        # as the maximum itself, so the stated rate alone could hide a
+        # count that is over it.
+        data["error_rate"] = max(computed, stated)
         if abs(computed - stated) > max(0.0005, 0.05 * max(computed, stated)):
             error_problems.append(
                 f"error count and error rate disagree: {errors:g} errors on {n_scored} requests "

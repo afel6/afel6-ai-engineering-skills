@@ -59,9 +59,12 @@ Checks:
                   any text the check cannot read fail, with a
                   message asking for a plain result
     LGC-08  FAIL  a launch-night field is missing or false when its
-                  surface requires it
+                  surface requires it. privacy_policy_live is not
+                  required when the privacy-policy item is waived
     LGC-09  WARN  an unknown item id, an unknown top-level field, or
-                  an unknown key in surfaces
+                  an unknown key in surfaces. An unknown item whose
+                  status is not passed, waived or inapplicable (for
+                  example "failed") also fails LGC-04
 
 Placeholders. A text that holds nothing but one of these, in any
 letter case and with any punctuation around it, is read as not
@@ -115,6 +118,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from datetime import date
 
 SURFACES = (
@@ -271,6 +275,8 @@ MAX_SHOWN = 60
 
 def _is_placeholder(value):
     """True when a text holds nothing but a placeholder word or punctuation (Placeholders in the docstring)."""
+    # Fold compatibility forms (fullwidth TBD, a fullwidth colon) to their plain letters first.
+    value = unicodedata.normalize("NFKC", value)
     if _PLACEHOLDER_LEAD_RE.match(value):
         return True
     letters = "".join(ch for ch in value.lower() if ch.isalnum())
@@ -397,6 +403,12 @@ def validate(data, duplicate_keys=()):
         if item_id not in ITEMS:
             add("LGC-09", f"{field}.id", f"unknown item id {_cut(item_id)}",
                 "use an id from the skill's catalogue, or drop the item if the skill does not define it")
+            # An unknown id is only a warning, but a status that says the
+            # item did not pass (for example "failed") must not pass the gate.
+            if item.get("status") not in STATUSES:
+                add("LGC-04", f"{field}.status",
+                    f"item {_cut(item_id)} has status {_shown(item.get('status'))}, not passed, waived or inapplicable",
+                    "fix what the item checks and mark it passed, or drop the item if the skill does not define it")
             continue
         status = item.get("status")
         surface = ITEMS[item_id]
@@ -532,7 +544,14 @@ def validate(data, duplicate_keys=()):
         add("LGC-01", "launch_night", "required field launch_night is missing or not an object",
             "record the launch-night checks in launch_night")
         night = {}
-    for key in ("build_frozen", "rollback_ready", "privacy_policy_live"):
+    # A waived privacy-policy item covers the live-policy check: SKILL.md
+    # lets any mandatory item be waived, and LGC-05 checks that waiver.
+    raw_items = data.get("items") if isinstance(data.get("items"), list) else []
+    privacy = next((it for it in raw_items if isinstance(it, dict) and it.get("id") == "privacy-policy"), None)
+    night_keys = ["build_frozen", "rollback_ready"]
+    if not (privacy and privacy.get("status") == "waived"):
+        night_keys.append("privacy_policy_live")
+    for key in night_keys:
         if night.get(key) is not True:
             add("LGC-08", f"launch_night.{key}",
                 f"launch-night field {key} is not true",

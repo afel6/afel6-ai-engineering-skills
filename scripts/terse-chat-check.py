@@ -91,6 +91,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
@@ -187,9 +188,9 @@ APPROX_RE = re.compile(
     r"|\d(?:[\d,.]*\d)?\s?(?:-?ish\b|[a-z]{0,12}\s+or so\b)"
     r"|\d[^\n]{0,40}?\b(?:give or take|more or less)\b",
     re.IGNORECASE)
-PERCENT_RE = re.compile(r"\d(?:[\d,.]*\d)?\s?%")
+PERCENT_RE = re.compile(r"\d(?:[\d,.]*\d)?\s?(?:[%\uff05]|(?:percent|per cent|pct)\b)", re.IGNORECASE)
 SAVING_RE = re.compile(
-    r"\b(?:sav(?:e|es|ed|ing|ings)|cuts?|reduc(?:e|es|ed|ing|tion)|fewer|less|lower(?:s|ed)?|faster|slower|"
+    r"\b(?:sav(?:e|es|ed|ing|ings)|cuts?|reduc(?:e|es|ed|ing|tion)|fewer|less(?!\s+than\b)|lower(?:s|ed)?|faster|slower|"
     r"improv(?:e|es|ed|ement)|gain(?:s|ed)?|speed-?up|shr(?:inks?|ank)|rais(?:e|es|ed)|increas(?:e|es|ed))\b",
     re.IGNORECASE)
 SOURCE_TYPE_RE = re.compile(r"\b(?:independent|self-eval|vendor|provider|measured|local run|test run)\b", re.IGNORECASE)
@@ -526,6 +527,18 @@ def _coarse_found(form: str, text: str) -> bool:
     return bool(re.search(pattern, text))
 
 
+def _contains_whole(item: str, text: str) -> bool:
+    """True when item appears verbatim in text and a number at its edge is
+    not part of a longer number: "213 passed" is not in "1213 passed", and
+    "0.874" is not in "10.874" or "0.8745"."""
+    pattern = re.escape(item)
+    if item[:1].isdigit():
+        pattern = r"(?<![\d])(?<![\d][.,])" + pattern
+    if item[-1:].isdigit():
+        pattern += r"(?![\d])(?![.,]\d)"
+    return re.search(pattern, text) is not None
+
+
 def _standalone(value: str, text: str) -> bool:
     return bool(re.search(r"(?<![\d.])" + re.escape(value) + r"(?![\d.])", text))
 
@@ -699,7 +712,7 @@ def check_record(record: dict[str, Any], record_path: str, base_dir: Path) -> li
                 s = str(item)
                 if not s.strip():
                     findings.append(_fail_item("TAC-02", rel_file, 1, f"required_items.{bucket} holds an empty item"))
-                elif s not in combined_working:
+                elif not _contains_whole(s, combined_working):
                     findings.append(
                         _fail_item(
                             "TAC-02",
@@ -722,7 +735,7 @@ def check_record(record: dict[str, Any], record_path: str, base_dir: Path) -> li
             continue
         exact = str(entry["exact"])
         exact_values.append(exact)
-        if exact not in combined_working:
+        if not _contains_whole(exact, combined_working):
             findings.append(
                 _fail_item(
                     "TAC-03",
@@ -847,7 +860,7 @@ def check_record(record: dict[str, Any], record_path: str, base_dir: Path) -> li
                                    "end-mode artifact names models/tools with no pinned version (for example 3.13.1)")
                     )
             for exact in exact_values:
-                if exact not in art_text:
+                if not _contains_whole(exact, art_text):
                     findings.append(
                         _fail_item(
                             "TAC-03",
@@ -978,7 +991,7 @@ def check_record(record: dict[str, Any], record_path: str, base_dir: Path) -> li
                                                f"read of {shown!r} with scope {scope!r} names no "
                                                f"{'lines' if scope in ('range', 'slice') else 'pattern'}"))
                     continue
-                key = (to_posix(read["path"].strip()), scope, " ".join(detail.split()))
+                key = (posixpath.normpath(to_posix(read["path"].strip())), scope, " ".join(detail.split()))
                 if key in seen_reads and read.get("changed") is not True:
                     findings.append(_fail_item("TAC-08", rel_file, i,
                                                f"{shown!r} is read again with the same {scope} and no change recorded "

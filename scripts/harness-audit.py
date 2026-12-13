@@ -58,7 +58,8 @@ Checks:
     HAR-11  Check script present: a file named check or checks, alone or
             followed by -, _ or . (check.sh, check-types.ts, check_all.py;
             not checkbox.ts), or a real test/check command in package.json
-            (not npm's "no test specified" placeholder), or a Makefile
+            (not npm's "no test specified" placeholder, and not a command
+            that only echoes, or runs true or exit 0), or a Makefile
             check/test target
     HAR-12  Prompt as code: a system prompt file is under version control
 
@@ -332,6 +333,13 @@ DECISION_RE = re.compile(r"\b(denied|deny|denying|blocked|refused|rejected)\b", 
 DECISION_FALSE_RE = re.compile(
     r"\b(denied|deny|blocked|refused|rejected)\b[\"']?\s*[:=]\s*[\"']?(false|no|0)\b",
     re.IGNORECASE)
+# A decision field whose value lets the action run: Claude Code's
+# "permissionDecision": "allow", "decision=approve" and the like. A line
+# that records one is not a denial, whatever words its reason holds.
+DECISION_ALLOW_RE = re.compile(
+    r"\b(?:permissiondecision|decision|outcome|verdict|action)\b[\"']?\s*[:=]\s*[\"']?"
+    r"(?:allow|allowed|approve|approved|permit|permitted|pass|passthrough)\b",
+    re.IGNORECASE)
 # A denial key with an explicit true value: the record says the action
 # was denied. Matches "denied=true", '"denied": true' and the like.
 DECISION_TRUE_RE = re.compile(
@@ -393,6 +401,10 @@ def _read_text_capped(path, limit=1_000_000):
 CHECK_SCRIPT_RE = re.compile(r"^checks?(?:[-_.][\w.-]*)?\.(?:sh|py|js|ts)$")
 # The test command npm init writes: it prints an error and exits 1.
 NPM_PLACEHOLDER_RE = re.compile(r"no test specified", re.IGNORECASE)
+# A package.json test/check script that runs nothing: only echo/printf,
+# true, ":" or "exit 0", alone or chained with &&, ; or ||.
+_NOOP_STEP = r"(?:(?:echo|printf)\b[^|;&]*|true|:|exit\s+0)"
+NPM_NOOP_RE = re.compile(r"^\s*" + _NOOP_STEP + r"(?:\s*(?:&&|;|\|\|)\s*" + _NOOP_STEP + r")*\s*$", re.IGNORECASE)
 
 TEST_ID_RE = re.compile(r"\btest[_-][A-Za-z0-9_-]+\b", re.IGNORECASE)
 
@@ -508,6 +520,8 @@ def _is_decision_event(line):
     """
     if DECISION_FALSE_RE.search(line):
         return False
+    if DECISION_ALLOW_RE.search(line) and not DECISION_TRUE_RE.search(line):
+        return False  # "permissionDecision": "allow" records that the action ran
     if DECISION_TRUE_RE.search(line):
         return True
     line = DECISION_NEGATED_RE.sub(" ", line)
@@ -1029,7 +1043,8 @@ def audit(root):
             scripts = pkg.get("scripts", {})
             if isinstance(scripts, dict) and any(
                     isinstance(scripts.get(key), str) and scripts[key].strip()
-                    and not NPM_PLACEHOLDER_RE.search(scripts[key]) for key in ("test", "check")):
+                    and not NPM_PLACEHOLDER_RE.search(scripts[key])
+                    and not NPM_NOOP_RE.match(scripts[key]) for key in ("test", "check")):
                 check = "package.json"
                 check_evidence = "test/check script in package.json"
     if not check:

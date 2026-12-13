@@ -145,17 +145,58 @@ DDL_KEYWORDS = re.compile(
 )
 
 
+def _is_e_string(text, i):
+    """True when the quote at text[i] opens an E'' string, where a
+    backslash escapes the next character (E'it\\'s')."""
+    return (i > 0 and text[i - 1] in "Ee"
+            and (i < 2 or not (text[i - 2].isalnum() or text[i - 2] in "_$")))
+
+
+def _quoted_end(text, i):
+    """Index just past the quoted text that starts at text[i] (a single
+    quote, a double quote or a dollar tag), or len(text) when it never
+    closes. Returns None when text[i] opens no quoted text."""
+    c = text[i]
+    if c == "$":
+        m = DOLLAR_TAG_RE.match(text, i)
+        if not m:
+            return None
+        j = text.find(m.group(0), i + len(m.group(0)))
+        return len(text) if j == -1 else j + len(m.group(0))
+    if c not in "'\"":
+        return None
+    escapes = c == "'" and _is_e_string(text, i)
+    j = i + 1
+    while j < len(text):
+        if escapes and text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == c:
+            if text.startswith(c * 2, j):
+                j += 2
+                continue
+            return j + 1
+        j += 1
+    return len(text)
+
+
 def strip_comments(text):
     """Remove -- line comments and /* */ block comments, keeping line numbers.
 
     Comment characters are replaced with spaces so every surviving
-    character keeps its original line and column.
+    character keeps its original line and column. Quoted text (strings,
+    E'' strings, quoted identifiers and dollar-quoted bodies) is copied
+    as it is, so a '--' or '/*' inside a string starts no comment.
     """
     out = []
     i = 0
     n = len(text)
     while i < n:
-        if text.startswith("--", i):
+        end = _quoted_end(text, i) if text[i] in "'\"$" else None
+        if end is not None:
+            out.append(text[i:end])
+            i = end
+        elif text.startswith("--", i):
             j = text.find("\n", i)
             if j == -1:
                 out.append(" " * (n - i))
@@ -209,6 +250,11 @@ def split_statements(text):
             continue
         if in_single:
             buf.append(c)
+            if in_single == "e" and c == "\\" and i + 1 < n:
+                buf.append(text[i + 1])
+                line += text[i + 1] == "\n"
+                i += 2
+                continue
             if c == "'":
                 if text.startswith("''", i):
                     buf.append("'")
@@ -238,7 +284,7 @@ def split_statements(text):
         if c == "'":
             if not buf:
                 stmt_start_line = line
-            in_single = True
+            in_single = "e" if _is_e_string(text, i) else True
             buf.append(c)
             i += 1
             continue
@@ -435,6 +481,11 @@ def alter_table_actions(stmt):
     return m.group(1), split_actions(m.group(2))
 
 
+# A DEFAULT that gives existing rows a value. DEFAULT NULL, DEFAULT
+# NULL::type and DEFAULT (NULL) give them none, so NOT NULL still fails.
+REAL_DEFAULT_RE = re.compile(r"\bDEFAULT\s+(?!\(*\s*NULL\b)", re.IGNORECASE)
+
+
 def check_db04(line_no, stmt, lines):
     findings = []
     parsed = alter_table_actions(stmt)
@@ -444,12 +495,12 @@ def check_db04(line_no, stmt, lines):
         hit = any(
             ADD_COLUMN_RE.match(action)
             and re.search(r"\bNOT\s+NULL\b", action, re.IGNORECASE)
-            and not re.search(r"\bDEFAULT\b", action, re.IGNORECASE)
+            and not REAL_DEFAULT_RE.search(action)
             for action in parsed[1])
     else:
         hit = (re.search(r"\bADD\s+COLUMN\b", stmt, re.IGNORECASE)
                and re.search(r"\bNOT\s+NULL\b", stmt, re.IGNORECASE)
-               and not re.search(r"\bDEFAULT\b", stmt, re.IGNORECASE))
+               and not REAL_DEFAULT_RE.search(stmt))
     if hit and not ignored(lines, line_no, "DB-04"):
         findings.append((
             "DB-04",

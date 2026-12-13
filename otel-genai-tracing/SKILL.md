@@ -45,6 +45,7 @@ Write the rates down before turning tracing on, and adjust them from measured vo
 
 - Head sampling (the SDK sampler) decides when the trace starts, before any error exists, so it cannot keep every error. A trace it drops is never exported, so no later sampler can recover it. When a tail sampler keeps errors (next bullet), leave the SDK sampler at its default, parent-based always-on, and set the base rate (for example 10 percent) in the tail `probabilistic` policy. Use a head ratio for the base rate only when there is no tail sampler. If volume forces both, errors are kept only among the traces the head sampler kept: write that effective error rate down.
 - To keep 100 percent of error traces, use tail sampling, for example the Collector's `tail_sampling` processor: a `status_code` policy with `status_codes: [ERROR]` beside a `probabilistic` policy. A trace is kept if any policy matches.
+- That policy reads the span status, not `error.type`: on every failure set the span status to `ERROR` as well as `error.type`, and check that your instrumentation does both. A failed span left with status UNSET is sampled like a success.
 - Tail sampling buffers whole traces (`decision_wait`), so route all spans of a trace to the same Collector instance. Check the processor's README for load-balancing guidance.
 - Record the sampling decision so a missing trace is explainable.
 - Compare exported span volume with the written rate weekly.

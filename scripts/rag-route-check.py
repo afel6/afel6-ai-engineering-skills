@@ -56,7 +56,9 @@ mistake. The two arms must be two patterns, and candidate_pattern
 must name the pattern the candidate arm measured (ROUTE-03). An
 adoption that gains no correct answers and is neither faster nor
 cheaper than the baseline fails (ROUTE-05). The file is read as
-UTF-8, with or without a byte-order mark.
+UTF-8, with or without a byte-order mark. A key stated twice in one
+object makes the record unreadable (ROUTE-01), because a JSON reader
+would keep only the last value.
 
 Exit code 0 means no failing check; 1 means at least one check failed
 (no keyword baseline, no paired cost and latency table, thresholds
@@ -115,6 +117,22 @@ def _is_number(value):
     # comparison against them is meaningful: they are not numbers here.
     return isinstance(value, (int, float)) and not isinstance(value, bool) \
         and math.isfinite(value)
+
+
+def _refuse_repeated_keys(pairs):
+    """object_pairs_hook for the record: a key stated twice is refused.
+
+    A JSON reader keeps the last value, so a record that says
+    "pre_registered": false and then "pre_registered": true would be
+    checked on a value a reader of the file may never notice. The same
+    rule as eval-check.py, judge-eval.py and rag-eval.py: the record is
+    unreadable (ROUTE-01) until each key is stated once."""
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError(f"the key {key!r} is stated more than once in one object")
+        seen[key] = value
+    return seen
 
 
 def _arm_numbers(arm):
@@ -551,7 +569,7 @@ def main(argv=None):
     try:
         # utf-8-sig: a leading byte-order mark is not part of the JSON.
         with open(record_path, "r", encoding="utf-8-sig") as f:
-            record = json.load(f)
+            record = json.load(f, object_pairs_hook=_refuse_repeated_keys)
     except (OSError, ValueError, RecursionError) as exc:
         # ValueError covers JSONDecodeError and UnicodeDecodeError.
         record = None

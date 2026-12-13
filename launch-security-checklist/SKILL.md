@@ -81,7 +81,7 @@ A pass needs the denied write as well as the denied read. The database-design sk
 4. Test a payment end to end on the frozen build in your payment provider's test mode (sandbox), with test API keys and fraud checks on (only if payments). Pay with the provider's success test card, then confirm its decline test card is refused and, if the provider publishes one, its always-blocked fraud test card is blocked. Do not run this with live keys: a test card in live mode is refused just for being a test card, so the check proves nothing there. Never enter real card details or make a real charge to test. After switching to live keys, only confirm in the provider dashboard that the live keys are set and fraud checks are on.
 5. Test a redirect, an oversized upload and an unauthenticated bucket read, and confirm each is refused. Test only the surfaces the product has.
 6. Run the two-tenant storage test (only if user storage).
-7. Confirm the privacy policy and terms are live and linked from signup.
+7. Confirm the privacy policy and terms are live and linked from signup, unless the privacy-policy item is waived.
 8. Keep a rollback ready. Watch the error log, and the signup spike alert if there is public signup, through the first hours.
 
 ## Waivers

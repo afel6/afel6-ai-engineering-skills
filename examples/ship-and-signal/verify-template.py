@@ -35,8 +35,8 @@ command string that uses | && || ; < or > outside quotes fails without
 being run: the words after the operator would reach the first program
 as plain arguments. Put a shell in the argv list when you need one:
 ["sh", "-c", "a | b"]. A command that only prints or returns (echo,
-printf, true) fails too: it restates the number, it does not recompute
-it. Commands read no input: their standard input is empty.
+printf, true) fails too, also when run through env: it restates the
+number, it does not recompute it. Commands read no input: their standard input is empty.
 "contains" is optional: a non-empty substring that
 must appear in the command's standard output or standard error for the
 claim to pass. Test runners such as unittest write their summary to
@@ -248,6 +248,12 @@ def split_windows(command):
     return words
 
 
+def _program_name(word):
+    """The program a command word names, without its folder or .exe."""
+    program = os.path.basename(word).lower()
+    return program[:-4] if program.endswith(".exe") else program
+
+
 def _failed(claim, reason):
     return {"id": claim["id"], "statement": claim["statement"],
             "passed": False, "reason": reason}
@@ -270,9 +276,12 @@ def run_claim(claim, timeout, base_dir):
         argv = [str(part) for part in command]
     if not argv:
         return _failed(claim, "the command is empty")
-    program = os.path.basename(argv[0]).lower()
-    if program.endswith(".exe"):
-        program = program[:-4]
+    program = _program_name(argv[0])
+    if program == "env":
+        # env runs the first word after its options and NAME=value
+        # pairs: judge that program, not env itself.
+        rest = [w for w in argv[1:] if not w.startswith("-") and "=" not in w]
+        program = _program_name(rest[0]) if rest else program
     if program in RESTATING_PROGRAMS:
         return _failed(claim, f"not run: {program!r} only prints or returns, so the claim "
                               f"restates its number; the command must recompute it")

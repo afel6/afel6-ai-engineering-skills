@@ -28,7 +28,7 @@ Each row has the human verdict, the judge verdict, and the judge verdict with th
 | Cohen's kappa | (po - pe) / (1 - pe). po = share of rows where judge equals human. pe = sum over labels of (share of human labels) x (share of judge labels). Undefined when pe = 1.0 (every label identical): stop, the split cannot calibrate anything. | at least 0.6 |
 | Position flip rate | Share of rows where the swapped verdict is not the mirror of the first (`a` becomes `b`, `tie` stays `tie`). Other labels must simply stay unchanged. | at most 0.10 |
 | Length win rate | Among rows with a decisive verdict (`a` or `b`) and unequal word counts, the share where the judge picks the longer answer. | at most 0.65 |
-| Self-preference gap | Judge-human agreement on rows where the judge picked its own model's answer, minus agreement on rows where it picked another model's. | at most 0.15 |
+| Self-preference gap | Judge-human agreement on rows where the judge picked another model's answer, minus agreement on rows where it picked its own model's. A judge that favours its own model disagrees with the humans on its own picks, so a positive gap is self-preference. | at most 0.15 |
 
 - These thresholds are pre-registered starting points, not established standards. Write your own down before running, for your task, and keep them beside the result.
 - Landis and Koch (Biometrics, 1977) label kappa 0.21-0.40 fair, 0.41-0.60 moderate, 0.61-0.80 substantial, 0.81-1.00 almost perfect. They called the bands arbitrary: use them as vocabulary, not as a pass mark.

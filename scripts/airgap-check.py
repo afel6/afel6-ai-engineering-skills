@@ -183,6 +183,7 @@ import pathlib
 import re
 import sys
 import tokenize
+import unicodedata
 
 # A run from an installed skill must leave the skill folder as it was
 # installed. Python would write a __pycache__ folder beside the Python
@@ -402,8 +403,10 @@ def _sdk_default_host(code_text):
     return None
 
 
-URL_RE = re.compile(r"https?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
-WSS_RE = re.compile(r"wss?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
+# A host may hold non-ASCII letters and the three full stops IDNA reads as "." (U+3002, U+FF0E,
+# U+FF61), so api.openai\uff0ecom is read as api.openai.com (host_of folds them).
+URL_RE = re.compile(r"https?://([\w.\[\]:\-\u3002\uff0e\uff61]+)", re.IGNORECASE)
+WSS_RE = re.compile(r"wss?://([\w.\[\]:\-\u3002\uff0e\uff61]+)", re.IGNORECASE)
 HTTP_CONN_RE = re.compile(r"HTTPS?Connection\s*\(\s*['\"]([^'\"]+)['\"]")
 FIRST_STRING_RE = re.compile(r"""['"]([^'"]+)['"]""")
 _HOSTNAME_RE = re.compile(r"[A-Za-z0-9._\[\]:-]+\Z")
@@ -1225,8 +1228,14 @@ def ignored(line, check_id):
 
 
 def host_of(raw):
-    """Normalise a host string: lower-case, strip brackets and port."""
-    host = raw.strip().lower().strip("[]")
+    """Normalise a host string: fold compatibility letters and IDNA full stops as IDNA does,
+    lower-case, strip brackets and port."""
+    host = unicodedata.normalize("NFKC", raw).replace("\u3002", ".").strip()
+    # Text in another script written straight after an ASCII host is not part of it.
+    ascii_run = re.match(r"[A-Za-z0-9._\[\]:-]+", host)
+    if ascii_run:
+        host = ascii_run.group(0)
+    host = host.lower().strip("[]")
     if ":" in host:
         host = host.rsplit(":", 1)[0]
     return host

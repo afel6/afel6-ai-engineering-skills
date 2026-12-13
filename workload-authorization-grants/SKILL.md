@@ -40,7 +40,7 @@ Read this as the owner of the authorization server in front of an MCP server. So
    2. Signature: verify with that issuer's key named by `kid`; `alg` must equal the key's `alg` (currently ES256). Never accept `none` or an HMAC algorithm.
    3. Type: the `typ` header is `oauth-wag+jwt`.
    4. Audience: `aud` is exactly your server's issuer, as a string or the only item of an array.
-   5. Time: now is between `nbf` and `exp`, with the clock skew you allow on `exp` (see the limits below); if you check `iat`, allow a few seconds of clock skew.
+   5. Time: now is between `nbf` and `exp`, with a few seconds of clock skew on `exp`: the grant lives at most 45 seconds, so keep the skew small (the 60 seconds under Claude Tag below is that format's figure, not this one); if you check `iat`, allow a few seconds of clock skew.
    6. Resource: `resource` names an MCP server this customer may use.
    7. Your identifier: if you use `aud_tenant`, refuse a grant without it, and check that the account belongs to the `iss` customer.
    8. Caller: apply the customer's policy, narrowed by `workspace` or `agent_id`. Identify the agent by (`iss`, `sub`). Never use `nickname` to authorize.

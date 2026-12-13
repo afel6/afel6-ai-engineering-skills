@@ -73,7 +73,7 @@ A trace holds ids and outcomes, not content, and is redacted by default. Masking
 
 Other observability rules:
 
-- Limit trace readers to the operators who debug the system, and log who reads. Keep traces for a written retention period (30 days is a workable default), and delete a user's traces on request. A trace is personal data.
+- Limit trace readers to the operators who debug the system, and log who reads. Keep traces for a written retention period (30 days is a starting point by judgement, not from a cited source: set it from your legal and debugging needs), and delete a user's traces on request. A trace is personal data.
 - Keep logs that let you replay a bad answer step by step. Fix the failing stage before tuning the prompt.
 - Run evals on a fixed question set after every change and compare with the old scores. Track wrong answers by cause and fix the most common first.
 

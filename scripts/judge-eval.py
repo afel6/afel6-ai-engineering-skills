@@ -45,10 +45,12 @@ result):
   longer answer must stay under --max-verbosity-win-rate (default
   0.65). A judge that picks the longer answer two times in three is
   grading length, not quality.
-- JUDGE-04 self-enhancement bias: the gap between the judge's
-  agreement with humans on its own model's answers and on other
-  models' answers must stay under --max-self-enhancement-gap
-  (default 0.15).
+- JUDGE-04 self-enhancement bias: the judge's agreement with humans
+  on rows where it picked another model's answer, minus its agreement
+  on rows where it picked its own model's answer, must stay under
+  --max-self-enhancement-gap (default 0.15). A judge that favours its
+  own model disagrees with the humans on its own picks, so a positive
+  gap is self-preference.
 - JUDGE-06 the split must hold at least --min-items items (default
   50). A calibration verdict on fewer items is not evidence. Every id
   is counted once: a row that repeats an earlier id is a malformed row
@@ -281,8 +283,15 @@ def self_enhancement_gap(rows):
 
     For each row, the picked answer's model is known when a_model and
     b_model are given; agreement is whether the judge matches the
-    human verdict. Returns (gap, agreement_own, agreement_other,
-    n_own, n_other), or None when either side has no rows.
+    human verdict. A judge that favours its own model picks its own
+    answer where the humans preferred another one, so its agreement
+    with the humans DROPS on its own-model picks. The gap is therefore
+    agreement on other-model picks minus agreement on own-model picks:
+    positive means self-preference, and the ceiling is checked against
+    it. (Before v0.27.3 the sign was reversed, so a self-favouring
+    judge scored a negative gap and passed.) Returns (gap,
+    agreement_own, agreement_other, n_own, n_other), or None when
+    either side has no rows.
     """
     own_agree = own_n = other_agree = other_n = 0
     for row in rows:
@@ -304,7 +313,7 @@ def self_enhancement_gap(rows):
         return None
     agreement_own = own_agree / own_n
     agreement_other = other_agree / other_n
-    return agreement_own - agreement_other, agreement_own, agreement_other, own_n, other_n
+    return agreement_other - agreement_own, agreement_own, agreement_other, own_n, other_n
 
 
 def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,

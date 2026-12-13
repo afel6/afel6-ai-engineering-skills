@@ -272,7 +272,9 @@ ARABIC_DENIAL_NEXT = {"\u0647\u0648", "\u0647\u064a"}
 COMPOUND_UNIT_RE = re.compile(r"\s*/\s*([a-z]+)", re.IGNORECASE)
 # Numerals and separators written the Arabic or the European way,
 # rewritten to the one spelling the number patterns below read.
-_NUMERAL_TABLE = {0x066B: ".", 0x066C: ",", 0x066A: "%", 0x2019: "'"}
+# U+2212 MINUS SIGN is the sign typesetting and many model outputs
+# use: "−10" is the negative number, never a bare 10.
+_NUMERAL_TABLE = {0x066B: ".", 0x066C: ",", 0x066A: "%", 0x2019: "'", 0x2212: "-"}
 _NUMERAL_TABLE.update({0x0660 + i: str(i) for i in range(10)})
 _NUMERAL_TABLE.update({0x06F0 + i: str(i) for i in range(10)})
 # A comma between digits that is followed by one or two digits only

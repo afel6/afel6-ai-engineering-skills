@@ -114,8 +114,9 @@ Check it with `python "${CLAUDE_SKILL_DIR}/scripts/harness-orchestrate.py" run.j
 What the record must hold, beyond the cap and the ceiling:
 
 - Each sprint has its own `id`, names `planner_spec`, `contract` and `generator_output` as text, and has a `status` of `passed` or `blocked`.
-- Every attempt, failed or passed, carries `evidence` as text. A blank string, `TBD`, `n/a` or `...` is not evidence.
+- Every attempt, failed or passed, carries `evidence` as text. A blank string, `TBD`, `n/a`, `...` or evidence promised for later (`screenshot to follow`) is not evidence; full-width letters read as their plain forms.
 - A `blocked` sprint carries the `handoff` with all four fields filled, however few attempts it spent.
+- A `blocked` sprint's last attempt is not a pass, and a `passed` sprint's last attempt is a pass and its `handoff` is `null`. A record whose status disagrees with its last verdict or its handoff fails (ORC-05).
 - Exit 1 means a check failed. Exit 2 means the file could not be read: missing, not UTF-8 (a byte-order mark is fine), not JSON, or nested too deeply.
 
 ## Source

@@ -105,7 +105,9 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from fractions import Fraction
 
@@ -145,6 +147,27 @@ IDENTITY_FIELDS = ("pipeline", "run_id", "code_version", "source_snapshot")
 _PLACEHOLDERS = {"tbd", "todo", "n/a", "na", "none", "null", "unknown", "?", "-"}
 
 
+def _visible(text):
+    """text without invisible format characters (zero-width space,
+    zero-width joiner, byte order mark and the like) and without
+    surrounding whitespace: what a reader actually sees."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").strip()
+
+
+# An unexpanded template or shell variable: '{{ ds }}', '${RUN_ID}',
+# '$RELEASE_VERSION'. The tool that wrote the file never filled it in.
+_TEMPLATE_RE = re.compile(r"\{\{.*\}\}|\$\{[^}]*\}|^\$[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _names_text(value):
+    """True for text that shows something and is not a placeholder or an
+    unexpanded template."""
+    if not isinstance(value, str):
+        return False
+    seen = _visible(value)
+    return seen.lower() not in _PLACEHOLDERS | {""} and not _TEMPLATE_RE.search(seen)
+
+
 def _is_finite(value):
     """True for a finite number. A whole number is always finite:
     math.isfinite() would turn it into a float first, and a whole
@@ -157,7 +180,7 @@ def _names_something(value):
         return False
     if isinstance(value, (int, float)):
         return _is_finite(value)
-    return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
+    return _names_text(value)
 
 
 def _parse_time(value):
@@ -273,12 +296,12 @@ def validate_manifest(manifest):
                 continue
             if "name" in check:
                 name = check["name"]
-                if not isinstance(name, str) or not name.strip():
+                if not isinstance(name, str) or not _visible(name):
                     problems.append(f"check {i} has an empty or non-text name: {name!r}")
-                elif name.strip() in seen_names:
-                    problems.append(f"check name {name.strip()!r} is listed more than once")
+                elif _visible(name) in seen_names:
+                    problems.append(f"check name {_visible(name)!r} is listed more than once")
                 else:
-                    seen_names.add(name.strip())
+                    seen_names.add(_visible(name))
             if _is_count(check.get("rows_checked")) and _is_count(check.get("failures")) \
                     and check["failures"] > check["rows_checked"] >= 0:
                 problems.append(f"check {i} 'failures' ({check['failures']}) is above its "
@@ -305,7 +328,7 @@ def validate_manifest(manifest):
                 for field in SUPERSESSION_FIELDS:
                     if field not in entry:
                         problems.append(f"supersession {i} has no '{field}' field")
-                    elif not isinstance(entry[field], str) or not entry[field].strip():
+                    elif not isinstance(entry[field], str) or not _visible(entry[field]):
                         problems.append(f"supersession {i} '{field}' is not a non-empty string")
     return problems
 
@@ -506,10 +529,12 @@ def evaluate(manifest):
     # different restatements.
     entries = manifest.get("supersessions")
     if isinstance(entries, list):
+        # Compared as a reader sees them: "R-17" and "R-17 " (or with a
+        # zero-width space) name the same filing.
         well_formed = [
-            e for e in entries
+            {**e, **{f: _visible(e[f]) for f in SUPERSESSION_FIELDS}} for e in entries
             if isinstance(e, dict)
-            and all(isinstance(e.get(f), str) and e[f].strip() for f in SUPERSESSION_FIELDS)
+            and all(isinstance(e.get(f), str) and _visible(e[f]) for f in SUPERSESSION_FIELDS)
         ]
         for e in well_formed:
             if e["superseded_filing_id"] == e["superseding_filing_id"]:
