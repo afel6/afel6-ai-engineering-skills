@@ -1,6 +1,6 @@
 ---
 name: data-dashboards
-description: "Use when designing or reviewing a dashboard people act on: decision and audience first, a metrics catalogue, explicit rate parts, latency percentiles, time zones, partial periods, freshness, SLO thresholds, accessible charts, tenant filters, LLM cost and quality panels. Not for emitting metrics (otel-genai-tracing), cost per task (token-economics-and-caching) or plotting code (a dataviz skill)."
+description: "Use when designing or reviewing dashboards people act on: decision and audience first, a metrics catalogue, explicit rate parts, latency percentiles, time zones, partial periods, freshness, SLO thresholds, accessible charts, tenant filters, LLM cost and quality panels. Not for emitting metrics (otel-genai-tracing), cost-per-task math (token-economics-and-caching) or chart code (a dataviz skill)."
 ---
 
 # Data Dashboards
@@ -38,7 +38,7 @@ A dashboard earns its place when someone changes a decision because of it. This 
 ## 5. Performance, access and testing
 
 - Pre-aggregate to the grain the panels read: rollup tables or materialized views refreshed on a schedule. Refresh the dashboard no faster than its data changes, cache query results, and read a slow query's plan with `database-design`.
-- A dashboard shared across tenants enforces the tenant filter where the data is read: row-level security, a server-side query bound to the viewer, or a per-tenant view. A dashboard variable or URL parameter the viewer can change is a convenience, not access control. Run the two-tenant test before you share it.
+- A dashboard shared across tenants enforces the tenant filter where the data is read: row-level security, a server-side query bound to the viewer, or a per-tenant view. A dashboard variable or URL parameter the viewer can change is a convenience, not access control. Row-level security does not cover a materialized view, and a result cache serves whatever it holds: read rollups through the viewer-bound query, and key every cache on the viewer's tenant. Run the two-tenant test, against the rollups and a warm cache too, before you share it.
 - Test the numbers: reconcile each headline figure against a source query written apart from the panel, over a closed past window; run data tests on the tables behind it; re-run both after every catalogue change.
 
 ## 6. Dashboards for LLM products
@@ -67,3 +67,4 @@ python "${CLAUDE_SKILL_DIR}/scripts/dashboard-check.py" --self-test
 - Emitting spans, metrics and their names: `otel-genai-tracing`. Cost per task and cache savings: `token-economics-and-caching`. Reading load-test results: `load-testing`. Whether a change made the model better: `evals-and-testing`.
 - Alerting, paging and what to do when a panel goes red: `incident-response`, with SLOs and error budgets in `system-design-fundamentals`. Loads, data tests and freshness checks: `data-pipelines`. Schema, row-level security and slow queries: `database-design`.
 - Chart styling, palettes and plotting code in a given library: a general data-visualisation skill (such as `dataviz`) wins; use this skill for what the dashboard shows and whether it can be trusted.
+- Building the dashboard itself (an HTML page, or a Grafana or BI dashboard): a dashboard-building skill or the platform's own documentation wins. This skill supplies the metric definitions and the spec, and `dashboard-check.py` reviews the result.

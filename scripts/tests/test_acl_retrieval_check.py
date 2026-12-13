@@ -75,10 +75,10 @@ def good_logs():
     return [
         entry("q-1", "u-alice", "t-acme", ["d-fin#0", "d-pub#0"], ["d-fin#0"],
               context=["d-fin#0", "d-pub#0"],
-              cache={"layer": "semantic", "key": "k-1", "scope": ["tenant", "permission_set"]}),
-        entry("q-2", "u-bob", "t-acme", ["d-pub#0"], ["d-pub#0"], mode="post", k=1, trimmed=2),
+              cache={"layer": "semantic", "key": "k-1", "scope": ["tenant", "permission_set", "acl_version"]}),
+        entry("q-2", "u-bob", "t-acme", ["d-pub#0"], ["d-pub#0"], mode="post", k=1, trimmed=2, considered=3),
         entry("q-3", "u-dan", "t-acme", ["d-fin#1"], ["d-fin"],
-              cache={"layer": "semantic", "key": "k-1", "scope": ["tenant", "permission_set"]}),
+              cache={"layer": "semantic", "key": "k-1", "scope": ["tenant", "permission_set", "index_version"]}),
         entry("q-4", "u-carol", "t-globex", ["d-gx#0"], [], suggested=["d-gx#0"]),
     ]
 
@@ -356,6 +356,30 @@ class LeakChecksTest(CheckerCase):
         self.assert_fails(proc, "PAR-04")
         self.assertIn("مستخدم-١", proc.stdout)
 
+    def test_par04_bidi_control_in_an_id_is_printed_escaped(self):
+        rlo = chr(0x202E)
+        manifest = good_manifest()
+        manifest["principals"]["u-" + rlo + "x"] = {"tenant": "t-acme", "groups": []}
+        logs = good_logs() + [entry("q-" + rlo, "u-" + rlo + "x", "t-acme", ["d-fin#0"])]
+        proc = self.run_all(manifest, logs)
+        self.assert_fails(proc, "PAR-04")
+        self.assertNotIn(rlo, proc.stdout)
+        self.assertIn("\\u%04x" % 0x202E, proc.stdout)
+
+    def test_par04_citation_outside_the_returned_set_fails(self):
+        logs = good_logs()
+        logs[3]["returned"] = []
+        logs[3]["cited"] = ["d-gx"]
+        proc = self.run_all(good_manifest(), logs)
+        self.assert_fails(proc, "PAR-04")
+        self.assertIn("not in the returned set", proc.stdout)
+
+    def test_par04_citing_a_chunk_of_a_returned_document_passes(self):
+        logs = good_logs()
+        logs[3]["returned"] = ["d-gx"]
+        logs[3]["cited"] = ["d-gx#0"]
+        self.assert_passes(self.run_all(good_manifest(), logs, extra=["--strict"]))
+
 
 class ShortfallAndCacheTest(CheckerCase):
     def test_par05_post_entry_without_k_fails(self):
@@ -432,6 +456,27 @@ class ShortfallAndCacheTest(CheckerCase):
         logs[1]["cache"] = {"layer": "semantic", "key": "k-1", "scope": ["tenant", "permission_set"]}
         self.assert_fails(self.run_all(good_manifest(), logs), "PAR-06")
 
+    def test_par06_scope_without_an_acl_or_index_version_is_a_warning(self):
+        logs = good_logs()
+        logs[0]["cache"]["scope"] = ["tenant", "permission_set"]
+        proc = self.run_all(good_manifest(), logs)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"WARN\s+PAR-06.*acl_version")
+        self.assert_strict_fails_warning(self.run_all(good_manifest(), logs, extra=["--strict"]), "PAR-06")
+
+    def test_par06_unknown_principals_sharing_a_key_with_no_results_pass(self):
+        cache = {"layer": "response", "key": "k-7", "scope": ["tenant", "principal", "acl_version"]}
+        logs = good_logs() + [entry("q-5", "u-gone-1", "t-acme", [], cache=dict(cache)),
+                              entry("q-6", "u-gone-2", "t-acme", [], cache=dict(cache))]
+        self.assert_passes(self.run_all(good_manifest(), logs, extra=["--strict"]))
+
+    def test_par06_unknown_principal_sharing_a_key_with_a_reader_fails(self):
+        logs = good_logs()
+        logs.append(entry("q-5", "u-gone", "t-acme", [], cache=dict(logs[0]["cache"])))
+        proc = self.run_all(good_manifest(), logs)
+        self.assert_fails(proc, "PAR-06")
+        self.assertIn("may read different items", proc.stdout)
+
     def test_par06_same_key_in_different_layers_is_two_keys(self):
         logs = good_logs()
         logs[3]["cache"] = {"layer": "response", "key": "k-1", "scope": ["tenant", "principal"]}
@@ -465,6 +510,14 @@ class StalenessTest(CheckerCase):
         manifest["documents"][0]["acl_changed_at"] = "2026-12-01T08:00:00-02:00"
         manifest["documents"][0]["acl_synced_at"] = "2026-12-01T10:10:00Z"
         self.assert_passes(self.run_all(manifest))
+
+    def test_par07_fractions_of_any_length_are_read(self):
+        manifest = good_manifest()
+        manifest["documents"][0]["acl_changed_at"] = "2026-12-01T10:00:00,5Z"
+        manifest["documents"][0]["acl_synced_at"] = "2026-12-01T10:15:00.750000001Z"
+        proc = self.run_all(manifest)
+        self.assert_fails(proc, "PAR-07")
+        self.assertIn("after 900.25 s", proc.stdout)
 
     def test_par07_command_line_window_overrides_the_manifest(self):
         manifest = good_manifest()
@@ -526,6 +579,21 @@ class AuditAndAdversarialTest(CheckerCase):
         self.assertRegex(proc.stdout, r"WARN\s+PAR-08")
         self.assert_strict_fails_warning(self.run_all(good_manifest(), logs, extra=["--strict"]), "PAR-08")
 
+    def test_par08_text_in_a_prompt_or_a_nested_field_is_a_warning(self):
+        logs = good_logs()
+        logs[0]["prompt"] = "Context: Q3 payroll for the finance team"
+        logs[2]["results"] = [{"id": "d-fin#1", "text": "Q3 payroll"}]
+        proc = self.run_all(good_manifest(), logs)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"WARN\s+PAR-08.*\bprompt\b")
+        self.assertRegex(proc.stdout, r"WARN\s+PAR-08.*results\[0\]\.text")
+        self.assert_strict_fails_warning(self.run_all(good_manifest(), logs, extra=["--strict"]), "PAR-08")
+
+    def test_par08_considered_below_returned_plus_trimmed_fails(self):
+        logs = good_logs()
+        logs[1]["considered"] = 2
+        self.assert_fails(self.run_all(good_manifest(), logs), "PAR-08")
+
     def test_par09_each_missing_class_fails_and_is_named(self):
         for name in REQUIRED_CLASSES:
             with self.subTest(missing=name):
@@ -558,6 +626,22 @@ class MalformedInputTest(CheckerCase):
     def test_missing_manifest_path(self):
         self.assert_usage_error(run_checker([os.path.join(self.tmp, "absent.json")]))
 
+    def test_manifest_path_that_is_a_folder(self):
+        proc = run_checker([self.tmp])
+        self.assert_usage_error(proc)
+        self.assertIn("not a file", proc.stderr)
+
+    def test_number_too_long_to_read_names_the_file(self):
+        text = json.dumps(good_manifest()).replace('"acl_version": 3,', '"acl_version": %s,' % ("9" * 5000), 1)
+        proc = run_checker([self.write("m.json", text, raw=True)])
+        self.assert_usage_error(proc)
+        self.assertNotIn("internal error", proc.stderr)
+        self.assertIn("m.json: a number is too large to read", proc.stderr)
+
+    def test_line_break_in_a_principal_id_keeps_one_error_line(self):
+        manifest = self.manifest_with(lambda m: m["principals"].update({"u-x\nFAIL  PAR-04": {"groups": []}}))
+        self.assert_usage_error(self.run_all(manifest))
+
     def test_empty_manifest_file(self):
         self.assert_usage_error(run_checker([self.write("m.json", "", raw=True)]))
 
@@ -565,7 +649,7 @@ class MalformedInputTest(CheckerCase):
         self.assert_usage_error(run_checker([self.write("m.json", b"\xff\xfe{\x00\x81", raw=True)]))
 
     def test_manifest_with_a_byte_order_mark_is_read(self):
-        text = "﻿" + json.dumps(good_manifest())
+        text = "\ufeff" + json.dumps(good_manifest())
         self.assert_passes(run_checker([self.write("m.json", text, raw=True)]))
 
     def test_manifest_nested_too_deeply(self):
@@ -620,6 +704,7 @@ class MalformedInputTest(CheckerCase):
             "k is a float": json.dumps([dict(good_logs()[1], k=1e999)]),
             "k is a string": json.dumps([dict(good_logs()[1], k="1")]),
             "trimmed is negative": json.dumps([dict(good_logs()[1], trimmed=-1)]),
+            "considered is negative": json.dumps([dict(good_logs()[1], considered=-1)]),
             "cache scope is a string": json.dumps([dict(good_logs()[0], cache={"key": "k", "scope": "tenant"})]),
             "at without offset": json.dumps([dict(good_logs()[0], at="2026-12-01 10:30")]),
         }

@@ -131,6 +131,10 @@ class CommandLineTest(LatencyCase):
                 self.assert_exit2(["--turns", self.write("t.jsonl", text + "\n", folder), "--config", config])
         budget = self.write("b.json", '{"latency": {"marks": ["a", "b"], "budget_ms": {"b": {"p50": Infinity}}}}', folder)
         self.assert_exit2(["--turns", self.write("t2.jsonl", '{"marks": {"a": 0, "b": 1}}\n', folder), "--config", budget])
+        far = self.write("t3.jsonl", '{"marks": {"a": 0, "b": 1}}\n{"marks": {"a": -1e308, "b": 1e308}}\n', folder)
+        proc = self.assert_exit2(["--turns", far, "--config", self.config(cfg(marks=["a", "b"]), folder), "--json"])
+        self.assertIn("turns line 2", proc.stderr)
+        self.assertEqual(proc.stdout, "")
 
     def test_empty_turns_file_and_missing_config(self):
         folder = self.tmpdir()

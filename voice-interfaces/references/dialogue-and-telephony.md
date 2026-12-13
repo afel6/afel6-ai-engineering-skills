@@ -22,14 +22,14 @@ Speech recognition will mishear some of what matters. Design the conversation so
 
 ## Telephony specifics
 
-- **Narrowband audio.** Phone calls arrive at 8 kHz (`references/asr-and-normalisation.md`); evaluate and tune on that audio, as its own slice.
+- **Narrowband audio.** Calls over the public phone network arrive as 8 kHz G.711 audio; a G.722 SIP leg or a WebRTC leg can be wideband (`references/asr-and-normalisation.md`). Tag the rate you actually receive, and evaluate and tune on each rate as its own slice.
 - **Keypad (DTMF) input.** Offer keypad entry for digits on phone calls (card and account numbers, PINs, menu choices). It is exact where speech is not, and it keeps sensitive digits out of speech transcripts; confirm how your platform delivers the tones and keep them out of recordings where they encode secrets.
 - **Network effects.** Packet loss, jitter and silence suppression cut words and fool VAD; carrier delay adds to every turn, so measure latency over the real carrier path.
 - **Transfers and holds.** A warm transfer to a human passes the context; tell the caller before hold music or a transfer, and test what the recogniser does with hold music and ringing.
-- **Outbound calls.** Answering-machine detection decides between a person and a voicemail greeting; test it, because a wrong guess either talks over a person or leaves a message cut in half. In the US, the FCC's Declaratory Ruling FCC 24-17 (released 8 February 2024) confirms that the TCPA's rules on artificial or prerecorded voices cover AI-generated voices, so such calls need the called party's prior express consent unless an exemption applies.
+- **Outbound calls.** Answering-machine detection decides between a person and a voicemail greeting; test it, because a wrong guess either talks over a person or leaves a message cut in half. In the US, the FCC's Declaratory Ruling FCC 24-17 (released 8 February 2024) confirms that the TCPA's rules on artificial or prerecorded voices cover AI-generated voices, so such calls need the called party's prior express consent unless an exemption applies. A call that advertises or telemarkets with an artificial or prerecorded voice needs prior express written consent, to a wireless number or to a residential line (47 CFR 64.1200(a)(2) and (a)(3)).
 - **Recording disclosure.** Say at the start of the call that it is recorded and why, before recording starts (`references/accessibility-and-privacy.md`).
 - Carrier and vendor setup (numbers, SIP trunks, media streams, call recording settings) belongs to a telephony or vendor skill; this file covers what to design and measure on top of it.
 
 ## Sources
 
-FCC Declaratory Ruling FCC 24-17, CG Docket No. 23-362. Statuses are in the repository's SOURCES.md.
+FCC Declaratory Ruling FCC 24-17, CG Docket No. 23-362; 47 CFR 64.1200. Statuses are in the repository's SOURCES.md.

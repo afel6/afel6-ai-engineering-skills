@@ -3,38 +3,16 @@
 
 Usage:
     python extraction-eval.py gold.jsonl pred.jsonl --schema schema.json
-    python extraction-eval.py gold.jsonl pred.jsonl --schema schema.json
-        --normalize vendor=case,space --min-f1 0.9 --min-f1 total=0.98
-        --min-record-accuracy 0.8 --min-grounded 1 --require-evidence --strict --json
-    python extraction-eval.py gold.jsonl pred.jsonl --schema schema.json --per-record run.jsonl
+        [--normalize FIELD=RULES] [--min-f1 [FIELD=]RATE] [--min-valid RATE]
+        [--min-record-accuracy RATE] [--min-grounded RATE] [--require-evidence]
+        [--per-record FILE] [--strict] [--json]
     python extraction-eval.py --self-test
 
-Inputs (UTF-8 JSON Lines, a byte-order mark accepted, blank lines skipped):
-    gold.jsonl   {"id": "inv-1", "record": {...}, "source": "the text it came from"}
-    pred.jsonl   {"id": "inv-1", "record": {...} or null, "evidence": {"field": "quote"}}
-                 or {"id": "inv-1", "raw": "<the model's reply text>", "evidence": ...}
-    schema.json  the JSON Schema of one record, in the subset that
-                 structured-extraction/references/evaluation.md lists.
-
-Checks:
-    EXT-01  every gold record is valid against the schema (FAIL)
-    EXT-02  every gold id has a prediction (FAIL); a prediction id with no gold
-            record is not scored (WARN)
-    EXT-03  each prediction parses as one JSON object (WARN per record)
-    EXT-04  each prediction is valid against the schema (WARN per violation);
-            an invalid or unparsed prediction is scored as an empty record
-    EXT-05  schema-valid rate >= --min-valid, house default 1.0 (FAIL)
-    EXT-06  per-field TP, FP, FN, precision, recall and F1 after the --normalize
-            rules; null against absent mismatches (WARN); F1 >= --min-f1 (FAIL)
-    EXT-07  record accuracy >= --min-record-accuracy (FAIL)
-    EXT-08  each evidence quote occurs in the gold source text (WARN per quote);
-            grounded rate >= --min-grounded, house default 1.0 once a quote is
-            checked (FAIL)
-    EXT-09  with --require-evidence, every stated predicted value has a quote (FAIL)
-
---per-record FILE writes {"id": ..., "correct": true|false} per gold record (a
-record is correct when its prediction is valid and every field is correct),
-the per-row format of evals-and-testing's eval-check.py for a paired comparison.
+gold.jsonl holds {"id", "record", "source"} lines; pred.jsonl holds {"id", "record"
+or "raw", "evidence"} lines; schema.json is the JSON Schema of one record. The
+schema subset, the checks EXT-01 to EXT-09 and every scoring and normalisation
+rule are in structured-extraction/references/evaluation.md. --per-record FILE
+writes {"id", "correct"} per gold record for evals-and-testing's eval-check.py.
 
 Exit codes: 0 no failing check; 1 a check failed (with --strict, a warning too);
 2 bad usage, a missing, unreadable, empty or malformed input, a schema outside
@@ -47,15 +25,17 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 TOOL = "extraction-eval"
 DEFAULT_MIN_VALID = 1.0      # house default: a pipeline loads only valid records
 DEFAULT_MIN_GROUNDED = 1.0   # house default: every quote given must be in the source
-MAX_REF_HOPS = 32            # $ref/anyOf steps without reading the value: a cycle
 SHOW_CHARS = 60              # longest value quoted in a message
-RULES = ("space", "case", "date", "number")   # applied in this order
+RULES = ("unicode", "space", "case", "date", "number")   # applied in this order
+MAX_ID_DIGITS = 100_000      # a whole-number id longer than this is refused, not written out
+LEAP_YEAR_FOR_0000 = 2000    # RFC 3339 allows year 0000, a leap year; Python dates start at 1
 REF_PREFIX = "#/$defs/"
 TYPES = {"string", "number", "integer", "boolean", "null", "array", "object"}
 KEYWORDS = {"type", "enum", "const", "anyOf", "$ref", "properties", "required",
@@ -91,9 +71,6 @@ class InputError(Exception):
     """Input the tool cannot use: exit 2 with one line."""
 
 
-# ---------------------------------------------------------------- reading
-
-
 def _reject_constant(name):
     raise ValueError(f"{name} is not JSON")
 
@@ -107,9 +84,16 @@ def _no_duplicate_keys(pairs):
     return out
 
 
+def _number(text):
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        raise ValueError(f"number {text[:20]} has an exponent beyond what an exact decimal holds") from None
+
+
 def loads(text):
     """Strict JSON: numbers as exact Decimals, no NaN or Infinity, no duplicate keys."""
-    return json.loads(text, parse_int=Decimal, parse_float=Decimal,
+    return json.loads(text, parse_int=_number, parse_float=_number,
                       parse_constant=_reject_constant, object_pairs_hook=_no_duplicate_keys)
 
 
@@ -154,8 +138,10 @@ def record_id(row, where):
     value = row.get("id")
     if isinstance(value, str) and value != "":
         return value
-    if isinstance(value, Decimal) and value.as_tuple().exponent == 0:
-        return str(value)
+    if isinstance(value, Decimal) and value == value.to_integral_value():
+        if value.adjusted() >= MAX_ID_DIGITS:
+            raise InputError(f"{where}: \"id\" has more than {MAX_ID_DIGITS} digits")
+        return f"{value.to_integral_value():f}"   # 1e2, 100.0 and "100" name one record
     raise InputError(f"{where}: \"id\" must be a non-empty string or a whole number")
 
 
@@ -189,9 +175,6 @@ def load_pred(path):
         unread |= set(row) - {"id", "record", "raw", "evidence"}
         preds[key] = {"line": line, "row": row}
     return preds, unread
-
-
-# ---------------------------------------------------------------- schema
 
 
 def _check_count(node, key, where):
@@ -274,9 +257,6 @@ def load_schema(path):
     return schema, defs, sorted(formats - CHECKED_FORMATS)
 
 
-# ---------------------------------------------------------------- values
-
-
 def canon(value):
     """A hashable key with JSON equality: 1 == 1.0, true != 1, key order ignored."""
     if value is None:
@@ -292,10 +272,21 @@ def canon(value):
     return ("obj", tuple(sorted((k, canon(v)) for k, v in value.items())))
 
 
+def json_text(value):
+    """JSON text of a value read by loads(), each Decimal written as a number."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(json_text(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(k, ensure_ascii=False)}: {json_text(v)}" for k, v in value.items()) + "}"
+    return json.dumps(value, ensure_ascii=False)
+
+
 def show(value):
     if value is ABSENT:
         return "absent"
-    text = json.dumps(value, ensure_ascii=False, default=str) if not isinstance(value, Decimal) else str(value)
+    text = json_text(value)
     return text if len(text) <= SHOW_CHARS else text[:SHOW_CHARS] + "..."
 
 
@@ -314,27 +305,30 @@ def is_type(value, name):
     return kind_of(value) == name
 
 
-def _valid_clock(groups):
-    year, month, day, hour, minute, second = (int(g) for g in groups[:6])
+def _date_ok(year, month, day):
     try:
-        datetime.datetime(year, month, day, hour, minute, min(second, 59))
+        datetime.date(year or LEAP_YEAR_FOR_0000, month, day)
     except ValueError:
         return False
-    return second <= 60
+    return True
+
+
+def _offset_ok(zone):
+    """RFC 3339 time-numoffset: hour 00-23, minute 00-59 (no offset or Z also passes)."""
+    return zone is None or zone in ("Z", "z") or (int(zone[1:3]) <= 23 and int(zone[4:6]) <= 59)
+
+
+def _valid_clock(groups):
+    year, month, day, hour, minute, second = (int(g) for g in groups[:6])
+    return _date_ok(year, month, day) and hour <= 23 and minute <= 59 and second <= 60 and _offset_ok(groups[7])
 
 
 def format_ok(text, name):
     if name == "date":
         match = FULL_DATE.fullmatch(text)
-        try:
-            return bool(match) and bool(datetime.date(*map(int, match.groups())))
-        except ValueError:
-            return False
+        return bool(match) and _date_ok(*map(int, match.groups()))
     match = DATE_TIME.fullmatch(text)   # RFC 3339 grammar: "T" or "t", never a space
     return bool(match) and text[10] in "Tt" and match.group(8) is not None and _valid_clock(match.groups())
-
-
-# ---------------------------------------------------------------- validation
 
 
 def _scalar_rules(value, node, path):
@@ -354,7 +348,7 @@ def _scalar_rules(value, node, path):
     return errors
 
 
-def _container_rules(value, node, defs, path):
+def _container_rules(value, node, defs, path, memo):
     errors = []
     if isinstance(value, list):
         if "minItems" in node and len(value) < node["minItems"]:
@@ -363,7 +357,7 @@ def _container_rules(value, node, defs, path):
             errors.append((path, f"has more than maxItems {node['maxItems']} items"))
         if "items" in node:
             for i, item in enumerate(value):
-                errors += validate(item, node["items"], defs, f"{path}[{i}]")
+                errors += validate(item, node["items"], defs, f"{path}[{i}]", memo=memo)
     if isinstance(value, dict):
         props = node.get("properties", {})
         for name in node.get("required", []):
@@ -371,20 +365,34 @@ def _container_rules(value, node, defs, path):
                 errors.append((path, f"misses required property {name!r}"))
         for name, item in value.items():
             if name in props:
-                errors += validate(item, props[name], defs, f"{path}.{name}")
+                errors += validate(item, props[name], defs, f"{path}.{name}", memo=memo)
             elif node.get("additionalProperties") is False:
                 errors.append((path, f"has property {name!r}, which the schema does not allow"))
     return errors
 
 
-def validate(value, node, defs, path="$", hops=0):
-    """(path, problem) pairs for value against one subset schema node."""
-    if hops > MAX_REF_HOPS:
+def validate(value, node, defs, path="$", memo=None):
+    """(path, problem) pairs for value against one subset schema node.
+
+    Results are kept per (node, value, path), so anyOf branches that lead to the
+    same $defs entry are read once: time grows with the schema, not its branchings.
+    Meeting a pair again while it is still being read is a $ref or anyOf cycle.
+    """
+    memo = {} if memo is None else memo
+    key = (id(node), id(value), path)
+    if key not in memo:
+        memo[key] = None
+        memo[key] = _validate(value, node, defs, path, memo)
+    if memo[key] is None:
         raise InputError(f"schema: at {path} a $ref or anyOf leads back to itself without reading the value")
+    return memo[key]
+
+
+def _validate(value, node, defs, path, memo):
     errors = []
     if "$ref" in node:
-        errors += validate(value, defs[node["$ref"][len(REF_PREFIX):]], defs, path, hops + 1)
-    if "anyOf" in node and all(validate(value, b, defs, path, hops + 1) for b in node["anyOf"]):
+        errors += validate(value, defs[node["$ref"][len(REF_PREFIX):]], defs, path, memo)
+    if "anyOf" in node and all(validate(value, b, defs, path, memo) for b in node["anyOf"]):
         errors.append((path, f"{show(value)} matches none of the anyOf choices"))
     if "type" in node:
         names = node["type"] if isinstance(node["type"], list) else [node["type"]]
@@ -394,40 +402,37 @@ def validate(value, node, defs, path="$", hops=0):
         errors.append((path, f"{show(value)} is not one of the enum values"))
     if "const" in node and canon(value) != canon(node["const"]):
         errors.append((path, f"{show(value)} is not the const value"))
-    return errors + _scalar_rules(value, node, path) + _container_rules(value, node, defs, path)
-
-
-# ---------------------------------------------------------------- normalising and scoring
+    return errors + _scalar_rules(value, node, path) + _container_rules(value, node, defs, path, memo)
 
 
 def iso_date(text):
     """An ISO 8601 date as YYYY-MM-DD, an RFC 3339 date-time as a UTC instant; else unchanged."""
     match = FULL_DATE.fullmatch(text) or BASIC_DATE.fullmatch(text)
     if match:
-        try:
-            return datetime.date(*map(int, match.groups())).isoformat()
-        except ValueError:
-            return text
+        year, month, day = map(int, match.groups())
+        return f"{year:04d}-{month:02d}-{day:02d}" if _date_ok(year, month, day) else text
     match = DATE_TIME.fullmatch(text)
-    if not match or len(match.group(7) or "") > 7:
+    if not match or not _offset_ok(match.group(8)):
         return text
     *parts, fraction, zone = match.groups()
-    micro = int((fraction[1:] + "000000")[:6]) if fraction else 0
+    digits = (fraction or ".")[1:].rstrip("0")   # every fraction digit kept, trailing zeros dropped
     try:
-        moment = datetime.datetime(*map(int, parts), micro)
-        if zone is None:
-            return moment.isoformat()
-        offset = datetime.timedelta(0) if zone in "Zz" else \
-            (1 if zone[0] == "+" else -1) * datetime.timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6]))
-        utc = moment.replace(tzinfo=datetime.timezone(offset)).astimezone(datetime.timezone.utc)
+        moment = datetime.datetime(*map(int, parts))
+        if zone is not None:
+            offset = datetime.timedelta(0) if zone in ("Z", "z") else \
+                (1 if zone[0] == "+" else -1) * datetime.timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6]))
+            moment = moment.replace(tzinfo=datetime.timezone(offset)).astimezone(datetime.timezone.utc)
     except (ValueError, OverflowError):
         return text
-    return utc.replace(tzinfo=None).isoformat() + "Z"
+    stamp = moment.replace(tzinfo=None).isoformat() + ("." + digits if digits else "")
+    return stamp if zone is None else stamp + "Z"
 
 
 def normalize(value, rules):
     if not isinstance(value, str) or not rules:
         return value
+    if "unicode" in rules:
+        value = "".join(ch for ch in unicodedata.normalize("NFC", value) if unicodedata.category(ch) != "Cf")
     if "space" in rules:
         value = " ".join(value.split())
     if "case" in rules:
@@ -460,9 +465,6 @@ def compare(gold, pred, rules):
     if canon(normalize(gold, rules)) == canon(normalize(pred, rules)):
         return units(gold), 0, 0, True, False
     return 0, units(pred), units(gold), False, False
-
-
-# ---------------------------------------------------------------- evaluation
 
 
 def finding(cid, severity, where, message, evidence=""):
@@ -510,6 +512,11 @@ def _quotes(value):
     return value if isinstance(value, list) else [value]
 
 
+def _ground_text(text):
+    """What EXT-08 compares: NFC form, each run of whitespace as one space."""
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
 def check_evidence(key, gold, entry, record, ctx, findings, totals):
     """EXT-08 grounding of each quote and EXT-09 quotes for stated values."""
     evidence = entry["row"].get("evidence", {}) if entry else {}
@@ -524,11 +531,11 @@ def check_evidence(key, gold, entry, record, ctx, findings, totals):
     if quoted and gold["source"] is None:
         totals["records_without_source"] += 1
     elif quoted:
-        source = " ".join(gold["source"].split())
+        source = _ground_text(gold["source"])
         for name, quotes in quoted.items():
             for quote in _quotes(quotes):
                 totals["checked"] += 1
-                text = " ".join(quote.split()) if isinstance(quote, str) else ""
+                text = _ground_text(quote) if isinstance(quote, str) else ""
                 if text and text in source:
                     totals["grounded"] += 1
                 else:
@@ -642,13 +649,9 @@ def write_per_record(path, per_record):
     """One {"id", "correct"} line per gold record: the input of evals-and-testing's eval-check.py."""
     try:
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            for row in per_record:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            handle.write("".join(json.dumps(row) + "\n" for row in per_record))   # ASCII: any id survives
     except OSError as exc:
         raise InputError(f"--per-record {path}: cannot be written ({exc.strerror or exc})") from None
-
-
-# ---------------------------------------------------------------- options
 
 
 def _rate_value(text, option):
@@ -687,9 +690,6 @@ def make_context(args, schema, defs):
         "require_evidence": args.require_evidence,
         "gold_name": os.path.basename(args.gold), "pred_name": os.path.basename(args.pred),
     }
-
-
-# ---------------------------------------------------------------- self-test
 
 
 def _ctx(schema, **extra):
@@ -758,9 +758,6 @@ def self_test():
     return 1 if failed else 0
 
 
-# ---------------------------------------------------------------- output
-
-
 def _fmt(value):
     return "n/a" if value is None else f"{value:.3f}"
 
@@ -795,13 +792,10 @@ def not_checked_notes(result, formats, unread_gold, unread_pred, ctx):
     if unread_pred:
         notes.append(f"keys {', '.join(sorted(unread_pred))} in {ctx['pred_name']} were not read")
     if not result["quotes_checked"] and not result["records_without_source"]:
-        notes.append("EXT-08 grounding: no prediction carries evidence quotes")
+        notes.append("EXT-08 grounding: no evidence quote could be read")
     if not ctx["min_f1"] and ctx["min_record_accuracy"] is None:
         notes.append("no --min-f1 or --min-record-accuracy gate was set, so scores were reported, not gated")
     return notes
-
-
-# ---------------------------------------------------------------- command line
 
 
 class Parser(argparse.ArgumentParser):
@@ -816,7 +810,7 @@ def build_parser():
     parser.add_argument("pred", nargs="?", help="prediction JSONL: id, record or raw, optional evidence")
     parser.add_argument("--schema", help="JSON Schema of one record, in the subset of references/evaluation.md")
     parser.add_argument("--normalize", action="append", default=[], metavar="FIELD=RULES",
-                        help="compare FIELD after these rules: space, case, date, number (repeatable)")
+                        help="compare FIELD after these rules: unicode, space, case, date, number (repeatable)")
     parser.add_argument("--min-f1", action="append", default=[], metavar="[FIELD=]RATE",
                         help="fail when a field's F1 is below RATE; without FIELD it applies to every field")
     parser.add_argument("--min-valid", metavar="RATE", help="fail below this schema-valid rate (house default 1.0)")

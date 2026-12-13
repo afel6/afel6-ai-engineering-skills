@@ -290,6 +290,15 @@ material without naming its author.
   Cited in: `voice-interfaces` (references/arabic.md).
   Status: **verified** — abstract page read on 13 December 2026; the
   paper body was not read and its comparison with Whisper is not quoted.
+- **Glottolog: Hijazi Arabic, Najdi Arabic and Gulf Arabic** — languoid
+  pages hija1235 (ISO 639-3 acw), najd1235 (ars) and gulf1241 (afb).
+  Link: https://glottolog.org/resource/languoid/id/hija1235. The source
+  for Najdi and Gulf Arabic being separate languoids under North Arabian
+  Beduin Arabic (nort3402), and Hijazi Arabic sitting directly under
+  Arabian Peninsula Arabic (arab1393), not under Gulf. Cited in:
+  `voice-interfaces` (references/arabic.md). Status: **verified** — the
+  three languoid pages and their classification paths read on
+  14 December 2026; the classification sources they cite were not read.
 - **Open ASR Leaderboard: Towards Reproducible and Transparent
   Multilingual and Long-Form Speech Recognition Evaluation** — Vaibhav
   Srivastav and colleagues, arXiv:2510.06961 (v1 8 October 2025, v4
@@ -1133,7 +1142,9 @@ material without naming its author.
   numerator and a denominator metric, each with its own optional filter,
   aggregated apart and then joined; `warn_after` and `error_after` with a
   `count` and a `period`, `loaded_at_field`, and the `dbt freshness`
-  command (`dbt source freshness` is the older one); a data test is a
+  command, labelled "Applies to dbt v2.0 and later" (`dbt source
+  freshness` is the legacy command, sources only, still supported for
+  backward compatibility); a data test is a
   select that returns failing rows, with the built-in tests unique,
   not_null, accepted_values and relationships.
   https://docs.getdbt.com/docs/build/about-metricflow,
@@ -1142,16 +1153,27 @@ material without naming its author.
   https://docs.getdbt.com/docs/build/data-tests
   Cited in: `data-dashboards`. Status: **verified** — the four pages were
   opened on 13 December 2026.
-- **PostgreSQL documentation, "Materialized Views" and "REFRESH
-  MATERIALIZED VIEW"** — results kept like a table, reads often much
+- **PostgreSQL documentation, "Materialized Views", "REFRESH
+  MATERIALIZED VIEW", "ALTER MATERIALIZED VIEW", "Row Security Policies"
+  and "CREATE POLICY"** — results kept like a table, reads often much
   faster, data not always current; a refresh replaces the contents and,
   without CONCURRENTLY, can block readers; CONCURRENTLY needs a populated
   view and a unique index on column names only that covers all rows; one
-  refresh at a time per view.
+  refresh at a time per view. A policy is defined for a table and applies
+  once `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` is set; the actions of
+  ALTER MATERIALIZED VIEW include no row-security action; table owners
+  normally bypass row security unless `FORCE ROW LEVEL SECURITY` is set;
+  a view applies the view owner's rights and policies to the tables it
+  reads unless it is defined with `security_invoker`.
   https://www.postgresql.org/docs/current/rules-materializedviews.html,
-  https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html
-  Cited in: `data-dashboards`. Status: **verified** — both pages opened
-  on 13 December 2026 (the current release then was PostgreSQL 19).
+  https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html,
+  https://www.postgresql.org/docs/current/sql-altermaterializedview.html,
+  https://www.postgresql.org/docs/current/ddl-rowsecurity.html,
+  https://www.postgresql.org/docs/current/sql-createpolicy.html
+  Cited in: `data-dashboards`. Status: **verified** — the five pages
+  were opened on 13 December 2026 (the current release then was
+  PostgreSQL 19). The pages do not say whose rights a REFRESH runs
+  with, so the skill makes no claim about it.
 - **Prometheus documentation, "Histograms and summaries"** — quantiles
   from a summary cannot be aggregated and averaging them gives
   statistically nonsensical values; histograms aggregate with
@@ -1524,9 +1546,17 @@ material without naming its author.
   `cluster_graph` keys, `dynamic_search_*` keys) and cli (the `update`
   command and its output folder, `query --method local|global|drift|basic`,
   `prompt-tune`). The package page warns that indexing can be expensive.
+  Source files read in the microsoft/graphrag repository (main branch,
+  MIT licence), folder packages/graphrag/graphrag/index:
+  operations/extract_graph/graph_extractor.py (the gleaning loop: the
+  first follow-up unasked, a Y or N check before each later one),
+  workflows/create_communities.py (`id` a new UUID, `community`,
+  `parent` and `children` integers, `entity_ids` from `entities.id`) and
+  workflows/generate_text_embeddings.py (text unit text, entity title and
+  description, community report full content).
   Cited in: `graphrag-knowledge-graph`. Status: **verified** — every page
-  named here read on 13 December 2026; the config page gives no default
-  values, so the skill quotes none. No code is copied.
+  and file named here read on 13 December 2026; the config page gives no
+  default values, so the skill quotes none. No code is copied.
 - **Moving to GraphRAG 1.0 – Streamlining ergonomics for developers and
   users** — Nathan Evans, Alonso Guevara Fernández and Joshua Bradley,
   Microsoft Research blog, 16 December 2024,
@@ -1544,9 +1574,10 @@ material without naming its author.
   The source for query-time deferral of model calls, the concept graph
   from noun phrases, the relevance test budget, and the figures the skill
   quotes as vendor self-eval: indexing cost identical to vector RAG and
-  0.1% of full GraphRAG, comparable quality to global search at more than
-  700 times lower query cost, on 5,590 AP news articles and 100 synthetic
-  queries. Cited in: `graphrag-knowledge-graph`
+  0.1% of full GraphRAG (vendor self-eval), comparable quality to global
+  search at more than 700 times lower query cost (vendor self-eval), on
+  5,590 AP news articles and 100 synthetic queries. Cited in:
+  `graphrag-knowledge-graph`
   (references/build-and-update.md, references/search-and-eval.md).
   Status: **verified** — post read on 13 December 2026, editor's note of
   6 June 2025 included; no independent replication was found.
@@ -1629,29 +1660,33 @@ material without naming its author.
   https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html,
   https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html,
   https://docs.aws.amazon.com/step-functions/latest/dg/state-map-inline.html,
-  https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html.
+  https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html,
+  https://docs.aws.amazon.com/step-functions/latest/apireference/API_StartExecution.html.
   Retrier fields and defaults (`JitterStrategy` NONE by default,
   `MaxAttempts` 0 never retried), `Catch`, task-token waits up to the
   one-year quota with `HeartbeatSeconds`, `MaxConcurrency` 0 meaning no
   limit and 40 inline iterations, Standard exactly-once up to one year,
-  Express up to five minutes. Cited in: `agent-workflow-orchestration`
-  (SKILL.md, references/durable-execution.md, references/engines.md).
-  Status: **verified** — the four pages read on 13 December 2026.
+  Express up to five minutes, `StartExecution` idempotent by name for
+  Standard (a name free again 90 days after its execution closes). Cited
+  in: `agent-workflow-orchestration` (SKILL.md,
+  references/durable-execution.md, references/engines.md). Status:
+  **verified** — the five pages read on 13 December 2026.
 - **Inngest documentation: error handling, step.waitForEvent, how
   functions are executed** — Links:
   https://www.inngest.com/docs/guides/error-handling,
   https://www.inngest.com/docs/reference/functions/step-wait-for-event,
-  https://www.inngest.com/docs/learn/how-functions-are-executed. Four
+  https://www.inngest.com/docs/learn/how-functions-are-executed,
+  https://www.inngest.com/docs/reference/functions/create,
+  https://www.inngest.com/docs/guides/concurrency. Four
   retries after the first attempt, a retry counter per step,
   `NonRetriableError`, `onFailure`, a wait that returns null on timeout,
-  memoized steps and code outside a step running again on replay. Cited
-  in: `agent-workflow-orchestration` (SKILL.md,
+  memoized steps and code outside a step running again on replay, the
+  `idempotency` key expression that keeps an event from triggering a
+  function more than once in 24 hours, and a concurrency `key` that
+  applies the limit to each evaluated value. Cited in:
+  `agent-workflow-orchestration` (SKILL.md,
   references/durable-execution.md, references/engines.md). Status:
-  **verified** for those points — the three pages read on 13 December
-  2026; the `idempotency` option (duplicate events dropped for 24 hours)
-  and per-key concurrency come from search results quoting the
-  create-function reference and the concurrency guide, which were not
-  opened.
+  **verified** — the five pages read on 13 December 2026.
 - **Hatchet documentation: durable execution, retry policies, timeouts,
   concurrency** — Links: https://docs.hatchet.run/home/durable-execution,
   https://docs.hatchet.run/home/retry-policies,
@@ -1663,39 +1698,46 @@ material without naming its author.
   in: `agent-workflow-orchestration` (SKILL.md,
   references/durable-execution.md, references/engines.md). Status:
   **verified** — the four pages read on 13 December 2026.
-- **Prefect documentation: retries, pause and resume** — Links:
+- **Prefect documentation: retries, pause and resume, write and run
+  workflows** — Links:
   https://www.prefect.io/docs/v3/how-to-guides/workflows/retries,
-  https://www.prefect.io/docs/v3/develop/pause-resume. `retries`,
-  `retry_delay_seconds`, `exponential_backoff`, `retry_jitter_factor`,
-  `retry_condition_fn`, and pausing or suspending a run for input. Cited
-  in: `agent-workflow-orchestration` (references/durable-execution.md,
-  references/engines.md). Status: **verified** for those points — both
-  pages read on 13 December 2026; `timeout_seconds` and the warning that
-  a timeout may not stop a blocking call in a thread pool come from
-  search results quoting the official docs, which were not opened.
-- **DBOS documentation: workflow tutorial and architecture** — Links:
+  https://www.prefect.io/docs/v3/develop/pause-resume,
+  https://www.prefect.io/docs/v3/how-to-guides/workflows/write-and-run.
+  `retries`, `retry_delay_seconds`, `exponential_backoff`,
+  `retry_jitter_factor`, `retry_condition_fn`, pausing or suspending a
+  run for input, `timeout_seconds` on tasks and flows, and the note that
+  for sync tasks on `ThreadPoolTaskRunner` (the default) the timeout
+  cannot interrupt blocking operations. Cited in:
+  `agent-workflow-orchestration` (references/durable-execution.md,
+  references/engines.md). Status: **verified** — the three pages read on
+  13 December 2026.
+- **DBOS documentation: workflow and step tutorials, architecture,
+  contexts reference** — Links:
   https://docs.dbos.dev/python/tutorials/workflow-tutorial,
-  https://docs.dbos.dev/architecture. Deterministic workflows with
-  non-deterministic work in steps, a workflow id acting as an
-  idempotency key, workflow timeouts that cancel children, checkpoints in
-  Postgres with no separate orchestration server. Cited in:
-  `agent-workflow-orchestration` (SKILL.md,
-  references/durable-execution.md, references/engines.md). Status:
-  **verified** for those points — both pages read on 13 December 2026;
-  step retry settings, queue concurrency and `recv` with its timeout
-  come from search results quoting the step tutorial, the queue
-  reference and the contexts reference, which were not opened.
-- **Restate documentation: sagas and error handling** — Links:
+  https://docs.dbos.dev/python/tutorials/step-tutorial,
+  https://docs.dbos.dev/architecture,
+  https://docs.dbos.dev/python/reference/contexts. Deterministic
+  workflows with non-deterministic work in steps, a workflow id acting
+  as an idempotency key, workflow timeouts that cancel children,
+  checkpoints in Postgres with no separate orchestration server, step
+  retries off by default (`retries_allowed`, `interval_seconds`,
+  `max_attempts`, `backoff_rate`), queues with `global_concurrency` and
+  `worker_concurrency`, and `DBOS.recv` returning `None` when its
+  `timeout_seconds` passes. Cited in: `agent-workflow-orchestration`
+  (SKILL.md, references/durable-execution.md, references/engines.md).
+  Status: **verified** — the four pages read on 13 December 2026.
+- **Restate documentation: sagas, error handling, services** — Links:
   https://docs.restate.dev/guides/sagas,
-  https://docs.restate.dev/guides/error-handling. Compensations run in
+  https://docs.restate.dev/guides/error-handling,
+  https://docs.restate.dev/foundations/services. Compensations run in
   reverse order after a `TerminalError` and made idempotent, retries with
-  exponential backoff, `maxRetryAttempts`, pausing or killing an
-  exhausted invocation, `.orTimeout` on awakeables. Cited in:
+  exponential backoff, `maxRetryAttempts` and `maxRetryDuration` on a
+  `run` block, pausing or killing an exhausted invocation, `.orTimeout`
+  on awakeables, and Virtual Objects with keyed state where at most one
+  handler with write access runs per object key. Cited in:
   `agent-workflow-orchestration` (SKILL.md,
   references/durable-execution.md, references/engines.md). Status:
-  **verified** for those points — both pages read on 13 December 2026;
-  Virtual Objects (one exclusive handler per key) come from search
-  results quoting the state and services docs, which were not opened.
+  **verified** — the three pages read on 13 December 2026.
 - **Unicode Standard Annex #9: Unicode Bidirectional Algorithm** —
   Unicode 18.0.0, revision 52, 2026-09-01. Link:
   https://www.unicode.org/reports/tr9/. The source for the isolate,
@@ -1703,11 +1745,16 @@ material without naming its author.
   (paragraph direction from the first strong character, skipping
   isolates), W2, W4, W5 and W7 (digits after Arabic and Latin letters,
   one separator between two numbers, terminators beside digits), N1 and
-  N2 (neutrals), X8 (a paragraph end closes every control), and the
-  encouragement to use isolates instead of embeddings in new documents.
+  N2 (neutrals), X8 (a paragraph end closes every control), N0 and BD16
+  (bracket pairs: inside a pair EN and AN are treated as R; a 63-entry
+  bracket stack), X6 (an override makes the characters inside it R or L),
+  X10 (sos and eos from the higher of the two levels at a run's edge),
+  and the encouragement to use isolates instead of embeddings in new
+  documents.
   Cited in: `voice-interfaces` (references/bidi-display.md,
   scripts/voice_text.py). Status:
-  **verified** — read on 13 December 2026; the bidi classes of single
+  **verified** — read on 13 December 2026 (N0, BD16, X6 and X10 on
+  14 December 2026); the bidi classes of single
   characters (slash, no-break space, Arabic punctuation and digits) were
   read from Python's `unicodedata` rather than from the annex.
 - **W3C Internationalization: Inline markup and bidirectional text in
@@ -1796,6 +1843,13 @@ material without naming its author.
   (Table 4) and G.722 audio being sampled at 16,000 Hz (section 4.5.2).
   Cited in: `voice-interfaces` (references/asr-and-normalisation.md). Status:
   **verified** — read on 13 December 2026.
+- **RFC 7874: WebRTC Audio Codec and Processing Requirements** — May
+  2016. Link: https://www.rfc-editor.org/rfc/rfc7874.html. The source for
+  WebRTC endpoints being required to implement Opus and G.711 (PCMA and
+  PCMU), with Opus recommended to be offered first by endpoints that
+  handle audio above 8 kHz (section 3). Cited in: `voice-interfaces`
+  (references/asr-and-normalisation.md). Status: **verified** — section 3
+  read on 14 December 2026.
 - **Twilio Media Streams: WebSocket messages** — Link:
   https://www.twilio.com/docs/voice/media-streams/websocket-messages.
   The source for the media format of a stream: encoding always
@@ -1822,6 +1876,17 @@ material without naming its author.
   references/dialogue-and-telephony.md,
   references/accessibility-and-privacy.md). Status: **verified** — the
   ruling's first pages read on 13 December 2026.
+- **47 CFR 64.1200, Delivery restrictions** — US Code of Federal
+  Regulations, title 47. Link:
+  https://www.law.cornell.edu/cfr/text/47/64.1200. The source for
+  paragraphs (a)(2) and (a)(3): a call that includes an advertisement or
+  constitutes telemarketing with an artificial or prerecorded voice
+  needs the called party's prior express written consent, to a wireless
+  number (a)(2) or a residential line (a)(3), with the exemptions (a)(3)
+  lists. Cited in: `voice-interfaces` (SKILL.md,
+  references/dialogue-and-telephony.md). Status: **verified** — the two
+  paragraphs read on 14 December 2026 on Cornell's Legal Information
+  Institute copy, because the eCFR site refused the request.
 - **Reporters Committee for Freedom of the Press: California Reporter's
   Recording Guide** — Link:
   https://reporterscommittee.org/reporters-recording-guide/california/.
@@ -1851,11 +1916,14 @@ material without naming its author.
   C. Newman, July 2002 (updated by RFC 9557). Link:
   https://www.rfc-editor.org/rfc/rfc3339. The source for `full-date`, a
   `date-time` that needs `Z` or a numeric offset, `T` and `Z` that may be
-  lower case, a space that is outside the grammar, and a seconds value of
-  60 for a leap second (§5.6). Cited in: `structured-extraction`
-  (SKILL.md, references/schema-and-output.md, references/evaluation.md,
-  scripts/extraction-eval.py). Status: **verified** — §5.6 read on
-  13 December 2026.
+  lower case, a space that is outside the grammar, a seconds value of
+  60 for a leap second, a four-digit year from 0000, a numeric offset
+  with hour 00–23 and minute 00–59, and a fraction with no digit limit
+  (§5.6), and the leap-year rule (Appendix C). Cited in:
+  `structured-extraction` (SKILL.md, references/schema-and-output.md,
+  references/evaluation.md, scripts/extraction-eval.py). Status:
+  **verified** — §5.6 read on 13 December 2026, and §5.6 and Appendix C
+  again on 14 December 2026.
 - **Anthropic, Structured outputs** — Link:
   https://platform.claude.com/docs/en/build-with-claude/structured-outputs.
   The source for `output_config.format` with `type: "json_schema"`, the
@@ -1863,7 +1931,9 @@ material without naming its author.
   supported and unsupported JSON Schema features, the SDK helpers that
   strip unsupported constraints and validate client-side, the per-request
   limits (20 strict tools, 24 optional parameters, 16 parameters with
-  union types), the "Schema is too complex for compilation" error and
+  union types, type arrays such as `["string", "null"]` counted as union
+  types), a 400 for an unsupported schema feature, the "Schema is too
+  complex for compilation" error and
   the 180-second compilation timeout, the 24-hour grammar cache,
   required properties first in the output, refusal and `max_tokens`
   outputs that may not match the schema, enum casing that is not
@@ -1872,19 +1942,22 @@ material without naming its author.
   prefilling, and PHI kept out of schema definitions. Cited in:
   `structured-extraction` (SKILL.md, references/schema-and-output.md,
   references/provenance-and-review.md). Status: **verified** — the page
-  read on 13 December 2026.
+  read on 13 December 2026, and its limits sections again on
+  14 December 2026.
 - **Anthropic, Define tools (Forcing tool use) and Citations** — Links:
   https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
   and https://platform.claude.com/docs/en/build-with-claude/citations.
   The source for `tool_choice` `any` and `tool` returning a 400 on Claude
   Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1,
-  with strict tools or structured outputs named instead; and for
+  and failing with manual extended thinking on any model, with strict
+  tools or structured outputs named instead; and for
   structured data with citations as one `field: value` line per field,
   prompts that ask for only JSON returning few or no citations, and
   `cited_text` not counting toward output tokens. Cited in:
   `structured-extraction` (SKILL.md, references/schema-and-output.md,
   references/provenance-and-review.md). Status: **verified** — both pages
-  read on 13 December 2026. That current Claude 5.x models reject an
+  read on 13 December 2026, and the Forcing tool use table of Define tools
+  again on 14 December 2026. That current Claude 5.x models reject an
   assistant prefill with a 400 is taken from Anthropic's claude-api
   reference skill (model notes cached 3 November 2026); the migration
   guide that states it was not opened.

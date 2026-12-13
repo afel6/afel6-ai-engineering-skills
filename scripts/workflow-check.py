@@ -14,7 +14,7 @@ Checks:
     WFO-01  Structure: every step is an object with a unique id and a known
             kind; "terminal" and "side_effect" are true or false; every edge
             is an object whose "from" and "to" name steps; "start" names a
-            step.
+            step; no step key is a field spelled another way ("sideEffect").
     WFO-02  Graph shape: with the edges marked "loop" left out, the graph
             (the on_invalid and on_timeout routes included) has no cycle;
             a loop edge leaves a loop step; a terminal step has no outgoing
@@ -25,12 +25,14 @@ Checks:
     WFO-04  Timeouts: every step has a finite timeout_s above zero.
     WFO-05  Side effects: a step with side_effect true states its retry
             policy; one with more than one attempt has an idempotency_key;
-            no key is built from the attempt, the clock or a random value. A
-            key with no placeholder at all is a warning.
+            no key placeholder is named like an attempt counter, a clock
+            read or a random value (a name heuristic). A key with no
+            placeholder, or the same as another step's key, is a warning.
     WFO-06  Retry policy: max_attempts is a whole number of at least 1 (the
             first attempt included). More than one attempt needs initial_s
             above zero, a backoff of "exponential" or "fixed", a max_s not
-            below initial_s, and a known jitter; no jitter is a warning.
+            below initial_s, and a known jitter; no jitter is a warning, and
+            so is an llm or fan_out step with no retry policy.
     WFO-07  Compensation: it names another step, and that step has an
             idempotency_key and more than one attempt.
     WFO-08  Human steps: on_timeout names another step.
@@ -77,12 +79,18 @@ EXIT_OK, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
 KINDS = ("llm", "tool", "human", "fan_out", "loop")
 BACKOFFS = ("exponential", "fixed")
 JITTERS = ("full", "equal", "decorrelated", "none")
-# A placeholder made only of these names is new on every call.
-VOLATILE_NAMES = frozenset({"now", "utcnow", "today", "time", "timestamp", "date", "datetime",
-                            "random", "rand", "uuid", "uuid1", "uuid4", "nonce"})
-# A placeholder that holds one of these names changes on every attempt.
-ATTEMPT_NAMES = frozenset({"attempt", "attempts", "attempt_number", "retry", "retries", "retry_count"})
+# A placeholder that holds one of these names reads the clock or a random source on every call.
+CALL_NAMES = frozenset({"now", "utcnow", "uuid1", "uuid4", "uuid7", "randomuuid", "random", "randint",
+                        "randrange", "token_hex", "token_urlsafe", "nonce", "ulid"})
+# A placeholder made only of these names (and the ones above) is new on every call.
+VOLATILE_NAMES = CALL_NAMES | {"today", "time", "timestamp", "date", "datetime", "rand", "uuid"}
+# A placeholder with one of these words, alone or inside a snake_case or camelCase name, changes per attempt.
+ATTEMPT_WORDS = frozenset({"attempt", "attempts", "retry", "retries"})
 PLACEHOLDER_RE = re.compile(r"\$?\{([^{}]*)\}")
+WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+STEP_FIELDS = ("id", "kind", "timeout_s", "terminal", "side_effect", "retry", "idempotency_key", "compensation",
+               "output_schema", "on_invalid", "on_timeout", "max_concurrency", "max_iterations", "stop_when")
+GUARDED_KINDS = ("llm", "fan_out")  # paid or multiplied calls whose engine retry default may be unbounded
 CHECK_RANGE = "WFO-01..WFO-12"
 EVIDENCE_LIMIT = 120
 MISSING = object()
@@ -100,6 +108,11 @@ class _Parser(argparse.ArgumentParser):
         raise SpecError(f"usage: {message}")
 
 
+def printable(text: str) -> str:
+    """Text with invisible and direction characters escaped as \\uXXXX."""
+    return "".join(c if c.isprintable() else "\\u%04x" % ord(c) for c in text)
+
+
 def show(value: Any) -> str:
     """A value as JSON text, with invisible and direction characters escaped."""
     if value is MISSING:
@@ -108,7 +121,7 @@ def show(value: Any) -> str:
         text = json.dumps(value, ensure_ascii=False, default=str)
     except ValueError:
         text = type(value).__name__
-    text = "".join(c if c.isprintable() else "\\u%04x" % ord(c) for c in text)
+    text = printable(text)
     return text if len(text) <= EVIDENCE_LIMIT else text[:EVIDENCE_LIMIT] + "..."
 
 
@@ -117,6 +130,9 @@ def is_text(value: Any) -> bool:
 
 
 def is_positive_int(value: Any) -> bool:
+    """A whole number of at least 1; 4.0 counts, since JSON does not tell it from 4."""
+    if isinstance(value, float):
+        return value.is_integer() and value >= 1
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
@@ -154,6 +170,22 @@ def _label(index: int, step: Any) -> str:
     return "steps[%d]" % index
 
 
+def _fold(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+FOLDED_FIELDS = {_fold(field): field for field in STEP_FIELDS}
+
+
+def _misspelled(label: str, step: dict[str, Any], add: Add) -> None:
+    """A key that differs from a step field only in case, "_", "-" or spaces would skip that field's check."""
+    for name in step:
+        field = FOLDED_FIELDS.get(_fold(name))
+        if field is not None and name != field:
+            add("WFO-01", f"{label}: {show(name)} is not a field the checker reads", f"{show(name)}: " + show(step[name]),
+                f"Rename it to {field}; spelled another way, its check does not run.")
+
+
 def _structure(spec: dict[str, Any], add: Add) -> tuple[list[tuple[str, dict[str, Any]]], Graph]:
     graph, steps = Graph(), []
     for index, step in enumerate(spec["steps"]):
@@ -176,6 +208,7 @@ def _structure(spec: dict[str, Any], add: Add) -> tuple[list[tuple[str, dict[str
             if flag in step and not isinstance(step[flag], bool):
                 add("WFO-01", f"{label}: {flag} is not true or false", f"{flag}: " + show(step[flag]),
                     f"Write {flag} as the JSON literal true or false.")
+        _misspelled(label, step, add)
     if not graph.names(spec.get("start", MISSING)):
         add("WFO-01", "start does not name a step", "start: " + show(spec.get("start", MISSING)),
             "Set start to the id of the first step.")
@@ -305,27 +338,42 @@ def _timeouts(steps: list[tuple[str, dict[str, Any]]], add: Add) -> None:
 
 
 def _volatile(key: str) -> str | None:
+    """The first placeholder named like an attempt counter, a clock read or a random value."""
     for expr in PLACEHOLDER_RE.findall(key):
-        words = [w for w in re.split(r"[^a-z0-9_]+", expr.lower()) if w]
-        if words and (any(w in ATTEMPT_NAMES for w in words) or all(w in VOLATILE_NAMES for w in words)):
+        names = [n for n in re.split(r"[^A-Za-z0-9_]+", expr) if n]
+        lowered = {n.lower() for n in names}
+        words = {w.lower() for n in names for w in WORD_RE.findall(n)}
+        if words & ATTEMPT_WORDS or lowered & CALL_NAMES or (lowered and lowered <= VOLATILE_NAMES):
             return expr
     return None
 
 
+def _key_rule(label: str, key: Any, seen: dict[str, str], add: Add) -> None:
+    if key is not MISSING and not is_text(key):
+        add("WFO-05", f"{label}: idempotency_key is not a non-empty string", "idempotency_key: " + show(key),
+            "Write the key as a template such as {run_id}:<step id>.")
+    elif is_text(key) and _volatile(key) is not None:
+        add("WFO-05", f"{label}: the idempotency key changes on every attempt or call",
+            "placeholder: " + show(_volatile(key)),
+            "Build the key from values fixed once for the run, such as the run id or the order id.")
+    elif is_text(key) and not PLACEHOLDER_RE.search(key):
+        add("WFO-05", f"{label}: the idempotency key is the same for every run", "idempotency_key: " + show(key),
+            "Add a placeholder for the run or the business id, unless the engine scopes keys per run.",
+            severity="WARN")
+    elif is_text(key) and key in seen:
+        add("WFO-05", f"{label}: the idempotency key is the same as the key of {seen[key]}",
+            "idempotency_key: " + show(key),
+            "Add the step id to the key, so a call to the same target is not taken for the other step's call.",
+            severity="WARN")
+    if is_text(key):
+        seen.setdefault(key, label)
+
+
 def _side_effects(steps: list[tuple[str, dict[str, Any]]], add: Add) -> None:
+    seen: dict[str, str] = {}
     for label, step in steps:
         key = step.get("idempotency_key", MISSING)
-        if key is not MISSING and not is_text(key):
-            add("WFO-05", f"{label}: idempotency_key is not a non-empty string", "idempotency_key: " + show(key),
-                "Write the key as a template such as {run_id}:<step id>.")
-        elif is_text(key) and _volatile(key) is not None:
-            add("WFO-05", f"{label}: the idempotency key changes on every attempt or call",
-                "placeholder: " + show(_volatile(key)),
-                "Build the key from values fixed once for the run, such as the run id or the order id.")
-        elif is_text(key) and not PLACEHOLDER_RE.search(key):
-            add("WFO-05", f"{label}: the idempotency key is the same for every run", "idempotency_key: " + show(key),
-                "Add a placeholder for the run or the business id, unless the engine scopes keys per run.",
-                severity="WARN")
+        _key_rule(label, key, seen, add)
         if step.get("side_effect") is not True:
             continue
         retry = step.get("retry", MISSING)
@@ -343,6 +391,10 @@ def _side_effects(steps: list[tuple[str, dict[str, Any]]], add: Add) -> None:
 def _retry_policies(steps: list[tuple[str, dict[str, Any]]], add: Add) -> None:
     for label, step in steps:
         if "retry" not in step:
+            if step.get("kind") in GUARDED_KINDS:
+                add("WFO-06", f"{label} states no retry policy", "retry: missing",
+                    'State it, since engine defaults differ (Temporal retries an activity without limit); '
+                    '{"max_attempts": 1} means it is never retried.', severity="WARN")
             continue
         retry = step["retry"]
         if not isinstance(retry, dict):
@@ -500,8 +552,8 @@ def _self_test_spec() -> dict[str, Any]:
         "start": "plan", "dead_letter": "runs-dead-letter",
         "steps": [
             {"id": "plan", "kind": "llm", "timeout_s": 30, "retry": dict(retry), "output_schema": {"type": "object"}},
-            {"id": "work", "kind": "fan_out", "timeout_s": 300, "max_concurrency": 4},
-            {"id": "draft", "kind": "llm", "timeout_s": 60, "on_invalid": "approve"},
+            {"id": "work", "kind": "fan_out", "timeout_s": 300, "max_concurrency": 4, "retry": dict(retry)},
+            {"id": "draft", "kind": "llm", "timeout_s": 60, "on_invalid": "approve", "retry": {"max_attempts": 1}},
             {"id": "polish", "kind": "loop", "timeout_s": 600, "max_iterations": 3, "stop_when": "score >= 0.8"},
             {"id": "approve", "kind": "human", "timeout_s": 3600, "on_timeout": "escalate"},
             {"id": "charge", "kind": "tool", "timeout_s": 30, "side_effect": True, "retry": dict(retry),
@@ -562,23 +614,23 @@ def run_self_test() -> int:
     return EXIT_OK
 
 
-def _report(path: Path, spec: dict[str, Any], findings: list[Finding], args: argparse.Namespace) -> int:
+def _report(label: str, spec: dict[str, Any], findings: list[Finding], args: argparse.Namespace) -> int:
     failed = [f for f in findings if f["severity"] == "FAIL" or args.strict]
     warnings = sum(1 for f in findings if f["severity"] == "WARN")
     edges = spec.get("edges", [])
     edge_count = len(edges) if isinstance(edges, list) else 0
     if args.json:
-        print(json.dumps({"spec": path.as_posix(), "steps": len(spec["steps"]), "edges": edge_count,
+        print(json.dumps({"spec": label, "steps": len(spec["steps"]), "edges": edge_count,
                           "failed": len(failed), "warnings": warnings, "findings": findings},
                          indent=2, ensure_ascii=False))
         return EXIT_FAIL if failed else EXIT_OK
     for f in findings:
         print("%s  %s  %s  %s [%s]" % (f["severity"], f["id"], f["file"], f["message"], f["evidence"]))
     if failed:
-        print("workflow-check FAILED - %s (%d failing, %d warnings)" % (path.as_posix(), len(failed), warnings))
+        print("workflow-check FAILED - %s (%d failing, %d warnings)" % (label, len(failed), warnings))
         return EXIT_FAIL
     print("workflow-check OK - %s (%s: no failing check; %d steps, %d edges, %d warnings)"
-          % (path.as_posix(), CHECK_RANGE, len(spec["steps"]), edge_count, warnings))
+          % (label, CHECK_RANGE, len(spec["steps"]), edge_count, warnings))
     return EXIT_OK
 
 
@@ -602,10 +654,11 @@ def main(argv: list[str] | None = None) -> int:
         if not args.spec:
             raise SpecError("give a spec path, or --self-test")
         path = Path(args.spec)
+        label = printable(path.as_posix())
         spec = load_spec(path)
-        return _report(path, spec, check_spec(spec, path.as_posix()), args)
+        return _report(label, spec, check_spec(spec, label), args)
     except SpecError as exc:
-        sys.stderr.write("error: %s\n" % " ".join(str(exc).split()))
+        sys.stderr.write("error: %s\n" % printable(" ".join(str(exc).split())))
         return EXIT_ERROR
     except SystemExit as exc:  # --help
         return EXIT_OK if exc.code in (0, None) else EXIT_ERROR
@@ -615,6 +668,6 @@ if __name__ == "__main__":
     try:
         CODE = main()
     except Exception as exc:  # fail closed: one clean line, never a traceback
-        sys.stderr.write("error: internal error: %s: %s\n" % (type(exc).__name__, " ".join(str(exc).split())))
+        sys.stderr.write("error: internal error: %s: %s\n" % (type(exc).__name__, printable(" ".join(str(exc).split()))))
         CODE = EXIT_ERROR
     raise SystemExit(CODE)

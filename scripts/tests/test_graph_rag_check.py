@@ -123,6 +123,15 @@ def find(export, section, record_id):
     return next(r for r in export[section] if r["id"] == record_id)
 
 
+def jsonl_rows(export):
+    """The export as JSON Lines rows: a meta line, then one row per record."""
+    rows = [{"kind": "meta", "graph_version": export["graph_version"]}]
+    for section, kind in (("chunks", "chunk"), ("entities", "entity"), ("relations", "relation"),
+                          ("communities", "community"), ("summaries", "summary")):
+        rows += [dict(r, kind=kind) for r in export[section]]
+    return rows
+
+
 class GoodExportTest(unittest.TestCase):
     def test_clean_export_and_eval_pass_with_no_finding(self):
         code, report, _, err = run(good_export(), good_eval())
@@ -132,12 +141,7 @@ class GoodExportTest(unittest.TestCase):
         self.assertEqual(report["not_checked"], [])
 
     def test_jsonl_export_with_meta_line_passes(self):
-        export = good_export()
-        rows = [{"kind": "meta", "graph_version": export["graph_version"]}]
-        for section, kind in (("chunks", "chunk"), ("entities", "entity"), ("relations", "relation"),
-                              ("communities", "community"), ("summaries", "summary")):
-            rows += [dict(r, kind=kind) for r in export[section]]
-        code, report, _, err = run(rows, export_name="export.jsonl")
+        code, report, _, err = run(jsonl_rows(good_export()), export_name="export.jsonl")
         self.assertEqual(code, 0, err)
         self.assertEqual(report["failed"], 0)
 
@@ -194,6 +198,19 @@ class Grg01StructureTest(unittest.TestCase):
         self.assertEqual(code, 1)
         lines = {f["line"] for f in report["findings"] if f["id"] == "GRG-01"}
         self.assertIn(3, lines)
+
+    def test_jsonl_second_meta_line_fails_with_its_line_number(self):
+        rows = jsonl_rows(good_export()) + [{"kind": "meta", "graph_version": 2}]
+        code, report, _, _ = run(rows, export_name="export.jsonl")
+        self.assertEqual(code, 1)
+        self.assertIn(len(rows), {f["line"] for f in report["findings"] if f["id"] == "GRG-01"})
+
+    def test_jsonl_meta_line_with_a_text_graph_version_fails(self):
+        rows = jsonl_rows(good_export())
+        rows[0]["graph_version"] = "two"
+        code, report, _, _ = run(rows, export_name="export.jsonl")
+        self.assertEqual(code, 1)
+        self.assertIn(1, {f["line"] for f in report["findings"] if f["id"] == "GRG-01"})
 
 
 class Grg02ProvenanceTest(unittest.TestCase):
@@ -254,9 +271,40 @@ class Grg04DuplicateTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("GRG-04", ids(report, "WARN"))
 
+    def test_indic_and_thai_names_that_differ_in_vowel_signs_are_not_duplicates(self):
+        def change(e):
+            find(e, "entities", "e2")["name"] = "जैन"
+            e["entities"] += [{"id": f"e{n}", "name": name, "type": "person", "source_chunks": ["c2"]}
+                              for n, name in ((7, "जून"), (8, "जान"),
+                                              (9, "กิน"), (10, "กุน"))]
+        code, report, _, err = run(mutated(change))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("GRG-04", ids(report, "WARN"), messages(report, "GRG-04"))
+
+    def test_indic_name_and_its_punctuated_variant_are_duplicates(self):
+        def change(e):
+            find(e, "entities", "e2")["name"] = "जैन"
+            e["entities"].append({"id": "e9", "name": "जैन.", "type": "person", "source_chunks": ["c2"]})
+        code, report, _, _ = run(mutated(change))
+        self.assertIn("GRG-04", ids(report, "WARN"))
+
+    def mutually_distinct(self, count):
+        """count entities with one name, each marking every other as distinct_from."""
+        names = [f"d{i}" for i in range(count)]
+        return mutated(lambda e: e["entities"].extend(
+            {"id": i, "name": "Initech", "type": "organization", "source_chunks": ["c1"],
+             "distinct_from": [j for j in names if j != i]} for i in names))
+
+    def test_group_of_more_than_fifty_is_reported_whole_without_the_pair_test(self):
+        code, report, _, _ = run(self.mutually_distinct(51))
+        self.assertIn("GRG-04", ids(report, "WARN"))
+        code, report, _, _ = run(self.mutually_distinct(50))
+        self.assertNotIn("GRG-04", ids(report, "WARN"))
+
     def test_pair_marked_distinct_on_one_side_is_not_a_duplicate(self):
         export = self.add_entity("acme corp")
         find(export, "entities", "e9")["distinct_from"] = ["e1"]
+        find(export, "communities", "k0")["members"].append("e9")
         code, report, _, _ = run(export, args=("--strict",))
         self.assertEqual(code, 0, json.dumps(report))
 
@@ -296,6 +344,22 @@ class Grg05MembershipTest(unittest.TestCase):
             e["communities"].append({"id": "k3", "level": 1, "parent": "k0", "members": []})
         code, report, _, _ = run(mutated(change))
         self.assertIn("GRG-05", ids(report))
+
+    def test_member_listed_twice_in_one_community_fails(self):
+        code, report, _, _ = run(mutated(lambda e: find(e, "communities", "k1")["members"].append("e1")))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-05", ids(report))
+        self.assertIn("e1", messages(report, "GRG-05"))
+
+    def test_entity_in_no_level_zero_community_is_a_warning(self):
+        def change(e):
+            e["entities"].append({"id": "e9", "name": "Initech", "type": "organization", "source_chunks": ["c1"]})
+        code, report, _, _ = run(mutated(change))
+        self.assertEqual(code, 0)
+        self.assertIn("GRG-05", ids(report, "WARN"))
+        self.assertIn("e9", messages(report, "GRG-05"))
+        code, _, _, _ = run(mutated(change), args=("--strict",))
+        self.assertEqual(code, 1)
 
 
 class Grg06HierarchyTest(unittest.TestCase):
@@ -346,6 +410,11 @@ class Grg07SummaryTest(unittest.TestCase):
         code, report, _, _ = run(mutated(lambda e: find(e, "summaries", "s0").update(source_chunks=[])))
         self.assertIn("GRG-07", ids(report))
 
+    def test_summary_naming_no_entity_fails(self):
+        code, report, _, _ = run(mutated(lambda e: find(e, "summaries", "s1").update(entities=[])))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-07", ids(report))
+
     def test_summary_citing_a_deleted_chunk_fails(self):
         def change(e):
             find(e, "chunks", "c2").update(deleted=True)
@@ -381,6 +450,12 @@ class Grg08StalenessTest(unittest.TestCase):
     def test_summary_from_a_later_version_than_the_graph_fails(self):
         code, report, _, _ = run(mutated(lambda e: find(e, "summaries", "s0").update(built_at=3)))
         self.assertIn("GRG-08", ids(report))
+
+    def test_chunk_updated_after_the_graph_version_fails(self):
+        code, report, _, _ = run(mutated(lambda e: find(e, "chunks", "c1").update(updated_at=3)))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-08", ids(report))
+        self.assertIn("c1", messages(report, "GRG-08"))
 
     def test_export_without_versions_names_the_check_as_not_run(self):
         def strip(e):
@@ -476,6 +551,16 @@ class Grg11BaselineTest(unittest.TestCase):
     def test_question_missing_one_system_answer_fails(self):
         rows = good_eval()
         rows[1]["answers"].pop("vector-rag")
+        code, report, _, _ = run(good_export(), rows)
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-11", ids(report))
+        self.assertIn("q2", messages(report, "GRG-11"))
+
+    def test_one_system_that_skips_a_question_fails(self):
+        rows = good_eval()
+        for row in rows:
+            row["answers"].pop("vector-rag")
+        rows[1].pop("answers")
         code, report, _, _ = run(good_export(), rows)
         self.assertEqual(code, 1)
         self.assertIn("GRG-11", ids(report))

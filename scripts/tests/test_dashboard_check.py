@@ -294,6 +294,21 @@ class Dsh05LatencyPercentiles(CheckCase):
     def test_count_metric_needs_no_percentile(self):
         self.assertNoFinding(self.latency(unit="count", mtype="simple"), "DSH-05")
 
+    def test_distribution_chart_needs_no_aggregation(self):
+        for chart in ("heatmap", "histogram", "box", "boxplot", "latency_heatmap"):
+            with self.subTest(chart=chart):
+                spec = self.latency()
+                panel(spec, 1).update(chart=chart, question="distribution")
+                self.assertNoFinding(spec, "DSH-05")
+
+    def test_distribution_chart_still_checks_a_named_aggregation(self):
+        spec = self.latency(panel_agg="mean")
+        panel(spec, 1).update(chart="heatmap", question="distribution")
+        self.assertFinding(spec, "DSH-05", "FAIL")
+        spec = self.latency()
+        panel(spec, 1).update(chart="line", question="distribution")
+        self.assertFinding(spec, "DSH-05", "FAIL")
+
 
 class Dsh06Freshness(CheckCase):
     def test_missing_or_hidden_freshness_fails(self):
@@ -349,6 +364,28 @@ class Dsh07Thresholds(CheckCase):
         panel(spec)["thresholds"] = [{"value": 0.9, "source": "SLO"}, {"value": 0.8}]
         self.assertFinding(spec, "DSH-07", "FAIL")
 
+    def test_thresholds_not_a_list_or_item_not_an_object_fails(self):
+        for group in ("x", [1]):
+            with self.subTest(thresholds=group):
+                spec = good_spec()
+                del panel(spec)["threshold"]
+                panel(spec)["thresholds"] = group
+                self.assertFinding(spec, "DSH-07", "FAIL")
+
+    def test_fraction_on_a_percent_metric_warns_only(self):
+        for unit, value in (("percent", 0.99), ("%", 0.5)):
+            with self.subTest(unit=unit, value=value):
+                spec = good_spec()
+                metric(spec)["unit"] = unit
+                panel(spec)["threshold"] = {"value": value, "source": "SLO 99 percent"}
+                self.assertWarnOnly(spec, "DSH-07")
+        for value in (0, 1):
+            with self.subTest(unit="percent", value=value):
+                spec = good_spec()
+                metric(spec)["unit"] = "percent"
+                panel(spec)["threshold"] = {"value": value, "source": "SLO"}
+                self.assertNoFinding(spec, "DSH-07")
+
 
 class Dsh08ChartAntiPatterns(CheckCase):
     def chart(self, **fields):
@@ -360,6 +397,12 @@ class Dsh08ChartAntiPatterns(CheckCase):
 
     def test_3d_charts_fail(self):
         for chart in ("3d_pie", "Bar3D", "3D column"):
+            with self.subTest(chart=chart):
+                self.assertFinding(self.chart(chart=chart, slices=3), "DSH-08", "FAIL")
+
+    def test_3d_beside_no_chart_word_warns_only(self):
+        self.assertWarnOnly(self.chart(chart="sparkline_last_3d"), "DSH-08")
+        for chart in ("pie3d", "3dcolumn", "column_3d"):
             with self.subTest(chart=chart):
                 self.assertFinding(self.chart(chart=chart, slices=3), "DSH-08", "FAIL")
 
@@ -453,6 +496,11 @@ class Dsh10Contrast(CheckCase):
         for colors in (["red"], ["#12345"], ["#gggggg"], "x"):
             with self.subTest(colors=colors):
                 self.assertFinding(self.palette(colors=colors), "DSH-10", "FAIL")
+
+    def test_bad_background_or_text_colour_fails(self):
+        for fields in ({"background": "red"}, {"text": "#12"}):
+            with self.subTest(fields=fields):
+                self.assertFinding(self.palette(**fields), "DSH-10", "FAIL")
 
 
 class Dsh11TenantFilter(CheckCase):
@@ -564,9 +612,11 @@ class Dsh14Refresh(CheckCase):
         self.assertNoFinding(self.refresh(refresh_seconds=30), "DSH-14")
 
     def test_non_positive_or_non_numeric_fails(self):
-        for value in (0, "60"):
-            with self.subTest(value=value):
-                self.assertFinding(self.refresh(refresh_seconds=value, data_update_seconds=3600), "DSH-14", "FAIL")
+        for key in ("refresh_seconds", "data_update_seconds"):
+            for value in (0, "60"):
+                with self.subTest(key=key, value=value):
+                    fields = {"refresh_seconds": 3600, "data_update_seconds": 3600, key: value}
+                    self.assertFinding(self.refresh(**fields), "DSH-14", "FAIL")
 
 
 if __name__ == "__main__":

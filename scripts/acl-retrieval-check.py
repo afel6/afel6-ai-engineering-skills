@@ -3,54 +3,34 @@
 
 Reads an index manifest (documents and chunks with tenant and ACL metadata,
 and the principals with their groups), an optional retrieval log and an
-optional adversarial-test results file, and checks them against rules
-PAR-01..PAR-09. The formats are in the skill's references/input-format.md.
+optional adversarial-test results file, and checks rules PAR-01..PAR-09.
+Every rule and input field is described in references/input-format.md.
 
-    PAR-01  Every document carries a tenant, an allow list and an ACL
-            version; every chunk carries those and a document that exists;
-            ids are unique across documents and chunks; a namespace holds
-            chunks of one tenant only.
-    PAR-02  No chunk is wider than its document: same tenant, no allow
-            entry the document lacks, every document deny entry kept.
-    PAR-03  A chunk's ACL version equals its document's, compared as written.
-    PAR-04  Every returned, cited, context and suggested id is readable by
-            the principal (tenant match, an allowed id or group, no denied
-            one; a chunk also needs its document). An id that is not in the
-            manifest, an unknown principal with results, and a query run in
-            another tenant than the principal's all fail.
-    PAR-05  A post-filter entry records k and trimmed; queries that returned
-            fewer than k are counted and reported (a warning, or a failure
-            when their share is above --max-shortfall-rate).
-    PAR-06  A cache scope names the tenant and the principal or permission
-            set; one cache key per layer is never used by two tenants or by
-            principals who may read different items.
-    PAR-07  With a stated window, every document carries both ACL times, the
-            manifest carries exported_at, and no ACL change took longer than
-            the window to reach the index.
-    PAR-08  Every log entry holds query_id, at, principal, tenant,
-            filter_mode (pre or post), returned and cited; no query_id
-            repeats; retrieved text in the log is a warning.
-    PAR-09  Each of the seven adversarial classes has a test and every test
-            passed; an unknown class is a warning.
+    PAR-01  ACL fields on every document and chunk, chunks of real documents,
+            unique ids, one tenant per namespace.
+    PAR-02  No chunk wider than its document.
+    PAR-03  Chunk and document ACL versions match, compared as written.
+    PAR-04  Every returned, cited, context and suggested id is readable by the
+            principal, and every cited id comes from the returned set.
+    PAR-05  Post-filter entries record k and trimmed; the k-shortfall is reported.
+    PAR-06  Cache scopes name the tenant, the reach and a version; no key is
+            shared across tenants or principals who may read different items.
+    PAR-07  No ACL change took longer than the stated window to reach the index.
+    PAR-08  Audit fields present, query ids unique, considered not below returned
+            plus trimmed; retrieved text anywhere in an entry is a warning.
+    PAR-09  A passing test for each of the seven adversarial classes.
 
 Not checked, needs a human: whether the manifest and the log match the live
 index, whether the identity provider's groups are right, leaks through a
 channel the log does not record, and how hard the adversarial tests attack.
 
-Usage:
-    python acl-retrieval-check.py <manifest.json> [--logs <log.json|log.jsonl>]
-        [--tests <results.json>] [--staleness-window <seconds>]
-        [--max-shortfall-rate <0..1>] [--json] [--strict]
-    python acl-retrieval-check.py --self-test
-
-Exit codes:
-    0  No failing check (warnings are printed; --strict makes them fail).
-    1  At least one check failed.
-    2  Bad usage, a file that is missing, unreadable, not UTF-8 or
-       malformed, or an internal error: one line on stderr, no traceback.
+Exit 0: no failing check (--strict also fails warnings). Exit 1: a check
+failed. Exit 2: bad usage, a file that is missing, unreadable, not UTF-8 or
+malformed, or an internal error, as one line on stderr with no traceback.
 
 Standard library only. Windows-safe: every file is read as UTF-8 (a
-byte-order mark is accepted) and console output is written as UTF-8.
+byte-order mark is accepted) and console output is written as UTF-8, with
+control and format characters (bidi overrides, line breaks) escaped.
 """
 
 from __future__ import annotations
@@ -60,23 +40,28 @@ import contextlib
 import copy
 import json
 import math
+import re
 import sys
+import unicodedata
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
-EXIT_OK = 0
-EXIT_FAIL = 1
-EXIT_ERROR = 2
+EXIT_OK, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
 ALL_CHECKS = ("PAR-01", "PAR-02", "PAR-03", "PAR-04", "PAR-05", "PAR-06", "PAR-07", "PAR-08", "PAR-09")
 REQUIRED_CLASSES = ("cross_tenant", "revoked_user", "removed_group", "document_moved",
                     "cache_poisoning", "prompt_injection", "citation_leak")
 ID_CHANNELS = ("returned", "cited", "context", "suggested")
 REQUIRED_LOG_FIELDS = ("query_id", "at", "principal", "tenant", "filter_mode", "returned", "cited")
 FILTER_MODES = ("pre", "post")
-TEXT_FIELDS = ("text", "snippet", "snippets", "content", "chunk_text", "passages", "answer")
+TEXT_FIELDS = ("text", "snippet", "snippets", "content", "chunk_text", "passages", "answer", "prompt", "context_text")
 REACH_SCOPES = ("principal", "permission_set")
+VERSION_SCOPES = ("acl_version", "index_version")
+NO_REACH = ("may read nothing",)
+FRACTION = re.compile(r"([0-9]{2}:[0-9]{2}:[0-9]{2})[.,]([0-9]+)")
+MICROSECOND_DIGITS = 6
+ESCAPED_CATEGORIES = ("Cc", "Cf", "Cs")
 DOC_REQUIRED = ("id", "tenant", "allow", "acl_version")
 CHUNK_REQUIRED = ("id", "document", "tenant", "allow", "acl_version")
 MAX_IDS_SHOWN = 5
@@ -99,9 +84,7 @@ class InputError(Exception):
     """Malformed or unreadable input: exit 2 with one line."""
 
 
-# --------------------------------------------------------------------------
-# Reading and validating input
-# --------------------------------------------------------------------------
+# --- Reading and validating input ---
 
 def _reject_constant(name: str) -> Any:
     raise InputError(f"{name} is not a number this script accepts")
@@ -114,11 +97,15 @@ def parse_json(text: str, where: str) -> Any:
         raise InputError(f"{where}: nested too deeply to read") from None
     except json.JSONDecodeError as exc:
         raise InputError(f"{where}: invalid JSON: {exc}") from None
+    except ValueError:  # an integer longer than Python's int-string limit
+        raise InputError(f"{where}: a number is too large to read") from None
 
 
 def read_text(path: Path, label: str) -> str:
-    if not path.is_file():
+    if not path.exists():
         raise InputError(f"{label} file not found: {path.as_posix()}")
+    if not path.is_file():
+        raise InputError(f"{label} is not a file: {path.as_posix()}")
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
@@ -156,6 +143,8 @@ def want_time(value: Any, where: str) -> datetime:
     if not isinstance(value, str):
         raise InputError(f"{where} must be an ISO 8601 time string")
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    # Python 3.10 reads only 3 or 6 fraction digits: pad or cut to microseconds first.
+    text = FRACTION.sub(lambda m: f"{m[1]}.{m[2][:MICROSECOND_DIGITS]:0<{MICROSECOND_DIGITS}}", text, count=1)
     try:
         stamp = datetime.fromisoformat(text)
     except ValueError:
@@ -177,10 +166,6 @@ def want_count(value: Any, where: str) -> int:
     if _is_int(value) and value >= 0:
         return value
     raise InputError(f"{where} must be a whole number, 0 or more")
-
-
-def want_trimmed(value: Any, where: str) -> int | list[str]:
-    return want_ids(value, where) if isinstance(value, list) else want_count(value, where)
 
 
 ITEM_READERS: dict[str, Callable[[Any, str], Any]] = {
@@ -237,16 +222,32 @@ def _want_text(value: Any, where: str) -> str:
     return value
 
 
-def read_cache(value: Any, where: str) -> dict[str, Any]:
-    readers = {"layer": _want_text, "key": want_id, "scope": want_ids}
-    return read_fields(value, where, readers)
-
-
+CACHE_READERS: dict[str, Callable[[Any, str], Any]] = {"layer": _want_text, "key": want_id, "scope": want_ids}
 LOG_READERS: dict[str, Callable[[Any, str], Any]] = {
     "query_id": want_id, "at": want_time, "principal": want_id, "tenant": want_id,
     "filter_mode": _want_text, "returned": want_ids, "cited": want_ids, "context": want_ids,
-    "suggested": want_ids, "k": want_count, "trimmed": want_trimmed, "cache": read_cache,
+    "suggested": want_ids, "k": want_count, "considered": want_count,
+    "trimmed": lambda value, where: want_ids(value, where) if isinstance(value, list) else want_count(value, where),
+    "cache": lambda value, where: read_fields(value, where, CACHE_READERS),
 }
+
+
+def text_paths(raw: dict[str, Any]) -> list[str]:
+    """Paths of the keys, at any depth, whose name says they hold retrieved text."""
+    found: list[str] = []
+    stack: list[tuple[str, Any]] = [("", raw)]
+    while stack:
+        path, value = stack.pop()
+        if isinstance(value, list):
+            stack.extend((f"{path}[{n}]", item) for n, item in enumerate(value))
+            continue
+        for key, item in value.items() if isinstance(value, dict) else ():
+            where = f"{path}.{key}" if path else key
+            if key in TEXT_FIELDS:
+                found.append(where)
+            else:
+                stack.append((where, item))
+    return sorted(found)
 
 
 def load_log_entries(rows: list[tuple[int, Any]]) -> list[tuple[int, dict[str, Any]]]:
@@ -256,7 +257,7 @@ def load_log_entries(rows: list[tuple[int, Any]]) -> list[tuple[int, dict[str, A
     for n, (line, raw) in enumerate(rows):
         where = f"log line {line}" if line else f"log entry [{n}]"
         entry = read_fields(raw, where, LOG_READERS)
-        entry["text_fields"] = sorted(key for key in TEXT_FIELDS if key in raw)
+        entry["text_fields"] = text_paths(raw)
         out.append((line, entry))
     return out
 
@@ -285,9 +286,7 @@ def load_tests(data: Any) -> list[dict[str, Any]]:
     return out
 
 
-# --------------------------------------------------------------------------
-# Checks
-# --------------------------------------------------------------------------
+# --- Checks ---
 
 def finding(check: str, severity: str, where: tuple[str, int], message: str, evidence: str) -> dict[str, Any]:
     return {"id": check, "severity": severity, "file": where[0], "line": where[1],
@@ -396,10 +395,21 @@ class Access:
         return readable(self.docs.get(item_id), tenant, reach)
 
     def fingerprint(self, pid: str | None) -> tuple[Any, ...]:
+        """The tenant and the ACL ids a principal holds; one value for all who may read nothing."""
         principal = self.principals.get(pid or "")
-        if principal is None:
-            return ("unknown principal", pid)
-        return (principal["tenant"], frozenset([pid, *principal["groups"]]) & self.acl_ids)
+        reach = frozenset([pid, *principal["groups"]]) & self.acl_ids if principal else frozenset()
+        return (principal["tenant"], reach) if reach else NO_REACH
+
+    def document_of(self, item_id: str) -> str | None:
+        return self.chunks.get(item_id, {}).get("document")
+
+
+def cited_outside(access: Access, entry: dict[str, Any]) -> list[str]:
+    """Cited ids that are not returned, the document of a returned chunk or a chunk of a returned document."""
+    returned = set(entry.get("returned", []))
+    returned_docs = {access.document_of(i) for i in returned}
+    return [i for i in entry.get("cited", [])
+            if i not in returned and i not in returned_docs and access.document_of(i) not in returned]
 
 
 def check_leaks(access: Access, logs: list[tuple[int, dict[str, Any]]], file: str) -> list[dict[str, Any]]:
@@ -426,6 +436,10 @@ def check_leaks(access: Access, logs: list[tuple[int, dict[str, Any]]], file: st
                           else "the principal may not read them")
                 out.append(finding("PAR-04", "FAIL", (file, line), f"{who}: {channel} leaks {show_ids(denied)}; "
                                    f"{reason}", ", ".join(denied)))
+        outside = cited_outside(access, entry)
+        if outside:
+            out.append(finding("PAR-04", "FAIL", (file, line), f"{who}: cited holds ids that are not in the "
+                               f"returned set: {show_ids(outside)}", ", ".join(outside)))
     return out
 
 
@@ -461,6 +475,10 @@ def check_cache(access: Access, logs: list[tuple[int, dict[str, Any]]], file: st
         if "tenant" not in scope or not set(scope) & set(REACH_SCOPES):
             out.append(finding("PAR-06", "FAIL", (file, line), f"{entry.get('query_id', '?')}: cache scope "
                                f"{scope} needs tenant and principal or permission_set", ", ".join(scope)))
+        if not set(scope) & set(VERSION_SCOPES):
+            out.append(finding("PAR-06", "WARN", (file, line), f"{entry.get('query_id', '?')}: cache scope "
+                               f"{scope} names no acl_version or index_version, so an entry can outlive a "
+                               "revocation", ", ".join(scope)))
         if "key" in cache:
             users.setdefault((cache.get("layer", ""), cache["key"]), []).append((line, entry))
     for (layer, key), group in sorted(users.items()):
@@ -516,9 +534,14 @@ def check_audit(logs: list[tuple[int, dict[str, Any]]], file: str) -> list[dict[
             if entry["query_id"] in seen:
                 out.append(finding("PAR-08", "FAIL", (file, line), f"query_id {name} repeats", name))
             seen.add(entry["query_id"])
+        trimmed = entry.get("trimmed", 0)
+        used = len(entry.get("returned", [])) + (trimmed if isinstance(trimmed, int) else len(trimmed))
+        if entry.get("considered", used) < used:
+            out.append(finding("PAR-08", "FAIL", (file, line), f"{name}: considered {entry['considered']} is "
+                               f"below the {used} ids returned and trimmed", str(entry["considered"])))
         if entry["text_fields"]:
             out.append(finding("PAR-08", "WARN", (file, line), f"{name} holds retrieved text in "
-                               f"{', '.join(entry['text_fields'])}; log ids, not text",
+                               f"{show_ids(entry['text_fields'])}; log ids, not text",
                                ", ".join(entry["text_fields"])))
     return out
 
@@ -563,9 +586,7 @@ def evaluate(m: dict[str, Any], logs: list[tuple[int, dict[str, Any]]] | None,
     return {"findings": findings, "not_run": sorted(not_run), "post_filter": stats}
 
 
-# --------------------------------------------------------------------------
-# Self-test
-# --------------------------------------------------------------------------
+# --- Self-test ---
 
 def _fixture() -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     doc = {"tenant": "t-a", "acl_version": 1, "acl_changed_at": "2026-01-01T10:00:00Z",
@@ -582,34 +603,29 @@ def _fixture() -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any
     }
     base = {"at": "2026-01-01T10:30:00Z", "filter_mode": "pre", "cited": []}
     logs = [dict(base, query_id="q-1", principal="u-1", tenant="t-a", returned=["d-x#0"],
-                 cache={"layer": "semantic", "key": "c-1", "scope": ["tenant", "permission_set"]}),
+                 cache={"layer": "semantic", "key": "c-1", "scope": ["tenant", "permission_set", "acl_version"]}),
             dict(base, query_id="q-2", principal="u-2", tenant="t-a", returned=["d-y#0"], filter_mode="post",
-                 k=1, trimmed=0),
+                 k=1, trimmed=0, considered=1),
             dict(base, query_id="q-3", principal="u-3", tenant="t-b", returned=["d-z#0"], cited=["d-z"])]
     tests = [{"class": name, "name": "case", "passed": True} for name in REQUIRED_CLASSES]
     return manifest, logs, tests
 
 
-def _set(path: tuple[Any, ...], value: Any) -> Callable[[tuple[Any, ...]], None]:
+def _set(path: tuple[Any, ...], value: Any = None) -> Callable[[tuple[Any, ...]], None]:
+    """A change to the fixture: set the value at path, or delete it when no value is given."""
     def change(data: tuple[Any, ...]) -> None:
         target = data
         for key in path[:-1]:
             target = target[key]
-        target[path[-1]] = value
-    return change
-
-
-def _drop(path: tuple[Any, ...]) -> Callable[[tuple[Any, ...]], None]:
-    def change(data: tuple[Any, ...]) -> None:
-        target = data
-        for key in path[:-1]:
-            target = target[key]
-        del target[path[-1]]
+        if value is None:
+            del target[path[-1]]
+        else:
+            target[path[-1]] = value
     return change
 
 
 SELF_TEST_CASES: tuple[tuple[str, str, Callable[[tuple[Any, ...]], None]], ...] = (
-    ("PAR-01", "FAIL", _drop((0, "chunks", 0, "allow"))),
+    ("PAR-01", "FAIL", _set((0, "chunks", 0, "allow"))),
     ("PAR-01", "FAIL", _set((0, "chunks", 2, "document"), "d-gone")),
     ("PAR-02", "FAIL", _set((0, "chunks", 0, "allow"), ["g-x", "g-y"])),
     ("PAR-03", "FAIL", _set((0, "chunks", 1, "acl_version"), "1")),
@@ -617,13 +633,17 @@ SELF_TEST_CASES: tuple[tuple[str, str, Callable[[tuple[Any, ...]], None]], ...] 
     ("PAR-04", "FAIL", _set((1, 2, "cited"), ["d-y"])),
     ("PAR-04", "FAIL", _set((1, 0, "principal"), "u-gone")),
     ("PAR-04", "FAIL", _set((0, "documents", 0, "deny"), ["u-1"])),
+    ("PAR-04", "FAIL", _set((1, 2, "returned"), [])),
     ("PAR-05", "WARN", _set((1, 1, "k"), 3)),
-    ("PAR-05", "FAIL", _drop((1, 1, "trimmed"))),
+    ("PAR-05", "FAIL", _set((1, 1, "trimmed"))),
     ("PAR-06", "FAIL", _set((1, 2, "cache"), {"layer": "semantic", "key": "c-1", "scope": ["tenant", "principal"]})),
-    ("PAR-06", "FAIL", _set((1, 0, "cache", "scope"), ["tenant"])),
+    ("PAR-06", "FAIL", _set((1, 0, "cache", "scope"), ["tenant", "acl_version"])),
+    ("PAR-06", "WARN", _set((1, 0, "cache", "scope"), ["tenant", "permission_set"])),
     ("PAR-07", "FAIL", _set((0, "documents", 1, "acl_synced_at"), "2026-01-01T10:30:00Z")),
-    ("PAR-08", "FAIL", _drop((1, 0, "at"))),
+    ("PAR-08", "FAIL", _set((1, 0, "at"))),
+    ("PAR-08", "FAIL", _set((1, 1, "considered"), 0)),
     ("PAR-08", "WARN", _set((1, 0, "snippet"), "payroll")),
+    ("PAR-08", "WARN", _set((1, 0, "results"), [{"text": "payroll"}])),
     ("PAR-09", "FAIL", _set((2, 3, "passed"), False)),
     ("PAR-09", "FAIL", _set((2, 6, "class"), "other")),
 )
@@ -663,9 +683,7 @@ def run_self_test() -> int:
     return EXIT_OK
 
 
-# --------------------------------------------------------------------------
-# Command line
-# --------------------------------------------------------------------------
+# --- Command line ---
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> Any:
@@ -733,12 +751,18 @@ def report(result: dict[str, Any], files: dict[str, str], as_json: bool, strict:
                           "findings": findings}, indent=2, ensure_ascii=False))
         return EXIT_FAIL if failed else EXIT_OK
     for f in findings:
-        print(f"{f['severity']}  {f['id']}  {f['file']}:{f['line']}  {f['message']}")
+        print(escape(f"{f['severity']}  {f['id']}  {f['file']}:{f['line']}  {f['message']}"))
     if failed:
         return EXIT_FAIL
     tail = f"; not run: {', '.join(result['not_run'])}" if result["not_run"] else ""
-    print(f"acl-retrieval-check OK - {files['manifest']} (PAR-01..PAR-09: no failing check{tail})")
+    print(escape(f"acl-retrieval-check OK - {files['manifest']} (PAR-01..PAR-09: no failing check{tail})"))
     return EXIT_OK
+
+
+def escape(text: str) -> str:
+    """Show control, format (bidi) and surrogate characters as escapes, so a line prints as one line."""
+    return "".join(ch.encode("unicode_escape").decode("ascii")
+                   if unicodedata.category(ch) in ESCAPED_CATEGORIES else ch for ch in text)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -755,7 +779,7 @@ def main(argv: list[str] | None = None) -> int:
         options = {"window": args.staleness_window, "max_rate": args.max_shortfall_rate, "files": files}
         return report(evaluate(manifest, logs, tests, options), files, args.json, args.strict)
     except InputError as exc:
-        sys.stderr.write(f"error: {exc}\n")
+        sys.stderr.write(f"error: {escape(str(exc))}\n")
         return EXIT_ERROR
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_ERROR
@@ -765,6 +789,6 @@ if __name__ == "__main__":
     try:
         _code = main()
     except Exception as _exc:  # fail closed: one clean line, never a traceback
-        sys.stderr.write(f"error: internal error: {type(_exc).__name__}: {_exc}\n")
+        sys.stderr.write(f"error: internal error: {type(_exc).__name__}: {escape(str(_exc))}\n")
         _code = EXIT_ERROR
     raise SystemExit(_code)

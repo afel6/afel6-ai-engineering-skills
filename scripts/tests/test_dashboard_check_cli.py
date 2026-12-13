@@ -4,16 +4,33 @@ output, --strict, --max-pie-slices and --self-test.
 Expected behaviour comes from data-dashboards/references/dashboard-check.md.
 """
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
 import sys
 import tempfile
+import unicodedata
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import script_runs  # noqa: E402
-from test_dashboard_check import good_spec, run_args, run_raw, run_spec  # noqa: E402
+from test_dashboard_check import CHECKER, good_spec, run_args, run_raw, run_spec  # noqa: E402
+
+
+def load_checker():
+    """Import dashboard-check.py as a module, to drive main() in this process."""
+    spec = importlib.util.spec_from_file_location("dashboard_check", CHECKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fail_ids(out):
+    return {f["id"] for f in out["findings"] if f["severity"] == "FAIL"}
 
 
 class CliCase(unittest.TestCase):
@@ -79,6 +96,28 @@ class MalformedInput(CliCase):
         proc = run_raw(b"\xef\xbb\xbf" + json.dumps(good_spec()).encode("utf-8"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_checker_source_holds_no_invisible_characters(self):
+        with open(CHECKER, "r", encoding="utf-8") as f:
+            source = f.read()
+        hidden = sorted({f"U+{ord(c):04X}" for c in source if unicodedata.category(c) == "Cf"})
+        self.assertEqual(hidden, [], "write invisible characters as escapes, which an editor cannot strip")
+
+    def test_read_error_exits_2_with_one_line(self):
+        checker = load_checker()
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "spec.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(good_spec()))
+            denied = PermissionError(13, "Permission denied")
+            with mock.patch.object(checker, "open", side_effect=denied, create=True), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = checker.main([path])
+        self.assertEqual(code, 2)
+        self.assertEqual(err.getvalue().count("\n"), 1, err.getvalue())
+        self.assertIn("cannot read spec.json", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
 
 class HostileValues(CliCase):
     def test_non_ascii_and_rtl_names(self):
@@ -107,6 +146,24 @@ class HostileValues(CliCase):
         self.assertNotIn("Traceback", proc.stderr)
         self.assertNotIn("UnicodeEncodeError", proc.stderr)
 
+    def test_bidi_controls_are_escaped_in_output(self):
+        rlo = chr(0x202E)
+        escaped = rlo.encode("unicode_escape").decode("ascii")
+        spec = good_spec()
+        spec["dashboard"]["panels"][0].update(id=rlo + "rate", metric="absent")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, rlo + "spec.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(spec))
+            proc = run_args([path], cwd=tmp)
+            missing = run_args([os.path.join(tmp, rlo + "absent.json")], cwd=tmp)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertNotIn(rlo, proc.stdout)
+        self.assertIn(escaped + "rate", proc.stdout)
+        self.assertIn(escaped + "spec.json", proc.stdout)
+        self.assertCleanExit2(missing)
+        self.assertNotIn(rlo, missing.stderr)
+
     def test_huge_numbers_do_not_crash(self):
         spec = good_spec()
         spec["dashboard"]["panels"][0]["threshold"]["value"] = 10 ** 300
@@ -131,7 +188,7 @@ class HostileValues(CliCase):
         proc, out = run_spec(spec)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
-        self.assertTrue(out["findings"])
+        self.assertLessEqual({"DSH-07", "DSH-09", "DSH-12"}, fail_ids(out))
 
     def test_wrong_types_in_dashboard_fields_are_findings(self):
         spec = good_spec()
@@ -139,6 +196,7 @@ class HostileValues(CliCase):
         proc, out = run_spec(spec)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
+        self.assertLessEqual({"DSH-06", "DSH-10", "DSH-11", "DSH-12"}, fail_ids(out))
 
 
 class OutputModes(CliCase):

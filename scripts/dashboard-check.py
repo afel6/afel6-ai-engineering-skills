@@ -14,14 +14,17 @@ Checks:
     DSH-04 FAIL  a ratio or percent metric lacks a numerator or denominator,
                  or names the same text for both.
     DSH-05 FAIL  a latency or duration metric is shown with an aggregation
-                 that is not a percentile (p50, p95, p99, p99.9, median, max).
+                 that is not a percentile (p50, p95, p99, p99.9, median, max);
+                 a histogram, heatmap or box plot needs none.
     DSH-06 FAIL  no freshness indicator is shown, or it names no field;
                  WARN when no stale age is given.
     DSH-07 FAIL  a threshold has no numeric value or no source (target or
-                 SLO), or its value is off the metric's scale.
+                 SLO), or its value is off the metric's scale; WARN for a
+                 value between 0 and 1 on a percent metric.
     DSH-08 FAIL  a 3D chart, a bar axis that does not start at 0, a pie with
                  more slices than the maximum (house default 5); WARN for a
-                 pie with no slice count and for two value axes.
+                 3d beside no chart word, a pie with no slice count and for
+                 two value axes.
     DSH-09 FAIL  colour carries a meaning with no second cue.
     DSH-10 FAIL  a palette colour below 3:1 or a text colour below 4.5:1
                  against the background (WCAG 2.2 1.4.11 and 1.4.3), or a
@@ -59,6 +62,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 
 PROG = "dashboard-check"
 DEFAULT_MAX_PIE_SLICES = 5  # house default, not a sourced figure; --max-pie-slices
@@ -94,6 +98,7 @@ QUESTION_CHARTS = {  # house default mapping; DSH-13 only warns
     "single_value": {"stat", "bullet", "number", "table"},
     "detail": {"table", "log", "logs"},
 }
+CHART_KINDS = set().union(*QUESTION_CHARTS.values()) | BAR_WORDS | PIE_WORDS
 
 REMEDIATION = {
     "DSH-01": "Write the decision the dashboard serves and who makes it in dashboard.audience and dashboard.decision.",
@@ -140,8 +145,14 @@ def is_whole(value) -> bool:
     return isinstance(value, int) or (isinstance(value, float) and value.is_integer())
 
 
+def visible(text: str) -> str:
+    """Escape control and format characters, so a bidi override cannot reorder a printed line."""
+    return "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c) in ("Cc", "Cf") else c
+                   for c in text)
+
+
 def shown(value) -> str:
-    text = json.dumps(value, ensure_ascii=False) if not isinstance(value, float) else repr(value)
+    text = visible(json.dumps(value, ensure_ascii=False) if not isinstance(value, float) else repr(value))
     return text if len(text) <= MAX_SHOWN_CHARS else text[:MAX_SHOWN_CHARS - 3] + "..."
 
 
@@ -189,7 +200,7 @@ def load_spec(path: str):
         raise SpecError(f"{path} is a folder; give the spec file")
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
-    if text.startswith("﻿"):
+    if text.startswith("\ufeff"):
         text = text[1:]
     if not text.strip():
         raise SpecError(f"{path} is empty")
@@ -317,6 +328,8 @@ def check_latency(s: Spec) -> list:
         if not is_latency(metric):
             continue
         agg = panel["aggregation"] if "aggregation" in panel else metric.get("aggregation")
+        if agg is None and chart_words(panel.get("chart")) & QUESTION_CHARTS["distribution"]:
+            continue  # a histogram, heatmap or box plot shows the whole distribution
         if not is_percentile(agg):
             out.append(finding("DSH-05", "FAIL", s.file, f"{name} shows latency metric {shown(panel.get('metric'))} "
                                f"as {shown(agg)}, not as a percentile", "accepted: p<number> up to 100, median, max"))
@@ -356,17 +369,21 @@ def panel_thresholds(panel: dict) -> tuple:
     return items, problems
 
 
-def threshold_problem(item: dict, unit: str) -> str:
+def threshold_problem(item: dict, unit: str) -> tuple:
+    """Return (severity, problem) for one threshold; ("", "") when it passes."""
     value = item.get("value")
     if not is_number(value):
-        return f"value {shown(value)} is not a number"
+        return "FAIL", f"value {shown(value)} is not a number"
     if not is_text(item.get("source")):
-        return "it names no source (target or SLO)"
+        return "FAIL", "it names no source (target or SLO)"
     if unit in RATIO_UNITS and not 0 <= value <= 1:
-        return f"value {shown(value)} is off the 0-to-1 scale of a ratio metric"
+        return "FAIL", f"value {shown(value)} is off the 0-to-1 scale of a ratio metric"
     if unit in PERCENT_UNITS and not 0 <= value <= 100:
-        return f"value {shown(value)} is off the 0-to-100 scale of a percent metric"
-    return ""
+        return "FAIL", f"value {shown(value)} is off the 0-to-100 scale of a percent metric"
+    if unit in PERCENT_UNITS and 0 < value < 1:
+        return "WARN", (f"value {shown(value)} is below 1 on a 0-to-100 percent metric: "
+                        "99 percent is written 99 (a target below 1 percent is right as it is)")
+    return "", ""
 
 
 def check_thresholds(s: Spec) -> list:
@@ -377,17 +394,33 @@ def check_thresholds(s: Spec) -> list:
             out.append(finding("DSH-07", "FAIL", s.file, f"{name}: a threshold is not an object", shown(bad)))
         unit = lower(s.panel_metric(panel).get("unit"))
         for item in items:
-            problem = threshold_problem(item, unit)
+            severity, problem = threshold_problem(item, unit)
             if problem:
-                out.append(finding("DSH-07", "FAIL", s.file, f"{name}: threshold: {problem}", shown(item)))
+                out.append(finding("DSH-07", severity, s.file, f"{name}: threshold: {problem}", shown(item)))
     return out
+
+
+def three_d_severity(chart) -> str:
+    """FAIL when 3d is fused to or beside a chart word (bar3d, 3d_pie); WARN for another 3d (last_3d may be days)."""
+    words = [w for w in re.split(r"[^0-9a-z]+", lower(chart)) if w]
+    for i, word in enumerate(words):
+        if "3d" not in word:
+            continue
+        fused = word.replace("3d", "", 1)
+        beside = {fused} if fused else set(words[max(i - 1, 0):i] + words[i + 1:i + 2])
+        if beside & CHART_KINDS:
+            return "FAIL"
+    return "WARN" if "3d" in lower(chart) else ""
 
 
 def chart_problems(panel: dict, max_slices: int) -> list:
     """Return (severity, message) pairs for one panel's chart."""
     chart, words, out = panel.get("chart"), chart_words(panel.get("chart")), []
-    if "3d" in lower(chart):
+    three_d = three_d_severity(chart)
+    if three_d == "FAIL":
         out.append(("FAIL", f"chart {shown(chart)} is 3D, which distorts the values it shows"))
+    elif three_d:
+        out.append(("WARN", f"chart {shown(chart)} contains 3d: if it means 3D, not a time span, use a flat chart"))
     if words & BAR_WORDS and "y_axis_min" in panel:
         start = panel["y_axis_min"]
         if not (is_number(start) and start == 0):
@@ -628,7 +661,7 @@ def self_test() -> tuple:
 
 class OneLineParser(argparse.ArgumentParser):
     def error(self, message: str):
-        sys.stderr.write(f"{PROG}: error: {message}\n")
+        sys.stderr.write(f"{PROG}: error: {visible(message)}\n")
         raise SystemExit(2)
 
 
@@ -679,11 +712,11 @@ def main(argv=None) -> int:
     if args.path is None:
         sys.stderr.write(f"{PROG}: error: give a spec file, or --self-test\n")
         return 2
-    file = os.path.basename(args.path)
+    file = visible(os.path.basename(args.path))
     try:
         found, panels, metrics = evaluate(load_spec(args.path), file, args.max_pie_slices)
     except SpecError as exc:
-        sys.stderr.write(f"{PROG}: error: {exc}\n")
+        sys.stderr.write(f"{PROG}: error: {visible(str(exc))}\n")
         return 2
     except UnicodeDecodeError:
         sys.stderr.write(f"{PROG}: error: {file} is not UTF-8 text\n")
@@ -691,7 +724,7 @@ def main(argv=None) -> int:
     except (OSError, ValueError, RecursionError) as exc:
         lines = str(exc).splitlines() or [type(exc).__name__]
         reason = "the JSON is nested too deeply" if isinstance(exc, RecursionError) else lines[0]
-        sys.stderr.write(f"{PROG}: error: cannot read {file}: {reason}\n")
+        sys.stderr.write(f"{PROG}: error: cannot read {file}: {visible(reason)}\n")
         return 2
     failed = sum(f["severity"] == "FAIL" for f in found)
     warned = len(found) - failed
@@ -709,5 +742,5 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:  # one clean line instead of a traceback
-        sys.stderr.write(f"{PROG}: internal error: {type(exc).__name__}: {exc}\n")
+        sys.stderr.write(f"{PROG}: internal error: {type(exc).__name__}: {visible(str(exc))}\n")
         raise SystemExit(2)

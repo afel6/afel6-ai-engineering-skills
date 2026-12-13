@@ -1,11 +1,11 @@
 ---
 name: agent-workflow-orchestration
-description: "Use when running LLM calls, tools, humans or agents as a durable workflow: workflow or agent, the five composable patterns, checkpoints and replay, idempotency keys, retries with jitter, timeouts, sagas, human-wait timeouts, fan-out and loop caps, dead letters, engine choice. Not for one agent's loop (agent-production), framework choice (agent-frameworks) or batch ingest (data-pipelines)."
+description: "Use when running LLM calls, tools or agents as a durable workflow: workflow or agent, five patterns, checkpoints, idempotency keys, retries, timeouts, sagas, human waits, fan-out and loop caps, dead letters, engine choice (Temporal, Inngest, Step Functions, LangGraph, DBOS, Restate). Not for one agent's loop (agent-production), framework choice (agent-frameworks) or batch ingest (data-pipelines)."
 ---
 
 # Agent Workflow Orchestration
 
-Run model calls, tools, human approvals and whole agents as a workflow that survives a crash, a retry and a week-long wait without doing anything twice. Write the workflow as a spec first, check it with the script in section 6, then build it on an engine. Sources are named by title; links and verification status are in the repo's SOURCES.md.
+Run model calls, tools, human approvals and whole agents as a workflow that survives a crash, a retry and a week-long wait without doing anything twice. Write the workflow as a spec first, check it with the script in section 6, then build it on an engine. Sources are named by title; their links and verification status are in SOURCES.md of the skills repository, which is not installed with the skill.
 
 ## 1. Workflow or agent
 
@@ -32,8 +32,8 @@ The five patterns and their "when to use" tests come from "Building effective ag
 - Checkpoint after every step and resume from the last checkpoint, so a finished step never runs again. Every engine in section 4 records step results; a script with no store records none.
 - Keep the orchestration code deterministic. Clock reads, random values, network calls and every model call go inside a step (an activity in Temporal), whose recorded result replay reads back. A model call is never deterministic, so it is always a step.
 - Version the workflow: a run started on old code must not replay on changed code without the engine's versioning (Temporal recommends Worker Versioning; patching is its other route).
-- Give every side-effecting step an idempotency key built from values fixed once for the run (run id, order id, event id), never from the attempt number, the clock or a fresh random value, and make sure the target system honours it.
-- Retry with a bounded attempt count, exponential backoff and jitter, retry at one layer only because retries multiply across layers, and list the errors that must not be retried (validation errors, refusals, most 4xx answers). Engine defaults differ: Temporal retries an activity without limit, Step Functions fails the run on a state error unless the state has `Retry` or `Catch`, Inngest allows four retries, Hatchet none. State the policy in the spec.
+- Give every side-effecting step an idempotency key built from values fixed once for the run (run id, order id, event id) and the step id, never from the attempt number, the clock or a fresh random value, and make sure the target system honours it.
+- Retry with a bounded attempt count, exponential backoff and jitter, retry at one layer only because retries multiply across layers, and list the errors that must not be retried (validation errors, refusals, most 4xx answers). Engine defaults differ widely (`references/durable-execution.md` lists them), so state the policy in the spec.
 - Put a timeout on every step and every wait. A timed-out step may still be running (Temporal says the activity code on the worker is not stopped), so the key above still matters.
 - For a side effect the target cannot deduplicate or roll back, register a compensating step before moving on, and on a failure that will not heal run the compensations in reverse order. A compensation must be idempotent and retried until it succeeds (Garcia-Molina and Salem, "Sagas", 1987; Restate's sagas guide).
 - Wait for a human durably, with a timeout and an `on_timeout` route that escalates or rejects and never approves. A LangGraph `interrupt` waits until you resume it, so the timeout is yours to schedule, and the node runs again from its start on resume.
@@ -73,20 +73,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/workflow-check.py" <spec.json> --json --stri
 python "${CLAUDE_SKILL_DIR}/scripts/workflow-check.py" --self-test
 ```
 
-Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). The checks (`WFO-01`–`WFO-12`), field by field in `references/workflow-spec.md`:
-
-- `WFO-01` structure: unique step ids, known kinds, edges and `start` that name real steps, flags that are true or false.
-- `WFO-02` the graph is acyclic except for edges marked `loop` that leave a `loop` step; a terminal step has no outgoing edge.
-- `WFO-03` every step is reachable from `start`, at least one step is terminal, and every step can reach one; compensation steps are exempt.
-- `WFO-04` every step has a finite, positive `timeout_s`.
-- `WFO-05` every side-effecting step states its retry policy; one with more than one attempt has an idempotency key, and no key is built from the attempt, the clock or a random value.
-- `WFO-06` every retry policy is bounded, and one with more than one attempt has a backoff interval; no jitter is a warning.
-- `WFO-07` a compensation names another step that has an idempotency key and is retried.
-- `WFO-08` a human step has `on_timeout` naming another step.
-- `WFO-09` a fan-out step has `max_concurrency`.
-- `WFO-10` an LLM step has an `output_schema` or an `on_invalid` fallback step.
-- `WFO-11` a loop step has `max_iterations` and a `stop_when` criterion.
-- `WFO-12` the workflow names a `dead_letter`.
+Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). The checker runs `WFO-01`–`WFO-12` (structure, graph shape, termination, timeouts, side effects and keys, retry policies, compensations, human, fan-out, LLM and loop steps, dead letter); `references/workflow-spec.md` gives every field and what each check flags.
 
 Exit 0: no failing check (`--strict` also fails on a warning). Exit 1: a check failed. Exit 2: bad usage, an unreadable or malformed file, or a spec with no steps, as one line on stderr with no traceback. The checker reads the spec, not your code: whether the code matches the spec, whether the target honours the key, and whether a timeout or a cap is sensible still need a person and the drills.
 

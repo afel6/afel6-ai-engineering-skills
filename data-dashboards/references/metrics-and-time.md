@@ -69,7 +69,7 @@ ticket_resolution_rate:
 
 - Show on the dashboard when the data was last loaded, computed from the data itself (the latest load timestamp), not the time the page rendered.
 - Say when the data counts as stale, and make the stale state visible with text, not colour alone.
-- Tie that age to the pipeline's freshness check. In dbt, `freshness` takes `warn_after` and `error_after`, each a `count` and a `period` (minute, hour or day), and `loaded_at_field` names the column with the latest load time; `dbt freshness` runs the checks. The loads and their checks belong to `data-pipelines`.
+- Tie that age to the pipeline's freshness check. In dbt, `freshness` takes `warn_after` and `error_after`, each a `count` and a `period` (minute, hour or day), and `loaded_at_field` names the column with the latest load time; `dbt freshness` (dbt v2.0 and later) runs the checks. Before v2.0 run `dbt source freshness`, the legacy command, which checks sources only. The loads and their checks belong to `data-pipelines`.
 
 ## Thresholds
 

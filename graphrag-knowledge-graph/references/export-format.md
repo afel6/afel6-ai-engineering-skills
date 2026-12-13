@@ -53,8 +53,8 @@ A JSON array of questions, a JSON object `{"questions": [...]}`, or JSON Lines w
 - **`GRG-01` structure.** Every record is an object with its required fields of the right types; ids are unique within a section; a JSON Lines `kind` is one of the six. A record with a bad field is reported and the bad field is left out of the other checks.
 - **`GRG-02` provenance.** Every entity and relation has at least one source chunk, and every chunk it cites exists and is not `deleted`.
 - **`GRG-03` dangling relations.** `source` and `target` are existing entity ids.
-- **`GRG-04` likely duplicates (warning).** Two entities share a type and a name after normalisation: NFKD, combining marks dropped (accents, Arabic vowel marks), the Arabic tatweel dropped, NFKC, case-folded, every run of characters that are not letters or digits read as one space. A pair is not reported when either side lists the other in `distinct_from`. A group of more than 50 such entities is reported once, without the pair test.
-- **`GRG-05` membership.** Every member is an existing entity, no community is empty, and no entity is a member of two communities on one level.
+- **`GRG-04` likely duplicates (warning).** Two entities share a type and a name after normalisation: NFKD; combining marks dropped after a Latin, Greek, Cyrillic, Arabic or Hebrew letter (accents, vowel points) and kept after any other, where they are part of the word (a Devanagari or Thai vowel sign); the Arabic tatweel dropped; NFKC; case-folded; every run of characters that are not letters, digits or marks read as one space. Names that differ only in symbols, such as `C`, `C++` and `C#`, therefore share a key: mark them `distinct_from`. A pair is not reported when either side lists the other in `distinct_from`. A group of more than 50 such entities is reported once, without the pair test.
+- **`GRG-05` membership.** Every member is an existing entity, no community is empty or lists a member twice, and no entity is a member of two communities on one level. An entity in no level-0 community is a warning: no community summary covers it, so global search cannot see it (GraphRAG's `use_lcc` leaves out every entity outside the largest connected component).
 - **`GRG-06` hierarchy.** A level-0 community has no parent; any other has an existing parent exactly one level up; every member of a child is a member of its parent.
 - **`GRG-07` summary grounding.** A summary's community exists; it names at least one entity and every one is a member; it cites at least one chunk, and every cited chunk exists, is not deleted and is evidence of the community (cited by a member entity, or by a relation whose two ends are members). When the export has a `summaries` section, a community with no summary is a warning: global search cannot use it.
 - **`GRG-08` staleness.** A summary's `built_at` is not below its community's `updated_at` or any member entity's `updated_at`, and not above `graph_version`; no record's `updated_at` is above `graph_version`. A summary with no `built_at` in an export that has versions is a warning. With no version anywhere the check is named as not run.
@@ -69,21 +69,24 @@ GraphRAG writes parquet tables. Read them with your own tooling and write this e
 | This export | GraphRAG table and field |
 | --- | --- |
 | `chunks[].id`, `document` | `text_units.id`, `text_units.document_id` |
+| `entities[].id`, `name`, `type` | `entities.id` (a UUID), `title`, `type` |
 | `entities[].source_chunks` | `entities.text_unit_ids` |
-| `relations[].source`, `target` | `relationships.source`, `target` are entity titles: map each to its entity id |
+| `relations[].source`, `target` | `relationships.source`, `target` are entity titles: map each to its `entities.id` |
 | `relations[].source_chunks` | `relationships.text_unit_ids` |
-| `communities[].members`, `level`, `parent` | `communities.entity_ids`, `level`, `parent` (write null for a level-0 community, whatever value the table holds there) |
-| `summaries[]` | `community_reports`, one per community. The table holds no chunk ids: take `source_chunks` from `communities.text_unit_ids` of the same community and `entities` from the entities the report cites |
+| `communities[].id`, `parent` | `communities.community` and `communities.parent`, the integer community numbers, not the UUID in `communities.id`: `parent` and `children` hold the integer. Write null as the parent of a level-0 community, whatever value the table holds there |
+| `communities[].members`, `level` | `communities.entity_ids`, which holds `entities.id` values, and `level` |
+| `summaries[].id`, `community` | `community_reports.id`, and `community_reports.community`, the same integer as `communities.community` |
+| `summaries[].source_chunks`, `entities` | The report table holds no chunk ids: take `source_chunks` from `communities.text_unit_ids` of the same community, and `entities` from the entities the report cites, which it cites by `human_readable_id`: map each to its `entities.id` |
 | `updated_at`, `built_at`, `graph_version` | GraphRAG keeps an ISO 8601 `period` instead: number your index runs and write the run that last changed each record |
 
 ## Output and exit codes
 
-Text output is one line per finding, `FAIL  GRG-03  graph.json  relations[0] r1: ...` (a JSON Lines finding names its line, `graph.jsonl:14`), then on success one OK line that names what was not checked. `--json` prints `export`, `eval`, `failed`, `warnings`, `not_checked` and `findings`; each finding has `id`, `severity`, `file`, `line`, `message`, `evidence` and `remediation`.
+Text output is one line per finding, `FAIL  GRG-03  graph.json  relations[0] r1: ...` (a JSON Lines finding names its line, `graph.jsonl:14`), then on success one OK line that names what was not checked. In text output, line breaks and terminal, bidi and zero-width controls in a message are printed as escapes such as `\u202e`; a message over 1,000 characters keeps its first and last 500. `--json` prints `export`, `eval`, `failed`, `warnings`, `not_checked` and `findings`; each finding has `id`, `severity`, `file`, `line`, `message`, `evidence` and `remediation`.
 
 | Exit | Meaning |
 | --- | --- |
 | `0` | No failing check. Warnings are printed. |
 | `1` | At least one check failed, or a warning under `--strict`. |
-| `2` | Bad usage; a missing, unreadable or non-UTF-8 file; malformed JSON or JSON Lines; a key stated twice in one object; a number too long to read; a section that is not a list; an export with no entity; an eval file with no question; an internal error. One line on stderr, no traceback. |
+| `2` | Bad usage; a missing, unreadable or non-UTF-8 file; malformed JSON or JSON Lines; a key stated twice in one object; a number too long to read; a section that is not a list; an export with no entity; an eval file with no question; for `--self-test`, a missing `graph_rag_selftest.py`; an internal error. One line on stderr, no traceback. |
 
-`--self-test` runs one clean export and eval and one planted fault per check, and prints one line with the count of cases that behaved.
+`--self-test` runs one clean export and eval and one planted fault per check, kept in `graph_rag_selftest.py` beside the script, and prints one line with the count of cases that behaved.

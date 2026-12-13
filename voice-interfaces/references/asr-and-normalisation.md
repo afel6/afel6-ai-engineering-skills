@@ -19,7 +19,7 @@ Public results shortlist candidates; they do not choose for you:
 
 ## Channel: telephony is its own input
 
-- Public phone audio is narrowband: G.711 (PCMU or PCMA) is carried at an 8,000 Hz clock (RFC 3551, Table 4), and Twilio Media Streams deliver mono mu-law at 8000 Hz (Twilio's documentation). G.722 wideband audio is sampled at 16,000 Hz (RFC 3551, section 4.5.2).
+- Public phone audio is narrowband: G.711 (PCMU or PCMA) is carried at an 8,000 Hz clock (RFC 3551, Table 4), and Twilio Media Streams deliver mono mu-law at 8000 Hz (Twilio's documentation). G.722 wideband audio is sampled at 16,000 Hz (RFC 3551, section 4.5.2), and WebRTC endpoints must implement Opus and G.711, and RFC 7874 recommends offering Opus first where an endpoint handles audio above 8 kHz. A SIP or WebRTC leg can therefore be wideband: tag the rate you actually receive, not the channel's name.
 - A model tuned on wideband speech can lose accuracy on 8 kHz audio. Evaluate `telephony_8k` and `wideband_app` as separate slices, never pooled, and send the engine the sample rate it expects instead of letting each hop resample.
 - Test on the codecs, packet loss and echo of your real calls; a clean studio recording is not a phone call.
 
@@ -37,6 +37,7 @@ The checker applies Unicode NFC first and splits on white space at the end, alwa
 | --- | --- | --- |
 | `nfkc` | Compatibility forms become ordinary letters (ligatures, full-width forms). | Rarely. |
 | `strip_format_controls` | Removes invisible format characters (Unicode category Cf): zero-width spaces and joiners, marks, a stray byte-order mark. | Never for scoring. |
+| `strip_diacritics`, `strip_tatweel`, `unify_alef`, `alef_maqsura_to_ya`, `digits_to_western` | Arabic-script words and Arabic-Indic digits inside English speech (an Arabic name, a code read in Arabic digits) are folded as in the Arabic profile (`references/arabic.md`). Latin text is unchanged. | The Arabic spelling itself is under test. |
 | `casefold` | "Email" equals "email". | You are scoring casing as its own metric. |
 | `drop_fillers` | Removes the whole words hmm, mm, mhm, mmm, uh and um (Whisper's English list). | Your references keep fillers on purpose and you score them. |
 | `expand_contractions` | won't, can't and let's become will not, can not, let us; then n't, 're, 's, 'd, 'll, 't, 've and 'm become not, are, is, would, will, not, have, am (the general contractions and three special cases of Whisper's table, whose other entries are not applied; a possessive 's also becomes "is", on both sides alike). A curly apostrophe counts. | Your references and engines agree on contractions. |
@@ -57,7 +58,7 @@ Give a second reference wherever two writings are both right; the checker scores
 
 ## The generic profile and other languages
 
-Any language key other than `en` and `ar` uses the generic profile: `nfkc`, `strip_format_controls`, `digits_to_western` (Arabic-Indic and Extended Arabic-Indic digits become 0 to 9), `casefold`, `split_digits`, `strip_punctuation`. It knows nothing of the language's contractions, number words or diacritics; declare it, read a sample of normalised text before you trust it, and add references for the rest. The Arabic profile is in `references/arabic.md`; choosing and detecting the language is in `references/locales.md`.
+Any language key other than `en` and `ar` uses the generic profile: `nfkc`, `strip_format_controls`, `digits_to_western` (Arabic-Indic and Extended Arabic-Indic digits become 0 to 9), `casefold`, `split_digits`, `strip_punctuation`. It also has the Arabic-script folds (`strip_diacritics`, `strip_tatweel`, `unify_alef`, `alef_maqsura_to_ya`), off in `standard` because a language written in Arabic script, such as Persian or Urdu, may spell with those letters on purpose; turn them on for Arabic words inside a language written in another script. It knows nothing of the language's contractions, number words or diacritics; declare it, read a sample of normalised text before you trust it, and add references for the rest. The Arabic profile is in `references/arabic.md`; choosing and detecting the language is in `references/locales.md`.
 
 ## WER and CER
 
@@ -69,4 +70,4 @@ Any language key other than `en` and `ar` uses the generic profile: `nfkc`, `str
 
 ## Sources
 
-Open ASR Leaderboard (Srivastav and colleagues, arXiv:2510.06961); Racial disparities in automated speech recognition (Koenecke and colleagues, PNAS 2020); RFC 3551; Twilio Media Streams WebSocket messages; Whisper's text normaliser source code. Statuses are in the repository's SOURCES.md.
+Open ASR Leaderboard (Srivastav and colleagues, arXiv:2510.06961); Racial disparities in automated speech recognition (Koenecke and colleagues, PNAS 2020); RFC 3551; RFC 7874; Twilio Media Streams WebSocket messages; Whisper's text normaliser source code. Statuses are in the repository's SOURCES.md.

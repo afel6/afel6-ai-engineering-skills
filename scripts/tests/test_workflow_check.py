@@ -38,9 +38,9 @@ def good_spec():
         "steps": [
             {"id": "classify", "kind": "llm", "timeout_s": 30, "retry": dict(backoff),
              "output_schema": {"type": "object", "required": ["intent"]}, "on_invalid": "approval"},
-            {"id": "research", "kind": "fan_out", "timeout_s": 300, "max_concurrency": 5},
-            {"id": "draft", "kind": "llm", "timeout_s": 60, "output_schema": "reply.v1"},
-            {"id": "judge", "kind": "llm", "timeout_s": 30,
+            {"id": "research", "kind": "fan_out", "timeout_s": 300, "max_concurrency": 5, "retry": dict(backoff)},
+            {"id": "draft", "kind": "llm", "timeout_s": 60, "output_schema": "reply.v1", "retry": {"max_attempts": 1}},
+            {"id": "judge", "kind": "llm", "timeout_s": 30, "retry": dict(backoff),
              "output_schema": {"type": "object", "required": ["score"]}},
             {"id": "refine", "kind": "loop", "timeout_s": 600, "max_iterations": 3,
              "stop_when": "judge.score >= 0.8"},
@@ -107,6 +107,12 @@ class GoodSpecTest(CheckerUnitBase):
     def test_good_spec_has_no_finding_at_all(self):
         self.assertEqual(self.findings(good_spec()), [])
 
+    def test_documented_example_has_no_finding_at_all(self):
+        doc = os.path.join(REPO_ROOT, "agent-workflow-orchestration", "references", "workflow-spec.md")
+        with open(doc, encoding="utf-8") as f:
+            example = f.read().split("```json\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(self.findings(json.loads(example)), [])
+
     def test_every_finding_has_the_shared_fields(self):
         spec = good_spec()
         del step(spec, "draft")["timeout_s"]
@@ -135,6 +141,27 @@ class Wfo01StructureTest(CheckerUnitBase):
         spec = good_spec()
         step(spec, "send_reply")["side_effect"] = "true"
         self.assertFails(spec, "WFO-01")
+
+    def test_misspelled_field_fails_instead_of_skipping_its_check(self):
+        for good, bad in (("side_effect", "sideEffect"), ("idempotency_key", "idempotencyKey"),
+                          ("timeout_s", "timeoutS"), ("compensation", "Compensation")):
+            with self.subTest(key=bad):
+                spec = good_spec()
+                refund = step(spec, "refund")
+                refund[bad] = refund.pop(good)
+                self.assertFails(spec, "WFO-01")
+
+    def test_side_effect_misspelled_with_retries_and_no_key_fails(self):
+        spec = good_spec()
+        send = step(spec, "send_reply")
+        del send["side_effect"]
+        send.update(sideEffect=True, retry=dict(step(spec, "refund")["retry"]))
+        self.assertFails(spec, "WFO-01")
+
+    def test_free_note_fields_on_a_step_pass(self):
+        spec = good_spec()
+        step(spec, "refund").update(description="refund the order", owner="billing")
+        self.assertEqual(self.findings(spec), [])
 
     def test_missing_or_unknown_start_fails(self):
         for start in (None, "nowhere", 7):
@@ -259,11 +286,29 @@ class Wfo05SideEffectTest(CheckerUnitBase):
                 step(spec, "refund")["idempotency_key"] = key
                 self.assertFails(spec, "WFO-05")
 
+    def test_key_from_a_call_or_a_camel_case_attempt_name_fails(self):
+        for key in ("{uuid.uuid4().hex}", "${crypto.randomUUID()}", "{run_id}:{attemptNumber}",
+                    "{run_id}:{retryCount}", "{random.randint(1,9)}", "{secrets.token_hex(8)}",
+                    "{datetime.now().isoformat()}", "{ulid()}"):
+            with self.subTest(key=key):
+                spec = good_spec()
+                step(spec, "refund")["idempotency_key"] = key
+                self.assertFails(spec, "WFO-05")
+
     def test_key_from_a_recorded_input_value_passes(self):
+        for key in ("{event.timestamp}:{input.order_uuid}", "{event.createdAt}:{input.orderUuid}",
+                    "{run_id}:{input.order_date}"):
+            with self.subTest(key=key):
+                spec = good_spec()
+                step(spec, "refund")["idempotency_key"] = key
+                self.assertPasses(spec, "WFO-05")
+                self.assertNotIn("WFO-05", self.warning(spec))
+
+    def test_key_template_shared_by_two_steps_is_a_warning(self):
         spec = good_spec()
-        step(spec, "refund")["idempotency_key"] = "{event.timestamp}:{input.order_uuid}"
+        step(spec, "escalate")["idempotency_key"] = step(spec, "refund")["idempotency_key"]
         self.assertPasses(spec, "WFO-05")
-        self.assertNotIn("WFO-05", self.warning(spec))
+        self.assertIn("WFO-05", self.warning(spec))
 
     def test_constant_key_is_a_warning_only(self):
         spec = good_spec()
@@ -316,6 +361,21 @@ class Wfo06RetryPolicyTest(CheckerUnitBase):
         step(spec, "refund")["retry"]["jitter"] = "none"
         self.assertNotIn("WFO-06", self.failing(spec))
         self.assertIn("WFO-06", self.warning(spec))
+
+    def test_llm_or_fan_out_step_with_no_stated_retry_is_a_warning(self):
+        for sid in ("judge", "research"):
+            with self.subTest(step=sid):
+                spec = good_spec()
+                del step(spec, sid)["retry"]
+                self.assertNotIn("WFO-06", self.failing(spec))
+                self.assertIn("WFO-06", self.warning(spec))
+
+    def test_whole_number_written_as_a_float_passes(self):
+        spec = good_spec()
+        step(spec, "refund")["retry"]["max_attempts"] = 5.0
+        step(spec, "research")["max_concurrency"] = 4.0
+        step(spec, "refine")["max_iterations"] = 3.0
+        self.assertEqual(self.findings(spec), [])
 
     def test_single_attempt_needs_no_backoff(self):
         spec = good_spec()
@@ -424,10 +484,10 @@ class HostileValuesUnitTest(CheckerUnitBase):
 
     def test_rtl_override_in_an_id_is_escaped_in_the_finding(self):
         spec = good_spec()
-        spec["steps"].append({"id": "evil‮txt", "kind": "tool", "timeout_s": 5, "terminal": True})
+        spec["steps"].append({"id": "evil\u202etxt", "kind": "tool", "timeout_s": 5, "terminal": True})
         found = [f for f in self.findings(spec) if f["id"] == "WFO-03"]
         self.assertTrue(found)
-        self.assertNotIn("‮", json.dumps(found, ensure_ascii=False))
+        self.assertNotIn("\u202e", json.dumps(found, ensure_ascii=False))
 
 
 class CliTest(unittest.TestCase):
@@ -515,6 +575,19 @@ class CliTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertIn("WFO-08", proc.stdout)
+
+    def test_direction_override_in_the_file_name_is_escaped_everywhere(self):
+        spec = good_spec()
+        del spec["dead_letter"]
+        path = self.write("evil\u202enosj.json", json.dumps(spec))
+        text, as_json = run_cli([path]), run_cli([path, "--json"])
+        missing = run_cli([os.path.join(self.tmp.name, "absent\u202e.json")])
+        self.assertEqual((text.returncode, as_json.returncode), (1, 1), text.stdout + text.stderr)
+        report = json.loads(as_json.stdout)
+        self.assertIn("\\u202e", report["spec"])
+        for out in (text.stdout, as_json.stdout, report["spec"], report["findings"][0]["file"], missing.stderr):
+            self.assertNotIn("\u202e", out)
+        self.assertCleanError(missing)
 
 
 if __name__ == "__main__":

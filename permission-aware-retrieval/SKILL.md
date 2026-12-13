@@ -49,7 +49,7 @@ Each channel, the evidence (including embedding inversion) and the fix are in `r
 
 ## 4. Log every decision
 
-Log one record per query: query id, time, principal, tenant, filter mode, `k`, how many candidates were considered, ids returned, cited, sent to the model and trimmed, cache layer, key and scope. Ids, never text. Keep it append-only and access-restricted; OWASP LLM08 asks for immutable logs of retrieval activity.
+Log one record per query: query id, time, principal, tenant, filter mode, `k`, how many candidates were considered, ids returned, cited, sent to the model, suggested and trimmed, and the cache layer, key and scope. The field names are in `references/input-format.md`. Ids, never text. Keep it append-only and access-restricted; OWASP LLM08 asks for immutable logs of retrieval activity.
 
 ## 5. Attack it before users do
 
@@ -67,13 +67,13 @@ Python 3.10+, standard library only. On Windows call it with `python` (a stock i
 
 - `PAR-01` every document and chunk carries tenant, ACL and ACL version; chunks point at real documents; ids are unique; a namespace holds one tenant.
 - `PAR-02` no chunk is wider than its document. `PAR-03` chunk and document ACL versions match.
-- `PAR-04` every returned, cited, context or suggested id is readable by the principal; any leak fails.
+- `PAR-04` every returned, cited, context or suggested id is readable by the principal, and every cited id comes from the returned set; any leak fails.
 - `PAR-05` post-filter queries record `k` and `trimmed`; the k-shortfall is reported, and fails above `--max-shortfall-rate`.
-- `PAR-06` cache keys carry the tenant and the permission scope, and no key is shared across tenants or permission sets.
+- `PAR-06` cache keys carry the tenant and the permission scope (no ACL or index version is a warning), and no key is shared across tenants or permission sets.
 - `PAR-07` no ACL change took longer than the stated window to reach the index.
-- `PAR-08` audit-log fields are present; retrieved text in the log is a warning.
+- `PAR-08` audit-log fields are present and `considered` is not below the ids returned and trimmed; retrieved text anywhere in an entry is a warning.
 - `PAR-09` every adversarial class has a test and every test passed.
 
 Exit `0` no check failed (`--strict` also fails warnings), `1` a check failed, `2` bad usage or unreadable or malformed input, as one line with no traceback.
 
-Not checked, needs a human: whether the manifest and the log tell the truth about the live index, whether the identity provider's groups are right, leaks through channels the log does not record (scores, facets, embeddings, errors), and whether the tests attack hard enough. A passing run means only that these checks passed.
+Not checked, needs a human: whether the manifest and the log tell the truth about the live index, whether the identity provider's groups are right, leaks through channels the log does not record (scores, facets, embeddings, errors), retrieved text logged under a field name PAR-08 does not know, and whether the tests attack hard enough. A passing run means only that these checks passed.

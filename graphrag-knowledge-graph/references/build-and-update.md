@@ -28,6 +28,7 @@ Return only the missing ones in the same JSON shape, or empty lists if none are 
 ```
 
 - The GraphRAG paper first asks a yes or no question (forced with a logit bias) and continues only on yes, up to a set maximum. A provider with no logit bias can return a boolean field in structured output instead.
+- GraphRAG's own code (its graph extractor, `max_gleanings` set to N) differs: it sends the first follow-up on every chunk without asking, then a yes-or-no check (continue only on `Y`) before each later follow-up. That is up to 2N calls per chunk (one extraction, N follow-ups, N − 1 checks), each resending the conversation so far.
 - Store the chunk id with every record the model returns, before any merge.
 - An entity seen in many chunks collects many descriptions; GraphRAG merges them with one more model call per entity and relation (`summarize_descriptions`). Keep every chunk id when you do.
 - GraphRAG's `prompt-tune` command drafts domain prompts from your data; review them like code before use.
@@ -81,7 +82,8 @@ GraphRAG's `update` command computes the delta between an existing index and new
 
 ## Indexing cost
 
-- Model calls: chunks times (1 + gleaning rounds) for extraction, plus one per entity or relation with several descriptions, plus one per community report, plus claim extraction if it is on. Each extraction call sends the prompt and the chunk; a gleaning round also resends the conversation so far.
+- Model calls: chunks times up to 2N for extraction with `max_gleanings` N (chunks times 1 with gleaning off), plus one per entity or relation with several descriptions, plus one per community report, plus claim extraction if it is on. Each extraction call sends the prompt and the chunk; each follow-up and check also resends the conversation so far.
+- Embedding tokens, priced separately: GraphRAG's embedding step covers chunk text, entity titles with descriptions, and the full text of community reports.
 - Estimate on a sample of your own corpus with your provider's prices (token-economics-and-caching), then multiply out. Cache model calls by their input: GraphRAG reuses its cache when you re-index, so a re-run pays only for calls whose input changed.
 - Microsoft's GraphRAG docs estimate graph extraction at roughly 75% of indexing cost (vendor claim).
 - FastGraphRAG takes noun phrases and co-occurrence instead of model extraction and suits global, summary-style questions; Microsoft's docs call its graph noisier (vendor documentation).

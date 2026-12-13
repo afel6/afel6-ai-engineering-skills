@@ -25,6 +25,7 @@ from test_voice_eval import CHECKER, load_module
 
 LRI, RLI, FSI, PDI = "\u2066", "\u2067", "\u2068", "\u2069"
 RLE, PDF, LRM = "\u202b", "\u202c", "\u200e"
+LRE, LRO, RLO = chr(0x202A), chr(0x202D), chr(0x202E)
 
 
 class DisplayRules(unittest.TestCase):
@@ -78,6 +79,23 @@ class DisplayRules(unittest.TestCase):
 
     def test_bracket_keeps_the_number_with_the_english_text(self):
         self.assert_clean("Reply from مرحبا (5 replies)")
+
+    def test_bracket_with_no_latin_letter_inside_joins_the_arabic_text(self):
+        # N0: inside a bracket pair digits count as R, so a pair with no L takes the direction before it
+        self.assertIn(("VOI-07", "FAIL"), self.found("Reply from مرحبا (5)"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("Reply from مرحبا [5] new", "ltr"))
+        # BD16: an opening bracket with no closing one is not a bracket pair, only a neutral
+        self.assertIn(("VOI-07", "FAIL"), self.found("Reply from مرحبا (5 new"))
+
+    def test_an_embedding_does_not_stop_the_spillover(self):
+        # X10: the run after a closed RLE starts at the embedding's odd level, so its digits join it
+        self.assertIn(("VOI-07", "FAIL"), self.found("Reply from " + RLE + "مرحبا" + PDF + " - 5 replies"))
+        self.assertNotIn(("VOI-07", "FAIL"), self.found("Reply from " + LRE + "مرحبا" + PDF + " - 5 replies"))
+
+    def test_digits_inside_a_right_to_left_override_are_reversed(self):
+        # X6: every character inside RLO becomes R, so 123 is drawn 321
+        self.assertIn(("VOI-07", "FAIL"), self.found("رقمي " + RLO + "123" + PDF))
+        self.assertNotIn(("VOI-07", "FAIL"), self.found("رقمي " + LRO + "123" + PDF))
 
     # VOI-07, digit groups shown in reverse order
     def test_spaced_phone_number_after_arabic_fails(self):

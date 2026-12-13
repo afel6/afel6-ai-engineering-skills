@@ -1,6 +1,6 @@
 # Engines by need, as of December 2026
 
-Every line below was read in the engine's own documentation in December 2026; SOURCES.md records which pages were opened. Defaults change between releases, so check the current docs of the version you pin. No engine here was benchmarked for this skill, and none is ranked: pick by the primitive you need, where the state must live, and who will operate it.
+Every engine fact below was checked against a page of the engine's own documentation opened in December 2026; SOURCES.md of the skills repository (not installed with the skill) lists those pages. Defaults change between releases, so check the current docs of the version you pin. No engine here was benchmarked for this skill, and none is ranked: pick by the primitive you need, where the state must live, and who will operate it.
 
 ## First: do you need an engine?
 
@@ -29,7 +29,7 @@ Every line below was read in the engine's own documentation in December 2026; SO
 
 - Model: Python flows and tasks with an orchestration API and UI.
 - Gives: `retries`, `retry_delay_seconds` (a number or a list), `exponential_backoff(backoff_factor=...)`, `retry_jitter_factor`, `retry_condition_fn`; `timeout_seconds` on tasks and flows; pausing or suspending a flow run to wait for input.
-- Leaves to you: interrupting blocking calls (its docs warn a timeout may not stop a blocking call in a thread pool), and idempotency of the work each task does.
+- Leaves to you: interrupting blocking calls (its docs say the timeout of a sync task on the default thread-pool runner cannot interrupt a blocking operation), and idempotency of the work each task does.
 
 ## LangGraph
 
@@ -51,6 +51,6 @@ Every line below was read in the engine's own documentation in December 2026; SO
 
 ## Restate
 
-- Model: durable handlers whose steps are journaled by the Restate server; Virtual Objects give keyed state with one exclusive handler per key at a time.
-- Gives: retries with exponential backoff, a per-run retry policy (`maxRetryAttempts`, `maxRetryDuration`), `TerminalError` for failures not worth retrying; awakeables that an outside system resolves, with `.orTimeout`; a sagas guide with compensations run in reverse order.
+- Model: durable handlers whose steps are journaled by the Restate server; Virtual Objects give keyed state, with at most one handler that can write it running per key at a time.
+- Gives: retries with exponential backoff, a retry policy on each `run` block (`maxRetryAttempts`, `maxRetryDuration`), `TerminalError` for failures not worth retrying; awakeables that an outside system resolves, with `.orTimeout`; a sagas guide with compensations run in reverse order.
 - Leaves to you: capping retries (set a policy rather than relying on defaults), choosing whether an exhausted invocation pauses or is killed, and idempotent compensations.

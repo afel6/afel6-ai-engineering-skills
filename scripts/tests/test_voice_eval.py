@@ -27,7 +27,8 @@ TEXT_MODULE = os.path.join(REPO_ROOT, "scripts", "voice_text.py")
 SKILL_DIR = os.path.join(REPO_ROOT, "voice-interfaces")
 FORMAT_DOC = os.path.join(SKILL_DIR, "references", "eval-set-and-checker.md")
 
-EN_STEPS = ("nfkc", "strip_format_controls", "casefold", "drop_fillers", "expand_contractions",
+EN_STEPS = ("nfkc", "strip_format_controls", "strip_diacritics", "strip_tatweel", "unify_alef",
+            "alef_maqsura_to_ya", "digits_to_western", "casefold", "drop_fillers", "expand_contractions",
             "numbers_to_digits", "split_digits", "strip_punctuation")
 EN = {"normalisation": {"en": "standard"}}
 EN_OFF = {"normalisation": {"en": {s: False for s in EN_STEPS}}}
@@ -118,7 +119,8 @@ class EnglishNormaliseTest(unittest.TestCase):
         cases = {"twenty-five": "25", "one hundred and five": "105", "two thousand twenty six": "2026",
                  "1,000 people": "1000 people", "one two three": "1 2 3", "nineteen eighty four": "19 84",
                  "twenty five hundred": "2500", "one and two": "1 and 2", "a thousand": "a 1000",
-                 "three million four hundred thousand": "3400000", "someone often": "someone often"}
+                 "three million four hundred thousand": "3400000", "someone often": "someone often",
+                 "two thousand five million": "2000 5000000", "one thousand two thousand": "1000 2000"}
         for text, want in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(self.norm(text, "casefold", "numbers_to_digits", "strip_punctuation"), want)
@@ -211,8 +213,9 @@ class Voi01Test(Case):
         proc, out = self.run_json(self.ROW, EN_OFF)
         self.assertEqual(proc.returncode, 0)
         self.assertIn("VOI-01", ids(out, "WARN"))
-        proc, _ = self.run_json(self.ROW, EN_OFF, ["--strict"])
+        proc, out = self.run_json(self.ROW, EN_OFF, ["--strict"])
         self.assertEqual(proc.returncode, 1)
+        self.assertEqual((out["failed"], out["warnings"]), (0, 1))
 
     def test_undeclared_step_that_would_change_text_is_warned(self):
         _, out = self.run_json(self.ROW, {"normalisation": {"en": {"nfkc": True}}})
@@ -383,7 +386,7 @@ class InputTest(Case):
         bad_configs = [
             [], dict(EN, limit={"max_wer": 0.3}), {"normalisation": "standard"}, {"normalisation": {"en": "fancy"}},
             {"normalisation": {"en": []}}, {"normalisation": {"EN": "standard"}}, {"normalisation": {"en-GB": "standard"}},
-            {"normalisation": {"en": {"strip_diacritics": True}}}, {"normalisation": {"fr": {"expand_contractions": True}}},
+            {"normalisation": {"en": {"ta_marbuta_to_ha": True}}}, {"normalisation": {"fr": {"expand_contractions": True}}},
             {"normalisation": {"en": {"casefold": "yes"}}}, dict(EN, default_lang=5), dict(EN, default_lang="e"),
             dict(EN, limits={"max_wer": True}), dict(EN, limits={"max_wer": -0.1}), dict(EN, limits={"max_ser": 0.1}),
             dict(EN, slice_limits={"us": {"max_wer": 0.3}}), dict(EN, slice_limits={"lang=en/accent": {"max_wer": 0.3}}),
@@ -393,6 +396,9 @@ class InputTest(Case):
             dict(EN, tolerance=-1), dict(EN, reported=[{"slice": "overall", "metric": "ser", "value": 0.1, "normalisation": "v1"}]),
             dict(EN, reported=[{"slice": "overall", "metric": "wer", "value": "0.1", "normalisation": "v1"}]),
             dict(EN, reported=[{"slice": "overall", "metric": "wer", "value": 0.1, "normalisation": 5}]),
+            dict(EN, required_slices={"lang": ["EN"]}), dict(EN, required_slices={"lang": ["en-GB"]}),
+            dict(EN, slice_limits={"lang=EN": {"max_wer": 0.3}}),
+            dict(EN, reported=[{"slice": "lang=en-GB", "metric": "wer", "value": 0.1, "normalisation": "v1"}]),
         ]
         for cfg in bad_configs:
             with self.subTest(cfg=cfg):
@@ -428,6 +434,27 @@ class InputTest(Case):
         self.assertIn("VOI-02", " ".join(out["not_run"]))
         finding = json.loads(run_checker([p, "--json"]).stdout)["findings"][0]
         self.assertEqual(set(finding), {"id", "severity", "file", "line", "message", "evidence", "remediation"})
+
+    def test_fail_verdict_counts_fails_apart_from_warnings_and_names_checks_not_run(self):
+        folder = self.tmpdir()
+        p = self.pairs([{"ref": "turn left now", "hyp": "turn right now"}], folder)
+        last = run_checker([p, "--config", self.config(dict(EN, limits={"max_wer": 0.1}), folder)]).stdout.splitlines()[-1]
+        self.assertRegex(last, r"^voice-eval FAIL - .*: 1 failing, 0 warnings")
+        self.assertIn("not run: VOI-02, VOI-03", last)
+        proc = run_checker([p, "--config", self.config(EN_OFF, folder), "--strict"])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(": 0 failing, 1 warnings", proc.stdout.splitlines()[-1])
+
+    def test_format_controls_in_printed_names_are_shown_as_code_points(self):
+        rlo = chr(0x202E)
+        folder = self.tmpdir()
+        p = self.pairs([{"ref": "a", "hyp": "a", "slices": {"accent": "us" + rlo + "x"}}], folder)
+        proc = run_checker([p, "--config", self.config(EN, folder)])
+        self.assertNotIn(rlo, proc.stdout)
+        self.assertIn("accent=us<U+202E>x", proc.stdout)
+        proc = self.assert_exit2([os.path.join(folder, "missing" + rlo + ".jsonl")])
+        self.assertNotIn(rlo, proc.stderr)
+        self.assertIn("missing<U+202E>.jsonl", proc.stderr)
 
     def test_self_test_is_one_counted_line(self):
         proc = run_checker(["--self-test"])

@@ -11,8 +11,9 @@ references/export-format.md. Checks:
     GRG-03  every relation's source and target is an existing entity
     GRG-04  warning: two entities share a type and a normalised name and
             neither lists the other in distinct_from
-    GRG-05  members are entities, no community is empty, one community per
-            entity per level
+    GRG-05  members are entities, no community is empty or lists a member
+            twice, one community per entity per level (an entity in no
+            level-0 community: warning)
     GRG-06  level 0 has no parent; any other level has a parent one level up
             whose members include its own
     GRG-07  a summary's community exists, it names only members and cites
@@ -41,7 +42,8 @@ Exit codes:
     1  at least one check failed
     2  bad usage; a missing, unreadable or non-UTF-8 file; malformed JSON or
        JSON Lines; a key stated twice; a number too long to read; a section
-       that is not a list; no entity or no question; an internal error.
+       that is not a list; no entity or no question; for --self-test, no
+       graph_rag_selftest.py beside this script; an internal error.
        One line on stderr, never a traceback.
 """
 
@@ -53,6 +55,7 @@ import re
 import reprlib
 import sys
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -71,8 +74,12 @@ KINDS = {"chunk": "chunks", "entity": "entities", "relation": "relations",
 SCOPES = ("local", "global")
 CHECK_IDS = tuple(f"GRG-{n:02d}" for n in range(1, 12))
 TATWEEL = "ـ"
-NON_ALNUM_RE = re.compile(r"[\W_]+")
-CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # line breaks and terminal controls
+# Combining marks are dropped after a letter of these scripts (accents, vowel points) and kept
+# after any other, where they carry the word (a Devanagari or Thai vowel sign).
+DROP_MARKS_AFTER = ("LATIN", "GREEK", "CYRILLIC", "ARABIC", "HEBREW")
+MAX_MESSAGE = 1000  # characters; a longer message keeps its start and its end
+# line breaks, terminal controls, and the bidi and zero-width controls that can reorder or hide text
+CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
 SHORT = reprlib.Repr()  # evidence stays short and shallow, whatever the input holds
 SHORT.maxstring = SHORT.maxother = 80
 
@@ -156,6 +163,8 @@ def json_lines(text: str, label: str) -> list[tuple[int, Any]]:
 
 
 def finding(cid: str, severity: str, file: str, line: int, message: str, evidence: str = "") -> dict[str, Any]:
+    if len(message) > MAX_MESSAGE:  # a value from the export can be any length
+        message = f"{message[:MAX_MESSAGE // 2]} ... {message[-MAX_MESSAGE // 2:]}"
     return {"id": cid, "severity": severity, "file": file, "line": line, "message": message,
             "evidence": evidence, "remediation": REMEDIATION[cid]}
 
@@ -371,11 +380,21 @@ def check_dangling(graph: dict) -> list:
     return found
 
 
+def is_mark(ch: str) -> bool:
+    return unicodedata.category(ch).startswith("M")
+
+
 def normalise(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    kept = "".join(ch for ch in decomposed if not unicodedata.combining(ch) and ch != TATWEEL)
-    folded = unicodedata.normalize("NFKC", kept).casefold()
-    return NON_ALNUM_RE.sub(" ", folded).strip()
+    kept, script = [], ""
+    for ch in unicodedata.normalize("NFKD", text):
+        if not is_mark(ch):
+            script = unicodedata.name(ch, "").split(" ")[0]
+        elif script in DROP_MARKS_AFTER:
+            continue
+        if ch != TATWEEL:
+            kept.append(ch)
+    folded = unicodedata.normalize("NFKC", "".join(kept)).casefold()
+    return " ".join("".join(ch if ch.isalnum() or is_mark(ch) else " " for ch in folded).split())
 
 
 def undecided(group: list[dict]) -> list[str]:
@@ -418,6 +437,9 @@ def check_membership(graph: dict) -> list:
         members = com.get("members")
         if members is not None and not members:
             found.append(fail("GRG-05", graph, com, f"{label(com)} has no member"))
+        repeated = [m for m, n in Counter(members or ()).items() if n > 1]
+        if repeated:
+            found.append(fail("GRG-05", graph, com, f"{label(com)} lists {listed(repeated)} more than once"))
         for member in members or ():
             if member not in entities:
                 found.append(fail("GRG-05", graph, com, f"{label(com)} member {member} is not an entity"))
@@ -427,7 +449,18 @@ def check_membership(graph: dict) -> list:
             if other != com["id"]:
                 found.append(fail("GRG-05", graph, com,
                                   f"entity {member} is a member of {other} and {com['id']} on level {com['level']}"))
-    return found
+    return found + unclustered(graph)
+
+
+def unclustered(graph: dict) -> list:
+    """Warn once on the entities in no level-0 community: no community summary covers them."""
+    roots = [com for com in graph["lists"]["communities"] if com.get("level") == 0]
+    clustered = {member for com in roots for member in com.get("members") or ()}
+    loose = [eid for eid in graph["by_id"]["entities"] if eid not in clustered]
+    if not loose:
+        return []
+    message = f"{len(loose)} entities are in no level-0 community ({listed(loose)}), so global search cannot see them"
+    return [fail("GRG-05", graph, graph["by_id"]["entities"][loose[0]], message, "WARN")]
 
 
 def parent_problem(graph: dict, com: dict) -> str | None:
@@ -441,7 +474,8 @@ def parent_problem(graph: dict, com: dict) -> str | None:
         return f"parent {parent_id} is not a community"
     if "level" in parent and parent["level"] != level - 1:
         return f"is on level {level} but its parent {parent_id} is on level {parent['level']}"
-    outside = [m for m in com.get("members") or () if m not in set(parent.get("members") or ())]
+    parent_members = set(parent.get("members") or ())
+    outside = [m for m in com.get("members") or () if m not in parent_members]
     if outside and "members" in parent:
         return f"members {listed(outside)} are not members of its parent {parent_id}"
     return None
@@ -621,7 +655,7 @@ def check_eval(graph: dict, eval_file: str, questions: list) -> tuple[list, list
                              f"only {systems[0]} answers: no plain vector RAG arm on the same questions"))
     for qid, line, answers in answered:
         missing = [s for s in systems if s not in answers]
-        if missing and len(systems) > 1:
+        if missing:
             found.append(finding("GRG-11", "FAIL", eval_file, line, f"question {qid} has no answer from {listed(missing)}"))
     return found, []
 
@@ -661,7 +695,7 @@ def print_report(found: list, skipped: list[str], export: dict, eval_file: str |
         return EXIT_FAIL if failed else EXIT_OK
     for f in found:
         where = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
-        message = CONTROL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", f["message"])  # one line per finding
+        message = CONTROL_RE.sub(lambda m: ascii(m.group())[1:-1], f["message"])  # one line per finding
         print(f"{f['severity']}  {f['id']}  {where}  {message}")
     if failed:
         return EXIT_FAIL
@@ -672,50 +706,8 @@ def print_report(found: list, skipped: list[str], export: dict, eval_file: str |
 
 # ---------------------------------------------------------------- self-test
 
-def _good_export() -> dict[str, Any]:
-    entity = lambda i, name, kind, chunks, at: {"id": i, "name": name, "type": kind, "source_chunks": chunks, "updated_at": at}  # noqa: E731
-    return {
-        "graph_version": 2,
-        "chunks": [{"id": c} for c in ("c1", "c2", "c3", "c4")],
-        "entities": [entity("e1", "Acme Corp", "organization", ["c1"], 1), entity("e2", "Jane Doe", "person", ["c1", "c2"], 1),
-                     entity("e3", "Berlin", "geo", ["c3"], 2), entity("e4", "Globex", "organization", ["c3", "c4"], 2)],
-        "relations": [{"id": "r1", "source": "e2", "target": "e1", "source_chunks": ["c1"]},
-                      {"id": "r2", "source": "e4", "target": "e3", "source_chunks": ["c4"]}],
-        "communities": [{"id": "k0", "level": 0, "members": ["e1", "e2", "e3", "e4"], "updated_at": 2},
-                        {"id": "k1", "level": 1, "parent": "k0", "members": ["e1", "e2"], "updated_at": 1},
-                        {"id": "k2", "level": 1, "parent": "k0", "members": ["e3", "e4"], "updated_at": 2}],
-        "summaries": [{"id": "s0", "community": "k0", "entities": ["e1", "e4"], "source_chunks": ["c1", "c3"], "built_at": 2},
-                      {"id": "s1", "community": "k1", "entities": ["e1", "e2"], "source_chunks": ["c2"], "built_at": 1},
-                      {"id": "s2", "community": "k2", "entities": ["e3"], "source_chunks": ["c4"], "built_at": 2}],
-    }
-
-
-def _good_eval() -> list[dict[str, Any]]:
-    answer = lambda **cites: dict({"text": "an answer"}, **cites)  # noqa: E731
-    return [{"id": "q1", "scope": "local", "question": "Who does Jane Doe work for?",
-             "answers": {"graphrag": answer(cited_chunks=["c1"]), "vector-rag": answer(cited_chunks=["c1"])}},
-            {"id": "q2", "scope": "global", "question": "What are the main themes?",
-             "answers": {"graphrag": answer(cited_summaries=["s0"]), "vector-rag": answer(cited_chunks=["c3"])}}]
-
-
-SELF_TEST_FAULTS = (
-    ("GRG-01", lambda g, q: g["entities"][0].pop("name")),
-    ("GRG-02", lambda g, q: g["entities"][1].update(source_chunks=[])),
-    ("GRG-03", lambda g, q: g["relations"][0].update(target="e9")),
-    ("GRG-04", lambda g, q: g["entities"].append({"id": "e5", "name": "ACME corp.", "type": "Organization",
-                                                  "source_chunks": ["c1"]})),
-    ("GRG-05", lambda g, q: g["communities"][2]["members"].append("e1")),
-    ("GRG-06", lambda g, q: g["communities"][1].update(parent=None)),
-    ("GRG-07", lambda g, q: g["summaries"][1].update(entities=["e3"])),
-    ("GRG-08", lambda g, q: g["summaries"][2].update(built_at=1)),
-    ("GRG-09", lambda g, q: q.pop()),
-    ("GRG-10", lambda g, q: q[0]["answers"]["graphrag"].update(cited_chunks=["c9"])),
-    ("GRG-11", lambda g, q: q[1]["answers"].pop("vector-rag")),
-)
-
-
-def self_test_case(change: Any) -> set[str]:
-    graph, questions = _good_export(), _good_eval()
+def self_test_case(cases: Any, change: Any) -> set[str]:
+    graph, questions = cases.good_export(), cases.good_eval()
     if change is not None:
         change(graph, questions)
     export = export_from_object(graph, "<self-test>")
@@ -724,18 +716,27 @@ def self_test_case(change: Any) -> set[str]:
 
 
 def run_self_test() -> int:
-    clean = self_test_case(None)
+    sys.dont_write_bytecode = True  # no __pycache__ beside an installed copy
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import graph_rag_selftest as cases
+    except ModuleNotFoundError as exc:
+        if exc.name != "graph_rag_selftest":
+            raise
+        sys.stderr.write("error: graph_rag_selftest.py is missing; it must sit beside this script\n")
+        return EXIT_ERROR
+    clean = self_test_case(cases, None)
     if clean:
         sys.stderr.write(f"self-test failed: the clean export was reported under {sorted(clean)}\n")
         return EXIT_FAIL
-    for cid, change in SELF_TEST_FAULTS:
-        reported = self_test_case(change)
+    for cid, change in cases.FAULTS:
+        reported = self_test_case(cases, change)
         if cid not in reported:
             sys.stderr.write(f"self-test failed: the planted {cid} fault was not reported (got {sorted(reported)})\n")
             return EXIT_FAIL
-    total = len(SELF_TEST_FAULTS) + 1
+    total = len(cases.FAULTS) + 1
     print(f"graph-rag-check self-test OK ({total}/{total} cases: the clean export passed and "
-          f"{len(SELF_TEST_FAULTS)} planted faults were caught)")
+          f"{len(cases.FAULTS)} planted faults were caught)")
     return EXIT_OK
 
 

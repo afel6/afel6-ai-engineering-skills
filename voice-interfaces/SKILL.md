@@ -7,7 +7,7 @@ description: "Use when building or testing a voice interface, English first: cas
 
 Build products people talk to, and prove they hear and speak well for the people who use them. English is the default language; Arabic and every other language are supported locales with their own normalisation, slices and voices. Measure every choice on your own audio, per slice and per stage, before you trust a vendor's number.
 
-Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+Scripts need Python 3.10+ (`python`, or `py -3` on Windows; `python3` where `python` is missing).
 
 ## Which skill wins
 
@@ -42,7 +42,7 @@ Details: `references/asr-and-normalisation.md`.
 
 ## 4. Normalise before you score
 
-- Declare the normaliser per language, apply it to references and hypotheses alike, and print it beside every score. The English `standard` profile casefolds, drops fillers, expands the general contractions of Whisper's table, turns spelled numbers into digits, splits digits, and removes punctuation.
+- Declare the normaliser per language, apply it to references and hypotheses alike, and print it beside every score. The English `standard` profile casefolds, drops fillers, expands the general contractions of Whisper's table, turns spelled numbers into digits, splits digits, and removes punctuation; it also folds the Arabic-script spelling variants and digits of code-switched words, which leaves Latin text unchanged.
 - WER is the headline for English. Pool edits over a slice; never average per-utterance rates. Give a second reference where two writings are both right.
 
 ## 5. TTS that says values right
@@ -57,7 +57,8 @@ Details: `references/tts.md`.
 
 - Read back critical entities (amounts, dates, account numbers, addresses, the action) in a fixed spoken form and get an explicit yes before acting; on "no", ask for that one value again.
 - Reprompt differently on no input or no match, offer keypad entry for digits on calls, and escalate to a human with the collected context.
-- Phone audio is 8 kHz; carrier delay adds to every turn; outbound AI-voice calls in the US need prior express consent under the FCC's 2024 ruling on the TCPA.
+- Calls over the public phone network arrive as 8 kHz G.711 audio, while a G.722 or WebRTC leg can be wideband: tag the rate you receive. Carrier delay adds to every turn.
+- Outbound AI-voice calls in the US need prior express consent under the FCC's 2024 ruling on the TCPA, and prior express written consent when they advertise or telemarket (47 CFR 64.1200(a)(2)-(3)).
 
 Details: `references/dialogue-and-telephony.md`.
 
@@ -77,9 +78,9 @@ Details: `references/eval-set-and-checker.md`.
 
 ## 9. Other languages, Arabic included
 
-- An explicit language choice beats detection; detect with a measured confidence and fall back to the session language or ask. Code-switching is normal speech: give it a slice.
+- An explicit language choice beats detection; detect with a measured confidence and fall back to the session language or ask. Code-switching is normal speech: tag the utterance with its main language and give it a slice.
 - `en` and `ar` have their own profiles; every other language uses the generic profile.
-- Arabic: dialect slices (MSA, Gulf, Egyptian, Levantine, Maghrebi, Iraqi), the Arabic profile, CER beside WER, diacritised TTS, and right-to-left display rules only where Arabic text is shown.
+- Arabic: dialect slices (MSA, Gulf, Najdi, Hijazi, Egyptian, Levantine, Maghrebi, Iraqi), the Arabic profile, CER beside WER, diacritised TTS, and right-to-left display rules only where Arabic text is shown.
 
 Details: `references/locales.md`, `references/arabic.md`, `references/bidi-display.md`.
 

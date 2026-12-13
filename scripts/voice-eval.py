@@ -8,28 +8,15 @@ or the generic profile for any other language), prints WER and CER overall,
 per language and per slice tag, and runs these checks (input format and
 details: the skill's references/eval-set-and-checker.md):
 
-  VOI-01  Every language in the pairs has a declared profile (else it is
-          scored raw and fails). A step off or left out is a warning.
-  VOI-02  Every reported figure names its normalisation. A WER reported for a
-          slice that holds Arabic pairs with no CER beside it is a warning.
-  VOI-03  Every reported figure equals the recomputed rate within the
-          tolerance; a slice with no pairs or no reference text fails.
-  VOI-04  Every required slice holds min_utterances pairs; a pair with no
-          tag for a required dimension is a warning.
-  VOI-05  Overall, required and slice_limits slices are within max_wer and
-          max_cer; the limits of "lang=xx" also apply to slices scoped to xx.
-  VOI-06  Isolates and embeddings in a right-to-left display string balance
-          in each paragraph; embeddings are a warning.
-  VOI-07  No number in a right-to-left display string is moved by the
-          Unicode Bidirectional Algorithm (UAX #9).
-  VOI-08  (warning) A right-to-left display line's direction is that of most
-          of its strong characters.
-  VOI-09  With --turns: per-stage and end-to-end latency percentiles
-          (nearest rank) are within the config's latency budget; a stage that
-          runs backwards fails; a turn missing a mark is a warning.
-
-VOI-06 to VOI-08 read a display string only when its pair is Arabic, its
-display_dir is "rtl", or it holds a right-to-left letter.
+  VOI-01  every language in the pairs has a declared normalisation profile
+  VOI-02  every reported figure names its normalisation (CER beside Arabic WER)
+  VOI-03  every reported figure equals the rate recomputed from the pairs
+  VOI-04  every required slice holds at least min_utterances pairs
+  VOI-05  overall, required and limited slices are within max_wer and max_cer
+  VOI-06  isolates and embeddings in a right-to-left display string balance
+  VOI-07  numbers in a right-to-left display string that UAX #9 moves
+  VOI-08  (warning) a display line's direction is that of most of its letters
+  VOI-09  with --turns: latency percentiles per stage are within the budget
 
 Usage:
     python voice-eval.py <pairs.jsonl> --config <config.json> [--json] [--strict]
@@ -60,7 +47,7 @@ sys.dont_write_bytecode = True  # an installed skill folder stays as it was inst
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from voice_text import (PROFILE_STEPS, STEP_FUNCS, check_display, has_rtl, normalise, profile_of,
-                            score_pair, standard)
+                            score_pair, standard, visible)
 except ModuleNotFoundError as _missing:
     if _missing.name != "voice_text":
         raise
@@ -113,7 +100,6 @@ class Config(NamedTuple):
     latency: Latency | None = None
 
 
-# ---------------------------------------------------------------- metrics
 def _keys(pair: Pair) -> list[str]:
     keys = ["overall", f"lang={pair.lang}"]
     for dim, val in pair.slices.items():
@@ -143,7 +129,6 @@ def nearest_rank(times: list[float], percentile: Fraction) -> float:
     return times[max(math.ceil(percentile * len(times) / 100), 1) - 1]
 
 
-# ---------------------------------------------------------------- reading input
 def _no_duplicates(items: list[tuple[str, Any]]) -> dict[str, Any]:
     keys = [key for key, _ in items]
     if len(set(keys)) != len(keys):
@@ -267,7 +252,6 @@ def parse_turn(obj: Any, line: int) -> Turn:
     return Turn(line, {name: _finite(ms, f"{where}: marks[{name!r}]") for name, ms in obj["marks"].items()})
 
 
-# ---------------------------------------------------------------- reading the config
 def _limits(value: Any, where: str) -> dict[str, float]:
     if not isinstance(value, dict):
         raise InputError(f"{where} must be an object")
@@ -285,8 +269,9 @@ def _slice_key(key: Any, where: str) -> str:
     scope, _, rest = text.partition("/") if scoped else ("", "", text)
     dim, eq, val = rest.partition("=")
     scope_ok = not scoped or (LANG_KEY.fullmatch(scope[len("lang="):]) and dim != "lang")
-    if not (dim and eq and val and "/" not in dim and scope_ok):
-        raise InputError(f'{where}: slice {key!r} must be "overall", "dimension=value" or "lang=xx/dimension=value"')
+    if not (dim and eq and val and "/" not in dim and scope_ok and (dim != "lang" or LANG_KEY.fullmatch(val))):
+        raise InputError(f'{where}: slice {key!r} must be "overall", "dimension=value" or "lang=xx/dimension=value", '
+                         'xx a lower-case primary language subtag such as "en"')
     return text
 
 
@@ -324,6 +309,9 @@ def _required(value: Any, where: str) -> tuple[tuple[str | None, str, tuple[str,
             _dimension(dim, f"{where}: required_slices")
         if not isinstance(vals, list) or not vals or not all(isinstance(v, str) and v for v in vals):
             raise InputError(f"{where}: required_slices[{spec!r}] must be a non-empty list of non-empty strings")
+        if dim == "lang" and not all(LANG_KEY.fullmatch(v) for v in vals):
+            raise InputError(f'{where}: required_slices["lang"] values must be lower-case primary language subtags '
+                             'such as "en"; pairs are grouped by that subtag')
         out.append((scope[5:] or None, dim, tuple(vals)))
     return tuple(out)
 
@@ -400,7 +388,6 @@ def parse_config(data: Any, where: str) -> Config:
     )
 
 
-# ---------------------------------------------------------------- checks
 REMEDIATION = {
     "VOI-01": 'Declare a profile for every language under "normalisation" ("standard" or every step as true '
               "or false) and quote scores only with that config.",
@@ -565,12 +552,19 @@ def _stage_findings(name: str, start: str, end: str, have: list[tuple[int, float
     return out
 
 
+def _elapsed(turn: Turn, start: str, end: str) -> tuple[int, float]:
+    ms = turn.marks[end] - turn.marks[start]
+    if not math.isfinite(ms):
+        raise InputError(f"turns line {turn.line}: the time from {start} to {end} is too large to compare")
+    return turn.line, ms
+
+
 def evaluate_latency(turns: list[Turn], latency: Latency, label: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     marks = latency.marks
     stages = [(end, start, end) for start, end in zip(marks, marks[1:])] + [("total", marks[0], marks[-1])]
     report, findings = {}, []
     for name, start, end in stages:
-        have = [(t.line, t.marks[end] - t.marks[start]) for t in turns if start in t.marks and end in t.marks]
+        have = [_elapsed(t, start, end) for t in turns if start in t.marks and end in t.marks]
         missing = [t.line for t in turns if start not in t.marks or end not in t.marks]
         times = sorted(ms for _, ms in have if ms >= 0)
         budget = latency.budget.get(name, {})
@@ -621,7 +615,6 @@ def evaluate_pairs(pairs: list[Pair], cfg: Config, max_chars: int, pairs_label: 
             "not_run": [text for missing, text in gaps if missing]}
 
 
-# ---------------------------------------------------------------- output
 def _rate_text(name: str, rate: float | None, edits: int, units: int, unit: str) -> str:
     if rate is None:
         return f"{name} n/a (0 reference {unit})"
@@ -631,35 +624,39 @@ def _rate_text(name: str, rate: float | None, edits: int, units: int, unit: str)
 def print_scores(result: dict[str, Any]) -> None:
     norm = result["normalisation"]
     if norm is None:
-        print("normalisation: not declared (raw scores)")
+        say("normalisation: not declared (raw scores)")
     for lang, entry in (norm or {}).items():
         on = [s for s, v in entry["steps"].items() if v]
         off = [s for s, v in entry["steps"].items() if not v]
-        print(f"normalisation {lang} ({entry['profile']} profile): " + (", ".join(on) or "every step off")
-              + (f" (off: {', '.join(off)})" if on and off else ""))
+        say(f"normalisation {lang} ({entry['profile']} profile): " + (", ".join(on) or "every step off")
+            + (f" (off: {', '.join(off)})" if on and off else ""))
     for key, s in [("overall", result["overall"]), *result["slices"].items()]:
-        print(f"{key}: {s['utterances']} pairs, {_rate_text('WER', s['wer'], s['word_edits'], s['ref_words'], 'words')}, "
+        say(f"{key}: {s['utterances']} pairs, {_rate_text('WER', s['wer'], s['word_edits'], s['ref_words'], 'words')}, "
               f"{_rate_text('CER', s['cer'], s['char_edits'], s['ref_chars'], 'characters')}")
 
 
-def print_text(result: dict[str, Any], label: str, failing: int) -> None:
+def say(line: str) -> None:
+    """Print a line with format controls shown as <U+XXXX>, so no file name or tag can reorder it."""
+    print(visible(line))
+
+
+def print_text(result: dict[str, Any], label: str, failed: int, warnings: int, strict: bool) -> None:
     if result["overall"] is not None:
         print_scores(result)
     for name, s in (result["latency"] or {}).get("stages", {}).items():
         shown = ", ".join(f"{k} n/a" if v is None else f"{k} {v:g} ms" for k, v in s["percentiles"].items())
         budget = ", ".join(f"{k} {v:g} ms" for k, v in s["budget"].items())
-        print(f"latency {name}: {s['turns']} turns, {shown}" + (f" (budget {budget})" if budget else ""))
+        say(f"latency {name}: {s['turns']} turns, {shown}" + (f" (budget {budget})" if budget else ""))
     for f in result["findings"]:
-        print(f"{f['severity']}  {f['id']}  {f['file']}:{f['line']}  {f['message']}")
-    warnings = sum(1 for f in result["findings"] if f["severity"] == "WARN")
-    if failing:
-        print(f"{TOOL} FAIL - {label}: {failing} failing, {warnings} warnings")
-        return
+        say(f"{f['severity']}  {f['id']}  {f['file']}:{f['line']}  {f['message']}")
     tail = f"; not run: {'; '.join(result['not_run'])}" if result["not_run"] else ""
-    print(f"{TOOL} OK - {label} ({CHECK_RANGE}: no failing check, {warnings} warnings{tail})")
+    if failed or (strict and warnings):
+        held = " (--strict fails warnings)" if strict and warnings else ""
+        say(f"{TOOL} FAIL - {label}: {failed} failing, {warnings} warnings{held}{tail}")
+    else:
+        say(f"{TOOL} OK - {label} ({CHECK_RANGE}: no failing check, {warnings} warnings{tail})")
 
 
-# ---------------------------------------------------------------- self-test
 def _self_test_cases() -> list[tuple[str, Callable[[], bool]]]:
     en = {"normalisation": {"en": "standard"}}
     rows = [{"ref": "turn left now", "hyp": "turn right now", "slices": {"accent": "us"}},
@@ -719,10 +716,9 @@ def run_self_test() -> int:
     return EXIT_OK
 
 
-# ---------------------------------------------------------------- command line
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> Any:
-        sys.stderr.write(f"{TOOL}: {message}\n")
+        sys.stderr.write(f"{TOOL}: {visible(message)}\n")
         raise SystemExit(EXIT_ERROR)
 
 
@@ -780,21 +776,22 @@ def main(argv: list[str] | None = None) -> int:
     try:
         paths, result = run(args)
     except InputError as exc:
-        sys.stderr.write(f"{TOOL}: {exc}\n")
+        sys.stderr.write(f"{TOOL}: {visible(str(exc))}\n")
         return EXIT_ERROR
-    failing = sum(1 for f in result["findings"] if f["severity"] == "FAIL" or args.strict)
+    failed = sum(1 for f in result["findings"] if f["severity"] == "FAIL")
+    warnings = sum(1 for f in result["findings"] if f["severity"] == "WARN")
     if args.json:
-        warnings = sum(1 for f in result["findings"] if f["severity"] == "WARN")
-        print(json.dumps({**paths, **result, "failed": failing, "warnings": warnings}, ensure_ascii=False, indent=2))
+        print(json.dumps({**paths, **result, "failed": failed, "warnings": warnings}, ensure_ascii=False, indent=2,
+                         allow_nan=False))
     else:
-        print_text(result, paths["file"] or paths["turns"], failing)
-    return EXIT_FAIL if failing else EXIT_OK
+        print_text(result, paths["file"] or paths["turns"], failed, warnings, args.strict)
+    return EXIT_FAIL if failed or (args.strict and warnings) else EXIT_OK
 
 
 if __name__ == "__main__":
     try:
         CODE = main()
     except Exception as _exc:  # fail closed: one clean line, never a traceback
-        sys.stderr.write(f"{TOOL}: internal error: {type(_exc).__name__}: {_exc}\n")
+        sys.stderr.write(f"{TOOL}: internal error: {type(_exc).__name__}: {visible(str(_exc))}\n")
         CODE = EXIT_ERROR
     raise SystemExit(CODE)

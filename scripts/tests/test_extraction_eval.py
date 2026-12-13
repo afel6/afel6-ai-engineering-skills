@@ -15,13 +15,16 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 sys.dont_write_bytecode = True
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SCRIPT = os.path.join(REPO_ROOT, "scripts", "extraction-eval.py")
 RUN_TIMEOUT_SECONDS = 120
+BEYOND_DECIMAL = "1e99999999999999999999"   # an exponent no exact decimal can hold
 
 _SPEC = importlib.util.spec_from_file_location("extraction_eval", SCRIPT)
 EXT = importlib.util.module_from_spec(_SPEC)
@@ -162,11 +165,18 @@ class PassAndGoldChecks(Case):
         code, result, _ = self.evaluate([gold_row(41, record())], [pred_row("41", record())])
         self.assertEqual(code, 0)
         self.assertEqual(result["records"], 1)
+        for spelling, text_id in (("1e2", "100"), ("41.0", "41"), ("4.1e1", "41")):
+            with self.subTest(spelling):
+                line = json.dumps(gold_row("X", record())).replace('"X"', spelling, 1)
+                code, result, err = self.evaluate([line], [pred_row(text_id, record())])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(result["records"], 1)
 
 
 class ParseAndSchemaChecks(Case):
     def test_ext03_unparsable_outputs_are_reported_and_count_as_invalid(self):
-        raws = ["{not json", '{"vendor": "A", "vendor": "B"}', "NaN", "[1, 2]", "[" * 100000]
+        raws = ["{not json", '{"vendor": "A", "vendor": "B"}', "NaN", "[1, 2]", "[" * 100000,
+                '{"total": %s}' % BEYOND_DECIMAL]
         for raw in raws:
             with self.subTest(raw=raw[:20]):
                 code, result, _ = self.evaluate([gold_row("a", record())], [{"id": "a", "raw": raw}])
@@ -230,6 +240,8 @@ class ParseAndSchemaChecks(Case):
             "date-time needs an offset": dict(good, at="2026-03-05T10:00:00"),
             "date-time needs T, not a space": dict(good, at="2026-03-05 10:00:00Z"),
             "date-time impossible hour": dict(good, at="2026-03-05T25:00:00Z"),
+            "date-time offset hour above 23": dict(good, at="2016-12-31T23:59:59+24:00"),
+            "date-time offset minute above 59": dict(good, at="2026-03-05T10:00:00+23:99"),
             "anyOf": dict(good, ref=True),
         }
         code, result, _ = self.evaluate([gold_row("a", good)], [pred_row("a", good)], schema=schema)
@@ -239,6 +251,15 @@ class ParseAndSchemaChecks(Case):
                 code, result, _ = self.evaluate([gold_row("a", good)], [pred_row("a", rec)], schema=schema)
                 self.assertEqual(result["valid"], 0, label)
                 self.assertIn("EXT-04", self.ids(result, "WARN"))
+
+    def test_year_0000_is_a_valid_rfc_3339_year(self):
+        schema = copy.deepcopy(SCHEMA)
+        schema["properties"]["received"] = {"type": "string", "format": "date-time"}
+        rec = record(issued="0000-02-29", received="0000-02-29T12:00:00Z")
+        code, result, _ = self.evaluate([gold_row("a", rec)], [pred_row("a", rec)], schema=schema)
+        self.assertEqual(code, 0, result["findings"])
+        code, result, _ = self.evaluate([gold_row("a", record(issued="0001-02-29"))], [pred_row("a", record())])
+        self.assertIn("EXT-01", self.ids(result, "FAIL"))
 
     def test_whole_float_is_a_valid_integer_and_null_is_allowed_by_type_list(self):
         schema = copy.deepcopy(SCHEMA)
@@ -345,6 +366,15 @@ class PerRecordFile(Case):
         self.assertEqual(rows, [{"id": "a", "correct": True}, {"id": "b", "correct": False},
                                 {"id": "7", "correct": False}])
 
+    def test_per_record_keeps_an_id_that_utf8_cannot_encode(self):
+        lone = chr(0xD800)
+        out = self.path("run.jsonl")
+        code, _, err = self.evaluate([json.dumps(gold_row(lone, record()))], [json.dumps(pred_row(lone, record()))],
+                                     "--per-record", out)
+        self.assertEqual(code, 0, err)
+        with open(out, encoding="utf-8") as handle:
+            self.assertEqual([json.loads(line) for line in handle], [{"id": lone, "correct": True}])
+
     def test_per_record_into_a_missing_folder_exits_2(self):
         code, _, err = self.evaluate([gold_row("a", record())], [pred_row("a", record())],
                                      "--per-record", self.path(os.path.join("no-such-dir", "run.jsonl")))
@@ -387,6 +417,22 @@ class Normalisation(Case):
                                      "--normalize", "received=date"), 1)
         self.assertEqual(self.scores("received", "2026-03-06", "06/03/2026", "--normalize", "received=date"), 0)
         self.assertEqual(self.scores("received", "2026-02-30", "20260230", "--normalize", "received=date"), 0)
+        self.assertEqual(self.scores("received", "0000-03-05", "00000305", "--normalize", "received=date"), 1)
+        long_fraction = "2026-03-05T10:00:00.1234567+02:00"
+        self.assertEqual(self.scores("received", long_fraction, "2026-03-05T08:00:00.12345670Z",
+                                     "--normalize", "received=date"), 1)
+        self.assertEqual(self.scores("received", long_fraction, "2026-03-05T08:00:00.1234568Z",
+                                     "--normalize", "received=date"), 0)
+        self.assertEqual(self.scores("received", "2026-03-05T10:00:00+22:99", "2026-03-04T10:21:00Z",
+                                     "--normalize", "received=date"), 0)
+
+    def test_unicode_rule_joins_nfc_forms_and_drops_format_characters(self):
+        decomposed = unicodedata.normalize("NFD", "Müller AG")
+        self.assertEqual(self.scores("vendor", "Müller AG", decomposed), 0)
+        self.assertEqual(self.scores("vendor", "Müller AG", decomposed, "--normalize", "vendor=unicode"), 1)
+        marked = "شركة النور" + chr(0x200F)
+        self.assertEqual(self.scores("vendor", "شركة النور", marked), 0)
+        self.assertEqual(self.scores("vendor", "شركة النور", marked, "--normalize", "vendor=unicode"), 1)
 
     def test_rules_apply_to_list_items(self):
         self.assertEqual(self.scores("tags", ["Paid"], ["paid"], "--normalize", "tags=case"), 1)
@@ -430,6 +476,25 @@ class Evidence(Case):
                                                 [pred_row("a", record(), evidence)])
                 self.assertIn(code, (0, 1))
                 self.assertIn("EXT-08", self.ids(result))
+
+    def test_ext08_canonically_equal_quotes_are_grounded(self):
+        source = unicodedata.normalize("NFC", "Rechnung der Müller AG, Berlin")
+        quote = unicodedata.normalize("NFD", "Müller AG")
+        code, result, _ = self.evaluate([gold_row("a", record(vendor="Müller AG"), source)],
+                                        [pred_row("a", record(vendor="Müller AG"), {"vendor": quote})])
+        self.assertEqual(code, 0, result["findings"])
+        self.assertEqual(result["quotes_grounded"], 1)
+
+    def test_an_object_quote_is_shown_with_its_number_type(self):
+        code, result, _ = self.evaluate([gold_row("a", record(), self.SOURCE)],
+                                        [pred_row("a", record(), {"vendor": {"a": 1}})])
+        shown = [f["evidence"] for f in result["findings"] if f["id"] == "EXT-08" and f["evidence"]]
+        self.assertEqual(shown, ['{"a": 1}'])
+
+    def test_unreadable_evidence_is_not_called_missing(self):
+        code, result, _ = self.evaluate([gold_row("a", record(), self.SOURCE)],
+                                        [pred_row("a", record(), ["Acme GmbH"])])
+        self.assertIn("EXT-08 grounding: no evidence quote could be read", result["not_checked"])
 
     def test_ext08_no_source_text_is_skipped_not_passed(self):
         code, result, _ = self.evaluate([gold_row("a", record())],
@@ -485,6 +550,26 @@ class SchemaSubset(Case):
         self.assertEqual(result["valid"], 0)
         self.assertGreaterEqual(len([f for f in result["findings"] if f["id"] == "EXT-04"]), 1)
 
+    def test_branching_anyof_refs_are_validated_once_per_node(self):
+        depth = 10
+        defs = {f"D{i}": {"anyOf": [{"$ref": f"#/$defs/D{i + 1}"}] * 3} for i in range(depth)}
+        defs[f"D{depth}"] = {"type": "string"}
+        schema = {"type": "object", "$defs": defs, "properties": {"x": {"$ref": "#/$defs/D0"}}}
+        calls = mock.patch.object(EXT, "validate", wraps=EXT.validate)
+        with calls as counted:
+            code, result, err = self.evaluate([gold_row("a", {"x": 5})], [pred_row("a", {"x": "s"})], schema=schema)
+        self.assertEqual(code, 1, err)
+        self.assertIn("EXT-01", self.ids(result, "FAIL"))
+        self.assertLess(counted.call_count, 1000)
+
+    def test_a_long_ref_chain_is_read_not_taken_for_a_cycle(self):
+        depth = 40
+        defs = {f"D{i}": {"$ref": f"#/$defs/D{i + 1}"} for i in range(depth)}
+        defs[f"D{depth}"] = {"type": "string"}
+        schema = {"type": "object", "$defs": defs, "properties": {"x": {"$ref": "#/$defs/D0"}}}
+        code, result, err = self.evaluate([gold_row("a", {"x": "s"})], [pred_row("a", {"x": "s"})], schema=schema)
+        self.assertEqual(code, 0, err)
+
     def test_schemas_outside_the_subset_exit_2(self):
         broken = {
             "unknown keyword": dict(SCHEMA, properties=dict(SCHEMA["properties"], vendor={"type": "string", "pattern": "^A"})),
@@ -495,6 +580,8 @@ class SchemaSubset(Case):
             "required names no property": dict(SCHEMA, required=["vendor", "ghost"]),
             "empty enum": dict(SCHEMA, properties=dict(SCHEMA["properties"], currency={"enum": []})),
             "not JSON": "{",
+            "minimum beyond decimal range": '{"type": "object", "properties": {"total": '
+                                            '{"type": "number", "minimum": %s}}}' % BEYOND_DECIMAL,
             "bool": "true",
         }
         for label, schema in broken.items():
@@ -531,6 +618,10 @@ class InputErrors(Case):
             "neither record nor raw": (good_gold, [{"id": "a"}]),
             "raw not text": (good_gold, [{"id": "a", "raw": 5}]),
             "empty predictions": (good_gold, []),
+            "gold number beyond decimal range": (['{"id": "a", "record": {"total": %s}}' % BEYOND_DECIMAL], good_pred),
+            "id beyond decimal range": (['{"id": %s, "record": {}}' % BEYOND_DECIMAL], good_pred),
+            "id too long to write out": (['{"id": 1e999999999999999, "record": {}}'], good_pred),
+            "prediction number beyond decimal range": (good_gold, ['{"id": "a", "record": {"total": %s}}' % BEYOND_DECIMAL]),
         }
         for label, (gold, pred) in cases.items():
             with self.subTest(label):

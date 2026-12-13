@@ -1,5 +1,5 @@
 name: "agent-workflow-orchestration"
 title: "Agent Workflow Orchestration"
-description: "Use when running LLM calls, tools, humans or agents as a durable workflow: workflow or agent, the five composable patterns, checkpoints and replay, idempotency keys, retries with jitter, timeouts, sagas, human-wait timeouts, fan-out and loop caps, dead letters, engine choice. Not for one agent's loop (agent-production), framework choice (agent-frameworks) or batch ingest (data-pipelines)."
+description: "Use when running LLM calls, tools or agents as a durable workflow: workflow or agent, five patterns, checkpoints, idempotency keys, retries, timeouts, sagas, human waits, fan-out and loop caps, dead letters, engine choice (Temporal, Inngest, Step Functions, LangGraph, DBOS, Restate). Not for one agent's loop (agent-production), framework choice (agent-frameworks) or batch ingest (data-pipelines)."
 category: "Work and knowledge"
 include_in_prompt: true

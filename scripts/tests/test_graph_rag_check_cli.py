@@ -5,6 +5,7 @@ test_graph_rag_check.py, whose helpers these tests reuse."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -134,6 +135,26 @@ class HostileValueTest(unittest.TestCase):
         self.assertEqual(len(lines), 1, proc.stdout)
         self.assertNotIn("\x1b", proc.stdout)
 
+    def test_bidi_and_zero_width_controls_are_escaped_in_text_output(self):
+        hidden = "".join(map(chr, (0x202E, 0x2066, 0x2069, 0x200B, 0x200F, 0x061C, 0xFEFF)))
+        export = good_export()
+        export["relations"][0]["target"] = "e9" + hidden + "gnp.exe"
+        with tempfile.TemporaryDirectory() as folder:
+            proc = run_process([write_file(folder, "export.json", export)])
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual([ch for ch in hidden if ch in proc.stdout], [])
+        self.assertIn("\\u202e", proc.stdout)
+
+    def test_long_values_are_shortened_in_messages(self):
+        rows = good_eval()
+        rows[0]["scope"] = "x" * 200_000
+        export = good_export()
+        export["y" * 200_000] = []
+        code, report, _, _ = run(export, rows)
+        self.assertEqual(code, 1)
+        self.assertLess(max(len(f["message"]) for f in report["findings"]), 2_000)
+        self.assertTrue(any(f["message"].startswith("questions[0] scope") for f in report["findings"]))
+
     def test_deeply_nested_field_value_is_a_finding_not_an_internal_error(self):
         deep = "[" * 900 + "]" * 900
         text = json.dumps(good_export()).replace('"source_chunks": ["c1"]', '"source_chunks": ' + deep, 1)
@@ -155,6 +176,15 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(len(lines), 1, proc.stdout)
         found = re.search(r"(\d+)/(\d+)", lines[0])
         self.assertTrue(found and found.group(1) == found.group(2) and int(found.group(1)) >= 10, lines[0])
+
+    def test_self_test_without_its_case_file_exits_two_with_one_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = shutil.copyfile(CHECKER, os.path.join(folder, "graph-rag-check.py"))
+            proc = subprocess.run([sys.executable, "-B", alone, "--self-test"], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("graph_rag_selftest.py", proc.stderr)
 
     def test_help_names_every_option(self):
         proc = run_process(["--help"])

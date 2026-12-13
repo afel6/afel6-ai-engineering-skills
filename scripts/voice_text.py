@@ -5,13 +5,15 @@ Normalisation applies Unicode NFC, then every step that is on, in the fixed
 STEPS order, then joins the words with one space. A language uses the steps
 of its profile: "en" (English, the default language), "ar" (Arabic), or
 "generic" for every other language. The "standard" preset of a profile turns
-on all of its steps except, for Arabic, ta_marbuta_to_ha and hamza_carriers;
-that is a house default, not a measured setting.
+on all of its steps except, for Arabic, ta_marbuta_to_ha and hamza_carriers,
+and for the generic profile the Arabic-script letter folds; that is a house
+default, not a measured setting.
 
 The display checks follow the Unicode Bidirectional Algorithm (UAX #9): rules
 P2-P3 (paragraph direction), W2, W4 and W7 (digits after letters, one
-separator between numbers), N1 (spaces between numbers) and X8 (a paragraph
-end closes every control). WER is word edits over reference words, CER
+separator between numbers), N0 and BD16 (bracket pairs), N1 (spaces between
+numbers), X6 and X10 (overrides, the run after an embedding) and X8 (a
+paragraph end closes every control). WER is word edits over reference words, CER
 character edits over reference characters; with several references each
 metric uses the closest one. Standard library only.
 """
@@ -25,16 +27,20 @@ from typing import Any, Callable
 STEPS = ("nfkc", "strip_format_controls", "strip_diacritics", "strip_tatweel", "unify_alef",
          "alef_maqsura_to_ya", "ta_marbuta_to_ha", "hamza_carriers", "digits_to_western", "casefold",
          "drop_fillers", "expand_contractions", "numbers_to_digits", "split_digits", "strip_punctuation")
+# Steps that change Arabic-script code points only, so Arabic words and digits inside speech in another
+# language (a name, a code) are folded as in Arabic; they leave Latin text as it is.
+ARABIC_SCRIPT = ("strip_diacritics", "strip_tatweel", "unify_alef", "alef_maqsura_to_ya")
 PROFILE_STEPS = {
-    "en": ("nfkc", "strip_format_controls", "casefold", "drop_fillers", "expand_contractions",
-           "numbers_to_digits", "split_digits", "strip_punctuation"),
+    "en": ("nfkc", "strip_format_controls", *ARABIC_SCRIPT, "digits_to_western", "casefold", "drop_fillers",
+           "expand_contractions", "numbers_to_digits", "split_digits", "strip_punctuation"),
     "ar": ("nfkc", "strip_format_controls", "strip_diacritics", "strip_tatweel", "unify_alef",
            "alef_maqsura_to_ya", "ta_marbuta_to_ha", "hamza_carriers", "digits_to_western", "casefold",
            "split_digits", "strip_punctuation"),
-    "generic": ("nfkc", "strip_format_controls", "digits_to_western", "casefold", "split_digits",
+    "generic": ("nfkc", "strip_format_controls", *ARABIC_SCRIPT, "digits_to_western", "casefold", "split_digits",
                 "strip_punctuation"),
 }
-STANDARD_OFF = {"ar": frozenset(("ta_marbuta_to_ha", "hamza_carriers"))}
+# Generic covers languages written in Arabic script (Persian, Urdu), whose letters these folds can merge.
+STANDARD_OFF = {"ar": frozenset(("ta_marbuta_to_ha", "hamza_carriers")), "generic": frozenset(ARABIC_SCRIPT)}
 
 ARABIC_MARKS = (0x0600, 0x08FF)  # nonspacing marks in the Arabic blocks count as diacritics
 TATWEEL = "\u0640"
@@ -109,8 +115,12 @@ def _spell_to_digits(match: re.Match[str]) -> str:
             total, current, scale, last = 0, 0, None, None
             continue
         if not _joins(word, last, current, scale):
-            out.append(str(total + current))
-            total, current, scale, last = 0, 0, None, None
+            if word in SCALES and last in ("small", "tens", "hundred"):
+                out.append(str(total))  # a scale not below the last one starts a number with the words before it
+                total, scale = 0, None
+            else:
+                out.append(str(total + current))
+                total, current, scale, last = 0, 0, None, None
         total, current, scale, last = _add(word, total, current, scale)
     out.append(str(total + current))
     return " ".join(out)
@@ -179,6 +189,7 @@ def score_pair(refs: tuple[str, ...], hyp: str) -> dict[str, int]:
 # ---------------------------------------------------------------- right-to-left display checks
 ISOLATE_OPEN = frozenset(("LRI", "RLI", "FSI"))
 EMBED_OPEN = frozenset(("LRE", "RLE", "LRO", "RLO"))
+BRACKET_STACK = 63  # UAX #9 BD16: the bracket stack holds 63 entries
 Found = tuple[str, str, str, str]
 
 
@@ -204,9 +215,13 @@ def _paragraphs(text: str) -> list[tuple[int, str]]:
 
 
 def _control_findings(para: str, offset: int) -> list[Found]:
-    found, stack, embedded = [], [], False
+    found, stack, embedded, overridden = [], [], False, False
     for i, ch in enumerate(para):
         cls, pos = unicodedata.bidirectional(ch), offset + i + 1
+        if cls in ("EN", "AN") and stack and stack[-1][1] == "RLO" and not overridden:
+            overridden = True  # X6: every character inside RLO becomes R, so its digits are drawn in reverse
+            found.append(("VOI-07", "FAIL", f"digits at character {pos} sit inside an RLO override and are "
+                          "drawn in reverse order; use an isolate instead of the override", visible(para)))
         if cls in ISOLATE_OPEN:
             stack.append(("isolate", cls, pos))
         elif cls in EMBED_OPEN:
@@ -236,13 +251,15 @@ def _control_findings(para: str, offset: int) -> list[Found]:
 
 
 def _outside(para: str) -> list[tuple[int, str]]:
-    """(index, bidi class) of characters outside isolates and embeddings; each control span is one 'ISO'."""
+    """(index, bidi class) of characters outside isolates and embeddings. An isolate span is one 'ISO'; an
+    embedding or override span is one strong character of its direction, because the text after it starts
+    at the span's level when that level is the higher one (UAX #9 X10)."""
     seq, depth = [], 0
     for i, ch in enumerate(para):
         cls = unicodedata.bidirectional(ch)
         if cls in ISOLATE_OPEN or cls in EMBED_OPEN:
             if depth == 0:
-                seq.append((i, "ISO"))
+                seq.append((i, "ISO" if cls in ISOLATE_OPEN else cls[0]))
             depth += 1
         elif cls in ("PDI", "PDF"):
             depth = max(0, depth - 1)
@@ -258,9 +275,42 @@ def _base(seq: list[tuple[int, str]], direction: str) -> str:
     return "L" if first == "L" else "R"
 
 
+def _closer(ch: str) -> str | None:
+    """The closing bracket of an opening one. The standard library has no Bidi_Paired_Bracket property, so
+    the pair is found by name (LEFT/RIGHT, OPENING/CLOSING); that covers (), [], {} and their variants."""
+    name = unicodedata.name(ch, "")
+    for opening, closing in (("LEFT", "RIGHT"), ("OPENING", "CLOSING")):
+        if opening in name:
+            try:
+                return unicodedata.lookup(name.replace(opening, closing))
+            except KeyError:
+                return None
+    return None
+
+
+def _ltr_brackets(para: str, seq: list[tuple[int, str]]) -> set[int]:
+    """Opening brackets of pairs (BD16) that hold a left-to-right letter. N0 gives such a pair the direction
+    of a left-to-right line; a pair with none takes the direction of the text before it."""
+    pairs, stack = [], []
+    for k, (i, cls) in enumerate(seq):
+        category = unicodedata.category(para[i]) if cls == "ON" else ""
+        closer = _closer(para[i]) if category == "Ps" else None
+        if closer:
+            if len(stack) == BRACKET_STACK:
+                return set()  # BD16: on overflow the paragraph has no bracket pairs
+            stack.append((closer, k))
+        elif category == "Pe":
+            depth = next((d for d in range(len(stack) - 1, -1, -1) if stack[d][0] == para[i]), None)
+            if depth is not None:
+                pairs.append((stack[depth][1], k))
+                del stack[depth:]
+    return {seq[a][0] for a, b in pairs if any(cls == "L" for _, cls in seq[a + 1:b])}
+
+
 def _spillover(para: str, seq: list[tuple[int, str]]) -> list[Found]:
-    """Left-to-right line: digits after right-to-left text, before the next L letter, join that text."""
-    found, run_start, last_digit = [], None, None
+    """Left-to-right line: digits after right-to-left text, before the next L letter or a bracket pair
+    that holds one, join that text."""
+    found, run_start, last_digit, ltr_brackets = [], None, None, _ltr_brackets(para, seq)
 
     def emit() -> None:
         found.append(("VOI-07", "FAIL", "a number after right-to-left text in a left-to-right line is "
@@ -271,7 +321,7 @@ def _spillover(para: str, seq: list[tuple[int, str]]) -> list[Found]:
         if cls in ("R", "AL"):
             run_start = i if run_start is None else run_start
             last_digit = None
-        elif cls == "L" or cls == "ISO" or unicodedata.category(para[i]) == "Ps":
+        elif cls == "L" or cls == "ISO" or i in ltr_brackets:
             if run_start is not None and last_digit is not None:
                 emit()
             run_start, last_digit = None, None
@@ -345,7 +395,7 @@ def check_display(text: str, direction: str = "auto") -> list[Found]:
     for offset, para in _paragraphs(text):
         controls = _control_findings(para, offset)
         found += controls
-        if any(sev == "FAIL" for _, sev, _, _ in controls):
+        if any(cid == "VOI-06" and sev == "FAIL" for cid, sev, _, _ in controls):
             continue
         seq = _outside(para)
         base = _base(seq, direction)

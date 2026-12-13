@@ -7,17 +7,19 @@ description: "Use when an LLM pulls typed fields from text, emails, transcripts 
 
 Turn unstructured input into records a program can load: one schema, output constrained to it, validation with a capped repair loop, a verbatim quote behind every value, a review queue for what fails, and a field-by-field evaluation that gates each change in CI. The input here is already text; layout parsing and OCR come first, in `document-ingestion-and-ocr`. Depth is in `references/schema-and-output.md`, `references/provenance-and-review.md` and `references/evaluation.md`.
 
+Neighbours: loading extracted records, idempotent upserts and dedupe keys across documents belong to `data-pipelines`; citation faithfulness of a RAG answer belongs to `rag-quality`. Field values, a quote per field and field-level F1 stay here.
+
 ## 1. Write the schema before the prompt
 
-- One JSON Schema file for the record is the contract: the request to the model wraps it with an evidence list, and the validator and the evaluator read it as it is. Version it; a gold set names the schema version it was labelled against.
+- One JSON Schema file for the record is the contract: the request to the model wraps a copy of it with an evidence list (minus the constraints the provider refuses), and the validator and the evaluator read it as it is. Version it; a gold set names the schema version it was labelled against.
 - Give each field one type and one canonical form, written in its `description`: dates as RFC 3339 `full-date` strings, money as a number plus a currency-code field, a quantity as a number plus a unit field (never `"12 kg"` in a number), closed `enum` lists for categories.
 - Decide null against absent once, and write it down. The default here: every field is `required`, and `null` means "the source does not state it". Then an absent key is a broken output, not an answer. A schema that lets keys be omitted must say what absence means, and the gold set must use the same meaning.
-- Keep optional and union-typed fields few: providers cap them (section 2), and each one is a state the gold set must cover.
+- Keep optional and union-typed fields few: providers cap them, and each one is a state the gold set must cover. On Claude every nullable field (`"type": [X, "null"]`) counts toward the 16 union-typed parameters a request allows; past 16, split the record across requests, or make low-value fields optional (24 allowed) and write that absent means "not stated".
 
 ## 2. Get schema-shaped output
 
-- Claude: send the schema as `output_config.format` with `type: "json_schema"`, or pass a Pydantic model to the SDK's `messages.parse()`; use `strict: true` on tools whose inputs must match a schema. Do not prefill the assistant turn or force `tool_choice` (`any` or `tool`) to get JSON: prefill is incompatible with JSON outputs and is rejected by current Claude 5.x models, and forced tool choice is rejected by the newest of them.
-- Know the limits (Anthropic structured outputs docs, December 2026): no recursive schemas, `oneOf` or `not`; numeric and string-length constraints are not enforced; `additionalProperties` must be `false`; a request allows at most 20 strict tools, 24 optional parameters and 16 union-typed parameters. SDK helpers strip what the API does not support, so your own validator must check it.
+- Claude: load the `claude-api` skill first if it is installed, for current model ids, `output_config.format` and `tool_choice` rules. Send the schema as `output_config.format` with `type: "json_schema"`, or pass a Pydantic model to the SDK's `messages.parse()`; use `strict: true` on tools whose inputs must match a schema. Do not prefill the assistant turn or force `tool_choice` (`any` or `tool`) to get JSON: prefill is incompatible with JSON outputs and is rejected by current Claude 5.x models, and forced tool choice is rejected by the newest of them.
+- Know the limits (Anthropic structured outputs docs, December 2026): no recursive schemas, `oneOf` or `not`; the API rejects numeric, string-length and most array constraints with a 400, and the SDK helpers strip them, so send a copy without them and validate them yourself; `additionalProperties` must be `false`; a request allows at most 20 strict tools, 24 optional parameters and 16 union-typed parameters (a type list such as `["string", "null"]` counts).
 - Constrained decoding fixes the shape, not the truth. A `refusal` or `max_tokens` stop can break the schema, and enum casing is not guaranteed: check `stop_reason` first, then validate.
 - Other providers differ: OpenAI's strict mode wants every field `required` (optional as a union with `null`) and a root object. Open-weight models can be constrained with Outlines, which compiles a regular expression or grammar into an index over the vocabulary (Willard and Louf, arXiv:2307.09702). Detail: `references/schema-and-output.md`.
 
@@ -30,6 +32,7 @@ Turn unstructured input into records a program can load: one schema, output cons
 ## 4. Keep a quote behind every value
 
 - Ask for an evidence list beside the record: for each non-null field, a short verbatim quote from the source (a list of `{field, quote}` items, because a map type comes back empty under Claude's structured outputs). Check in code that each quote occurs in the source text; a value whose quote is not there is ungrounded and goes to review.
+- Emails and transcripts: values never come from quoted replies, forwarded headers or signatures unless the field asks for them, and a transcript quote keeps its speaker and turn (`references/provenance-and-review.md`).
 - Claude's Citations feature cannot be combined with `output_config.format` (the API returns a 400). Either carry quotes in the schema, or use citations with one `field: value` line per field and parse the lines in code.
 - A grounded quote is not a correct value: whether the value follows from its quote stays a human check (`references/provenance-and-review.md`).
 

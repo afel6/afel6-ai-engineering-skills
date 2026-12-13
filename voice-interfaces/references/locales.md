@@ -13,6 +13,7 @@ English is the default language of this skill and of the checker (`default_lang`
 ## Code-switching
 
 - Bilingual users mix languages inside one sentence: Spanish-English in the US, Hindi-English in India, Arabic with English or French. It is normal speech, not noise: give it its own slice (`code_switch`), scoped to the language (`lang=es/code_switch`).
+- Tag a code-switched utterance with its main language, the one whose grammar the sentence follows (`"lang": "en"` for an English sentence with an Arabic name). The `en` profile folds Arabic-script spelling variants and Arabic-Indic digits inside it; under the generic profile, turn on its Arabic-script folds, or give the other spelling as a second reference.
 - Decide in the transcription guide how a borrowed word is written (in its own script, or transliterated), and give the other form as a second reference, because engines do both.
 - Check that the recogniser keeps the borrowed words in the script your references use; a transliterated word costs a whole word in WER.
 - For TTS, decide whether borrowed words are pronounced as in their source language, and mark them with SSML `lang` where the engine supports it (`references/tts.md`).
@@ -20,7 +21,7 @@ English is the default language of this skill and of the checker (`default_lang`
 ## Normalisation per locale
 
 - Declare a profile for every language in the pairs; a language without one is scored raw and fails `VOI-01`. Keys are lower-case primary subtags: `en-GB` and `en-US` both use `en`; regional differences go in slices (`accent`, `dialect`).
-- `en` and `ar` have their own profiles. Every other language uses the generic profile (`nfkc`, `strip_format_controls`, `digits_to_western`, `casefold`, `split_digits`, `strip_punctuation`; `references/asr-and-normalisation.md`).
+- `en` and `ar` have their own profiles. Every other language uses the generic profile (`nfkc`, `strip_format_controls`, `digits_to_western`, `casefold`, `split_digits`, `strip_punctuation`, and the Arabic-script folds `strip_diacritics`, `strip_tatweel`, `unify_alef`, `alef_maqsura_to_ya`, off in `standard`; `references/asr-and-normalisation.md`).
 - The generic profile does not know a language's contractions, number words, elisions or accents. Read a sample of normalised text before you trust a score, and add second references where two writings are both right.
 - Languages written without spaces between words (Chinese, Japanese, Thai) make WER meaningless: report CER, and set limits on `max_cer`.
 

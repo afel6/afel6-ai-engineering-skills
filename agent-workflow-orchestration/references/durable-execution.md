@@ -1,6 +1,6 @@
 # Durable execution: the rules, the primitives, the drills
 
-Each rule names the failure it prevents and the primitive that implements it. Engine details were read in each engine's documentation in December 2026; `engines.md` has the rest. Where a rule is a house default rather than an engine fact, it says so.
+Each rule names the failure it prevents and the primitive that implements it. Engine details were checked against pages of each engine's documentation opened in December 2026, listed in SOURCES.md of the skills repository (not installed with the skill); `engines.md` has the rest. Where a rule is a house default rather than an engine fact, it says so.
 
 ## Checkpoint and resume
 
@@ -18,7 +18,7 @@ Each rule names the failure it prevents and the primitive that implements it. En
 
 - Failure prevented: a retry after a timeout charges the card twice, because the first call succeeded and its answer was lost.
 - Rule: build the key from values fixed once for the run (run id, order id, event id) plus the step id, send it on every attempt, and confirm the target deduplicates on it. A key with the attempt number, the clock or a fresh random value in it is a new key every time (WFO-05).
-- Engine help: an assigned DBOS workflow id acts as an idempotency key for the whole workflow; Inngest's `idempotency` option drops duplicate triggering events within 24 hours; Step Functions Standard does not start a second run with the name of a running one. None of these makes the call inside a step safe to repeat; only the target's own deduplication does.
+- Engine help: an assigned DBOS workflow id acts as an idempotency key for the whole workflow; Inngest's `idempotency` option drops duplicate triggering events within 24 hours; Step Functions Standard starts no second execution under a name already used (the same name and input while it runs returns the first execution; the name is free again 90 days after it closes). None of these makes the call inside a step safe to repeat; only the target's own deduplication does.
 
 ## Retries with backoff and jitter
 
@@ -30,7 +30,7 @@ Each rule names the failure it prevents and the primitive that implements it. En
 
 - Failure prevented: a hung model call or tool holds a worker slot and the run for ever.
 - Rule: every step gets a timeout (WFO-04) sized from the latency you measured, and every wait gets one too. Temporal requires a Start-To-Close or Schedule-To-Close timeout on each activity; Hatchet's execution timeout defaults to 60 seconds; Step Functions applies a default to request-response tasks.
-- A timeout ends the wait, not always the work: Temporal does not stop activity code already running on the worker, and Prefect warns that a timeout may not interrupt a blocking call in a thread. The side effect still needs its key.
+- A timeout ends the wait, not always the work: Temporal does not stop activity code already running on the worker, and Prefect says the timeout of a sync task on its default thread-pool runner cannot interrupt a blocking operation. The side effect still needs its key.
 
 ## Sagas and compensation
 

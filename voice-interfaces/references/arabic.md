@@ -9,7 +9,8 @@ Inventory what your users speak from your own traffic, recordings or recruitment
 | Group | Where it is spoken | What to test |
 | --- | --- | --- |
 | MSA (Modern Standard Arabic) | News, speeches, read text, formal calls | The baseline most engines know best; few users speak it in conversation. |
-| Gulf (Khaliji) | Saudi Arabia, Kuwait, UAE, Qatar, Bahrain, Oman | Saudi Najdi and Hijazi as their own slices if you serve Saudi users; English loanwords. |
+| Gulf (Khaliji) | Kuwait, UAE, Qatar, Bahrain, Oman, eastern Saudi Arabia | English loanwords. |
+| Najdi and Hijazi | Central (Najdi) and western (Hijazi) Saudi Arabia | Not Gulf: Glottolog lists Najdi as its own variety beside Gulf, and Hijazi on another branch of Arabian Peninsula Arabic. Give each its own slice if you serve Saudi users. |
 | Egyptian | Egypt | Its own spellings in transcripts (no standard orthography). |
 | Levantine | Syria, Lebanon, Jordan, Palestine | Arabic-English and, in Lebanon, Arabic-French mixing. |
 | Iraqi | Iraq | Its own slice; do not fold it into Gulf or Levantine without measuring. |
@@ -76,4 +77,4 @@ Arabic transcripts on a screen need direction set per line and isolates around n
 
 ## Sources
 
-Open Universal Arabic ASR Leaderboard (arXiv:2412.13788); Arabic MGB-3 (Ali, Vogel and Renals, arXiv:1709.07276); MGB-2 (arXiv:1609.05625); Miao and McLoughlin (arXiv:1912.09003); Whisper (arXiv:2212.04356); MMS (arXiv:2305.13516); CAMeL Tools and Whisper normaliser source code; DLA Piper's Data Protection Laws of the World pages for Saudi Arabia and the UAE (a law firm's summary, not the official text). Statuses are in the repository's SOURCES.md.
+Open Universal Arabic ASR Leaderboard (arXiv:2412.13788); Arabic MGB-3 (Ali, Vogel and Renals, arXiv:1709.07276); MGB-2 (arXiv:1609.05625); Miao and McLoughlin (arXiv:1912.09003); Whisper (arXiv:2212.04356); MMS (arXiv:2305.13516); CAMeL Tools and Whisper normaliser source code; Glottolog's entries for Hijazi, Najdi and Gulf Arabic; DLA Piper's Data Protection Laws of the World pages for Saudi Arabia and the UAE (a law firm's summary, not the official text). Statuses are in the repository's SOURCES.md.

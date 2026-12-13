@@ -30,6 +30,7 @@ warning by PAR-09, so a typo does not count as coverage.
 ## Audit record per query
 
 Every test run, and every production query, leaves one record: query id, time, principal, tenant,
-filter mode, `k`, ids returned, cited, sent to the model, suggested and trimmed, and the cache
-layer, key and scope. That record is what PAR-04 to PAR-08 read, and what an incident review uses to
+filter mode, `k`, how many candidates were considered, ids returned, cited, sent to the model,
+suggested and trimmed, and the cache layer, key and scope (field names in
+`references/input-format.md`). That record is what PAR-04 to PAR-08 read, and what an incident review uses to
 answer who saw what. Keep it append-only and access-restricted, and keep ids, not text.

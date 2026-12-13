@@ -24,7 +24,13 @@ returned, while a post-filter runs after the kNN step and can return fewer than 
 When you must post-filter:
 
 - over-fetch (ask the index for more than k), trim, and keep the top k that remain;
-- record `k`, the number trimmed and the number returned for every query;
+- size the over-fetch from the share p of candidates the principal may read: if readable items are
+  spread evenly through the ranking, a fetch of n keeps about p·n, so ask for about k / p, capped at
+  what the engine allows. Estimate p from past post-filter queries as (`considered` − `trimmed`) /
+  `considered`. Illustrative arithmetic, not a measurement: k = 10 and p = 0.25 gives a fetch of 40;
+  with a cap of 100 and p = 0.05 the user still gets about 5 of 10, so pre-filter that user instead;
+- record `k`, `considered` (the number fetched), the number trimmed and the number returned for
+  every query;
 - report the share of short queries and the results missing; `--max-shortfall-rate` in
   `${CLAUDE_SKILL_DIR}/scripts/acl-retrieval-check.py` turns a stated limit into a gate;
 - never fill the gap with unpermitted results, and trim before the reranker or the model sees the set;
@@ -41,7 +47,7 @@ When you must post-filter:
   documents its users can read, templated with the user's attributes (Elastic uses mustache templates
   over `_user`; OpenSearch substitutes `${user.name}` and `${user.roles}`). Elastic's page notes that
   suggesters are ignored under DLS, that aggregations can still reveal information about the whole
-  index, and that relevance scores are computed without the role query.
+  index, and that DLS does not affect the global index statistics used for relevance scoring.
 - **PostgreSQL row level security.** With RLS enabled and no policy, nothing is visible (default
   deny). Superusers and roles with BYPASSRLS skip it, and so does the table owner unless the table is
   set to FORCE ROW LEVEL SECURITY: connect the application as a role that cannot bypass it. Writing

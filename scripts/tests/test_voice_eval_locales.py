@@ -88,13 +88,29 @@ class ArabicProfileTest(Case):
         self.assertIn("language ar", msgs(out, "VOI-01"))
         self.assertNotIn("language en", msgs(out, "VOI-01"))
 
-    def test_an_arabic_step_is_refused_in_the_english_profile_and_kept_in_the_arabic_one(self):
+    def test_arabic_script_steps_are_in_every_profile_and_arabic_spelling_steps_only_in_arabic(self):
         folder = self.tmpdir()
         rows = self.pairs([AR_ROW], folder)
-        bad = self.config({"normalisation": {"en": {"unify_alef": True}}}, folder)
-        self.assertEqual(run_checker([rows, "--config", bad]).returncode, 2)
+        for lang in ("en", "fr"):
+            ok = self.config({"normalisation": {lang: {"unify_alef": True, "digits_to_western": True}}}, folder)
+            self.assertIn(run_checker([rows, "--config", ok]).returncode, (0, 1), lang)
+            bad = self.config({"normalisation": {lang: {"ta_marbuta_to_ha": True}}}, folder)
+            self.assertEqual(run_checker([rows, "--config", bad]).returncode, 2, lang)
         _, out = self.run_json([AR_ROW], {"normalisation": {"ar": {"unify_alef": True}}})
         self.assertNotIn("VOI-01", ids(out))
+
+    def test_arabic_words_and_digits_inside_english_speech_are_folded(self):
+        rows = [{"ref": "send it to أحمد please", "hyp": "Send it to احمد please"},
+                {"ref": "code 5 5", "hyp": "code ٥ ٥"}]
+        proc, out = self.run_json(rows, EN)
+        self.assertEqual(proc.returncode, 0, out["findings"])
+        self.assertEqual(out["overall"]["word_edits"], 0)
+        older = {s: True for s in ("nfkc", "strip_format_controls", "casefold", "drop_fillers",
+                                   "expand_contractions", "numbers_to_digits", "split_digits", "strip_punctuation")}
+        _, out = self.run_json(rows, {"normalisation": {"en": older}})
+        self.assertEqual(out["overall"]["word_edits"], 3)
+        self.assertIn("step unify_alef is not declared", msgs(out, "VOI-01"))
+        self.assertIn("step digits_to_western is not declared", msgs(out, "VOI-01"))
 
     def test_arabic_file_name_and_text_on_a_cp1252_console(self):
         folder = self.tmpdir()
@@ -116,6 +132,7 @@ class GenericProfileTest(Case):
         self.assertEqual(out["overall"]["wer"], 0.0)
         steps = {s: True for s in ("nfkc", "strip_format_controls", "digits_to_western", "casefold",
                                    "split_digits", "strip_punctuation")}
+        steps.update(dict.fromkeys(("strip_diacritics", "strip_tatweel", "unify_alef", "alef_maqsura_to_ya"), False))
         self.assertEqual(out["normalisation"]["fr"], {"profile": "generic", "steps": steps})
 
     def test_default_language_from_the_config(self):

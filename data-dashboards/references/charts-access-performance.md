@@ -38,17 +38,21 @@ The mapping below is a house default, the same one `dashboard-check.py` uses for
 - Pre-aggregate to the grain the panels read: a daily rollup table for a 90-day trend, never a scan of raw events on every page load. Long ranges read rollups; raw rows are for the detail panels.
 - A materialized view is one way to keep a rollup. The PostgreSQL documentation: it keeps its results like a table, reads are often much faster than the base tables, and its data is not always current. `REFRESH MATERIALIZED VIEW` replaces the contents; without `CONCURRENTLY` a refresh can block readers; `CONCURRENTLY` needs a populated view and at least one unique index that uses only column names and covers all rows; only one refresh runs on a view at a time. Schedule the refresh after the load, and show the refresh time as the dashboard's freshness.
 - Every panel is a query. Fewer panels load faster and cost less; a panel nobody reads still costs a query on every refresh.
+- Measure each panel's query once before you ship: its plan and the rows or bytes it scans, from the database's plan or query history. Write down a budget per panel, and move a panel over it onto a rollup or drop it.
 - Refresh no faster than the data changes. Grafana's guide: avoid unnecessary refreshing; if data changes hourly, a 30-second refresh is unnecessary. Cache query results for the same interval.
+- Clear the cache when a load finishes (the load job's completion, or a new latest load time), not only when a timer runs out, so the cache never shows data older than the freshness the page claims. Key each cached result on the query, its parameters and the viewer's tenant.
 - When one query is slow, read its plan before you add hardware: `database-design` covers EXPLAIN, indexes and pools.
 
 ## Access control and tenants
 
 - A dashboard shared across tenants enforces the tenant filter where the data is read: row-level security in the database, a server-side query bound to the signed-in viewer's tenant, or a per-tenant view. The row-level security detail is in `database-design`.
+- Row-level security is set on tables. In PostgreSQL a policy is created for a table (`CREATE POLICY`, then `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`), and `ALTER MATERIALIZED VIEW` has no row-security action, so a rollup kept in a materialized view has no tenant policy: every role that may read it sees all of its rows. Keep the tenant column in the rollup and read it only through a server-side query bound to the viewer or a per-tenant view, or keep the rollup in a plain table with row-level security, reloaded by a job; add `FORCE ROW LEVEL SECURITY` if the role that reads it owns it, since a table's owner otherwise bypasses its policies. A plain view over a table with row-level security applies the view owner's policies, not the viewer's, unless it is created with `security_invoker`.
+- A result cache serves whatever it holds to whoever asks. Key it on the viewer's tenant, or one tenant's numbers reach another.
 - A dashboard variable, a filter box or a URL parameter is a convenience. The viewer can change it, so it is never access control.
 - Embedded dashboards pass the viewer's identity from your server, never a tenant id the browser chose.
 - Per-tenant panels read your own tables or invocation logs. `otel-genai-tracing` keeps the tenant out of metric labels, so a metrics backend fed only by those metrics cannot split by tenant.
 - An aggregate across tenants can still identify one tenant when a group is small. Suppress cells below a minimum count; the minimum is a house default you choose and write down.
-- The two-tenant test, before sharing: sign in as tenant A; ask for tenant B's rows by id, through every filter and through the URL; expect no rows and no totals that include B. Repeat after every change to the queries.
+- The two-tenant test, before sharing: sign in as tenant A; ask for tenant B's rows by id, through every filter and through the URL; expect no rows and no totals that include B. Run it against the rollups and with a warm cache too, not only against the base tables. Repeat after every change to the queries.
 
 ## Testing a dashboard
 
