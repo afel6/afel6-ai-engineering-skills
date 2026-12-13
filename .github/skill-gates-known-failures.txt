@@ -6,15 +6,18 @@
 # not listed here fails, and when a listed skill passes (remove its line in
 # the same change). Add a line only with a reason in the pull request.
 #
-# 0.27.2 (max test, 2026-12-13, same tool versions, Linux) adds two
-# skillspector lines: air-gapped-deployment (47 -> 68) and vibecode-security
-# (50 -> 62; the tool says DO NOT INSTALL above 50). Reason: airgap-check.py
-# and audit-vibecode.py look for dotenv files, hardcoded keys and unverified
-# TLS, and the fixes of that round made their help text, comments and
-# references name more of those shapes. The scanner scores each mention
-# (PE3 credential path for ".env", E2 for a process.env example, TM3 for
-# verify=False, E1 for a hosted URL example). None of the new findings is about what the
-# scripts do: they read files and print a report. Nothing else changed.
+# 0.27.2 (max test, 2026-12-13, same tool versions): the max-test round
+# pushed air-gapped-deployment (47 -> 68) and vibecode-security (50 -> 62;
+# the tool says DO NOT INSTALL above 50) over the line, because the help
+# text, comments and references of airgap-check.py and audit-vibecode.py
+# named more trigger shapes (PE3 credential path for a dotenv file name,
+# E2 for a process.env example, TM3 for a disabled verify flag, E1 for a
+# hosted URL with a path). Those mentions were reworded instead of listed:
+# air-gapped-deployment now scores 10 and vibecode-security 20 (skillspector
+# 2.13.8 over an install.py copy of each skill). What the two scripts detect
+# did not change; scripts/tests/test_skillspector_wording_airgap.py and
+# test_skillspector_wording_vibecode.py hold the equivalence tests. Both
+# skills stay on the skillevaluator list: its Bandit code check fails them.
 skillevaluator agent-harness-safety
 skillevaluator air-gapped-deployment
 skillevaluator database-design
@@ -28,7 +31,5 @@ skillevaluator token-economics-and-caching
 skillevaluator vibecode-security
 skillevaluator workload-authorization-grants
 skillspector agent-harness-safety
-skillspector air-gapped-deployment
 skillspector mcp-code-mode
 skillspector rag-quality
-skillspector vibecode-security

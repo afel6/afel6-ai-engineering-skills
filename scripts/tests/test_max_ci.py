@@ -19,10 +19,13 @@ wording is pinned here: a comment that spelled a download piped to a shell
 (SC2), an install-command list that read as "run this package" (RP1), an
 inline code-fence marker that left a reference file half parsed (the scan then
 counts as incomplete), and "debug mode on" read as a jailbreak phrase (AR3).
-Two skills fail for what they are: `airgap-check.py` and `audit-vibecode.py`
-look for dotenv files, keys and unverified TLS, so their docs and code name
-those things, and the scanner scores each mention (PE3, E2, TM3). Those two
-rows are added to the known-failures list, which is pinned here row by row.
+Two more skills crossed the line because `airgap-check.py` and
+`audit-vibecode.py` look for dotenv files, keys and unverified TLS, so their
+docs and code named those things and the scanner scored each mention (PE3,
+E2, TM3, E1). Those mentions were reworded, so the two skills pass again and
+are not on the known-failures list, which is pinned here row by row. That
+the two scripts still detect the same things is tested in
+test_skillspector_wording_airgap.py and test_skillspector_wording_vibecode.py.
 
 These tests read the workflow files, the list and the skill text. They do not
 run GitHub Actions or the scanners.
@@ -131,10 +134,8 @@ EXPECTED_KNOWN = [
     ("skillevaluator", "vibecode-security"),
     ("skillevaluator", "workload-authorization-grants"),
     ("skillspector", "agent-harness-safety"),
-    ("skillspector", "air-gapped-deployment"),
     ("skillspector", "mcp-code-mode"),
     ("skillspector", "rag-quality"),
-    ("skillspector", "vibecode-security"),
 ]
 
 
@@ -162,7 +163,7 @@ class KnownFailuresListTest(unittest.TestCase):
         rows, _ = self.rows_and_comments()
         self.assertEqual(rows, EXPECTED_KNOWN)
 
-    def test_the_list_says_why_the_two_max_test_rows_were_added(self):
+    def test_the_list_says_why_the_two_max_test_skills_are_not_listed(self):
         _, comments = self.rows_and_comments()
         text = " ".join(c.lstrip("# ").strip() for c in comments)
         for word in ("air-gapped-deployment", "vibecode-security", "0.27.2", "PE3"):

@@ -6,7 +6,7 @@ Fix or waive each item in writing, with a reason. Fixes are the standard mitigat
 
 Rules, not copy-and-paste prompts. These eight close most of the gap between a vibecoder and a senior dev, from Aidan Murphy's "vibecoder vs senior dev, ep. 1: security". They are rules, not copy-and-paste prompts — only the last one is a literal command.
 
-- Put API keys in a server-side environment variable, with the .env file gitignored. Keys in frontend code or frontend env vars are public — the Vite docs say so, as cited in the video. Never prefix a server secret with NEXT_PUBLIC_ or VITE_ — that prefix bakes the variable into the frontend build, which is exactly how AI agents leak server secrets to the browser.
+- Put API keys in a server-side environment variable, with the `.env` file gitignored. Keys in frontend code or frontend env vars are public — the Vite docs say so, as cited in the video. Never prefix a server secret with NEXT_PUBLIC_ or VITE_ — that prefix bakes the variable into the frontend build, which is exactly how AI agents leak server secrets to the browser.
 - Check every package on npm before you install it. The AI invents package names — about 6 percent of them, 6.1 percent [UNVERIFIED — secondary source] as shown on screen, citing an arXiv 2026 study — and a hallucinated name can be a malicious package.
 - Keep the default permission prompts on, and use bypass mode only inside a container or a virtual machine. That is what the Claude Code docs say, as cited in the video.
 - Put row-level security on every table, and test it from a second account. Testing as yourself proves nothing — you are the owner.

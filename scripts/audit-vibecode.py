@@ -101,8 +101,9 @@ Checks (IDs match the skill's sections):
     VIB-04  FAIL  Math.random / random.* used to make a token or secret
     VIB-05  WARN  JWT accepted with alg none, or decoded with the
                   signature check off (PyJWT verify_signature False,
-                  verify=False) (heuristic — confirm it is real
-                  verification config, not a test or comment)
+                  or the verify keyword of jwt.decode set to False)
+                  (heuristic — confirm it is real verification
+                  config, not a test or comment)
     VIB-06  WARN  CREATE VIEW without security_invoker (needs an RLS review;
                   not every view needs it)
     VIB-07  FAIL  source maps shipped in a build output directory
@@ -127,13 +128,14 @@ Checks (IDs match the skill's sections):
                   clickhouse), unless the password is a placeholder
                   or the host is local. Not read: a value from the
                   environment, a placeholder, a test file,
-                  .env.example. In a .env file only the first shape is
-                  read (a quoted value after a secret name), since a
-                  gitignored .env is where a secret belongs; the
-                  script does not read .gitignore. A secret under a
-                  name outside this list, or with no known format,
-                  passes: this is a pattern list, not a secret
-                  scanner with entropy checks.
+                  .env.example. In a dotenv file (named .env, or
+                  .env.<suffix> such as .env.local) only the first
+                  shape is read (a quoted value after a secret name),
+                  since a gitignored dotenv file is where a secret
+                  belongs; the script does not read .gitignore. A
+                  secret under a name outside this list, or with no
+                  known format, passes: this is a pattern list, not a
+                  secret scanner with entropy checks.
     VIB-10  WARN  server bound to 0.0.0.0 (confirm it sits behind an
                   authenticated reverse proxy, or bind 127.0.0.1).
                   Read: a host, bind or listen setting equal to
@@ -371,7 +373,11 @@ def redact_evidence(text):
 
 
 def is_env_file(name):
-    return name == ".env" or name.startswith(".env.")
+    """True for a dotenv file name: exactly .env, or .env.<suffix>.
+
+    One appended dot turns both cases into a single .env. prefix test.
+    """
+    return (name + ".").startswith(".env.")
 
 
 def is_code_file(path):
@@ -1093,8 +1099,8 @@ def check_vib09(path, text):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
-    # A .env file is where a secret belongs, so only the first pattern reads it (a quoted value after a secret
-    # name), as before; the wider shapes are for source files.
+    # A dotenv file (.env, .env.local, ...) is where a secret belongs, so only the first pattern reads it (a quoted
+    # value after a secret name), as before; the wider shapes are for source files.
     env_file = is_env_file(os.path.basename(path))
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-09"):

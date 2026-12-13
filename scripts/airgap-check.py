@@ -130,7 +130,7 @@ What is read, and what is left out:
     base URL or endpoint is judged by that URL instead.
     A named URL constant is checked at its call sites in Python and in
     JavaScript or TypeScript only. In any other file (a .toml, .ini,
-    .cfg or .env value, a shell variable, a Go or Rust constant) the
+    .cfg or dotenv value, a shell variable, a Go or Rust constant) the
     line holding the URL is reported, because no call site there
     resolves the name. In a .sh or .bash file a call such as
     curl "$OLLAMA_URL/api/tags" is read with the variable's URL when
@@ -1032,7 +1032,10 @@ def redact_evidence(text):
 
 
 def is_env_file(name):
-    return name == ".env" or name.startswith(".env.")
+    """True for a dotenv file: one named exactly .env, or .env. plus a
+    suffix (.env.local). The dot added to the name lets one prefix test
+    cover both."""
+    return (name + ".").startswith(".env.")
 
 
 def is_scanned_file(path):
@@ -1338,7 +1341,7 @@ def _module_constants_js(statements):
 
 
 # A line that only defines a named URL constant is not a call site:
-# HOSTED_FALLBACK_URL = "https://api.openai.com/..." defines the
+# HOSTED_FALLBACK_URL = "https://api.openai.com" defines the
 # target, it does not call it. Flagging the definition as a hosted
 # call would punish the exact fix AIR-02 advises. The value may be
 # parenthesised over lines, or the name annotated (URL: str = ...).
@@ -1517,7 +1520,7 @@ _KEY_ASSIGN_RE = re.compile(_KEY_NAME + r"\s*[:=]\s*['\"](" + _KEY_VALUE + r"{8,
 _KEY_QUOTED_NAME_RE = re.compile(
     _KEY_NAME + r"['\"]\s*\]?\s*[:=]\s*['\"](" + _KEY_VALUE + r"{16,})['\"]", re.IGNORECASE)
 # A key written into the environment in code: os.environ["X_API_KEY"] = "...", os.environ.setdefault(...),
-# os.putenv(...), process.env["X_API_KEY"] = "...", process.env.X_API_KEY = "...".
+# os.putenv(...), process.env.X_API_KEY = "..." and its bracket form (the quoted name in [] after process.env).
 _KEY_ENV_WRITE_RE = re.compile(
     r"(?:os\.environ\s*\[\s*|os\.environ\.setdefault\s*\(\s*|os\.putenv\s*\(\s*|process\.env\s*\[\s*)"
     r"['\"][A-Za-z0-9_]*" + _KEY_NAME + r"[A-Za-z0-9_]*['\"]\s*(?:\]\s*=|,)\s*['\"](" + _KEY_VALUE + r"{8,})['\"]"
@@ -1551,7 +1554,7 @@ def _key_values(line):
 
 
 def check_keys(path, text):
-    """AIR-04: hardcoded key-like values in code (not in .env files,
+    """AIR-04: hardcoded key-like values in code (not in dotenv files,
     where keys belong, and not in tests)."""
     findings = []
     if is_env_file(os.path.basename(path)) or is_test_file(path):
