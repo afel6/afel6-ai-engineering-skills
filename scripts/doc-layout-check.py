@@ -54,7 +54,9 @@ column number, the reading order must finish one column before
 starting the next. A block with no column that spans at least two of
 the columns read so far and lies below all of their blocks (a
 full-width heading, table or figure) ends a band, and the columns
-may start again under it. "confidence" is optional: when present it
+may start again under it. A column that is not a JSON integer (1.0,
+"1", true, 1.5) fails as DOC-06 instead of being read as no column.
+"confidence" is optional: when present it
 is the OCR confidence for that block, a number between 0 and 1;
 anything else (97 on a 0-100 scale, -1, a string) fails as DOC-06.
 A table needs a usable box of its own (DOC-03). A page number listed
@@ -301,6 +303,21 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                     "(a paragraph, title or list item is text). A type "
                     "this script does not know would skip the overlap "
                     "check without saying so.",
+                ))
+            # A column that is not a whole number (1.0, "1", true,
+            # 1.5) would leave the block out of DOC-02 without a word,
+            # so it is refused here rather than guessed.
+            column = block.get("column")
+            if column is not None and (
+                    isinstance(column, bool) or not isinstance(column, int)):
+                findings.append(finding(
+                    "DOC-06", "FAIL",
+                    f"block {_label(block, index)} on page {page_no} has "
+                    f"a column that is not a whole number: {column!r}",
+                    f"column: {column!r}"[:200],
+                    "Write the column as a JSON integer (1, 2), or leave "
+                    "it out. A column this script cannot read would skip "
+                    "the reading-order check without saying so.",
                 ))
             box = _bbox(block)
             if box is None:

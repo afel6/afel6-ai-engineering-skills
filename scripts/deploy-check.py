@@ -69,7 +69,9 @@ A waiver (--waivers) cannot change that: a record that cannot be read,
 is not a JSON object or is empty fails DEP-01 whatever the waivers file
 says, because no check ran that a waiver could cover. A waiver entry
 whose id or file is missing, blank or not text is skipped with a
-warning on stderr; it never matches every finding.
+warning on stderr; it never matches every finding. So is one whose
+reason or owner is missing, not text, or only spaces and invisible
+characters: each waiver needs a reason, an owner and an expiry date.
 The number of fields checked is printed beside every verdict, so a
 reader can see what the verdict rests on.
 
@@ -586,7 +588,9 @@ def load_waivers(path):
     a warning on stderr — an exception with no expiry is not an exception.
     A waiver whose id or file is missing, not a string or blank is
     skipped the same way: an empty file string is part of every path,
-    so it would waive every finding with that id.
+    so it would waive every finding with that id. So is a waiver whose
+    reason or owner is missing, not text, or only spaces and invisible
+    characters: a waiver nobody owns or explains is not a review.
     """
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
@@ -612,6 +616,10 @@ def load_waivers(path):
             continue
         if not all(isinstance(w.get(key), str) and w[key].strip() for key in ("id", "file")):
             print(f"warning: skipping waiver without id and file (both must be non-empty text): {w}",
+                  file=sys.stderr)
+            continue
+        if not all(isinstance(w.get(key), str) and _visible(w[key]) for key in ("reason", "owner")):
+            print(f"warning: skipping waiver without a reason and an owner (both must be non-empty text): {w}",
                   file=sys.stderr)
             continue
         waivers.append(w)

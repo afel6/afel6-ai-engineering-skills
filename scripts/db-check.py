@@ -38,7 +38,10 @@ scripts/db-waivers.example.json):
                   "owner": "Raouf", "expires": "2027-01-31"}]}
 A finding is waived when its check id matches and the waiver's file equals
 the finding's path relative to the scanned folder (written with /), and today is on or before the expiry
-date. A waived finding is reported as WAIVED and does not fail the run. An
+date. A waiver needs a reason, an owner and an expiry date: one without
+all three (an owner or reason of only spaces or invisible characters
+counts as none) is skipped with a warning on stderr and waives nothing.
+A waived finding is reported as WAIVED and does not fail the run. An
 expired waiver is reported normally, with a note that it expired — renew
 the waiver with a new expiry date or fix the finding.
 A passing scan means only that the implemented checks passed. It is not
@@ -53,7 +56,9 @@ Checks (IDs match the skill's sections):
                   an ACCESS EXCLUSIVE lock)
     DB-04  FAIL  ADD COLUMN NOT NULL without a DEFAULT (existing rows
                   cannot satisfy it); judged per added column, with or
-                  without the word COLUMN
+                  without the word COLUMN. A serial, identity or
+                  generated column is filled by PostgreSQL, so it is
+                  not a DB-04 (DB-12 still warns of the rewrite)
     DB-05  WARN  CREATE INDEX CONCURRENTLY inside an explicit
                   transaction block (it cannot run in one)
     DB-06  WARN  a value added by ALTER TYPE ADD VALUE is used later in
@@ -115,6 +120,7 @@ import os
 import pathlib
 import re
 import sys
+import unicodedata
 from datetime import date
 
 SQL_EXTS = {".sql"}
@@ -485,6 +491,23 @@ def alter_table_actions(stmt):
 # NULL::type and DEFAULT (NULL) give them none, so NOT NULL still fails.
 REAL_DEFAULT_RE = re.compile(r"\bDEFAULT\s+(?!\(*\s*NULL\b)", re.IGNORECASE)
 
+# A column PostgreSQL fills for every existing row as it is added: a
+# serial type (its sequence is the default), an identity column, or a
+# stored generated column. NOT NULL on it needs no DEFAULT. The serial
+# type is read where the type stands, right after the column name, so a
+# column merely named serial_no is not one.
+SERIAL_ADD_RE = re.compile(
+    r"\s*ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?!COLUMN\b)" + IDENT
+    + r"\s+(?:small|big)?serial\b",
+    re.IGNORECASE)
+GENERATED_RE = re.compile(r"\bGENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\b", re.IGNORECASE)
+
+
+def _fills_rows(action):
+    """True when the added column gets a value for every existing row."""
+    return bool(REAL_DEFAULT_RE.search(action) or SERIAL_ADD_RE.match(action)
+                or GENERATED_RE.search(action))
+
 
 def check_db04(line_no, stmt, lines):
     findings = []
@@ -495,12 +518,12 @@ def check_db04(line_no, stmt, lines):
         hit = any(
             ADD_COLUMN_RE.match(action)
             and re.search(r"\bNOT\s+NULL\b", action, re.IGNORECASE)
-            and not REAL_DEFAULT_RE.search(action)
+            and not _fills_rows(action)
             for action in parsed[1])
     else:
         hit = (re.search(r"\bADD\s+COLUMN\b", stmt, re.IGNORECASE)
                and re.search(r"\bNOT\s+NULL\b", stmt, re.IGNORECASE)
-               and not REAL_DEFAULT_RE.search(stmt))
+               and not _fills_rows(stmt))
     if hit and not ignored(lines, line_no, "DB-04"):
         findings.append((
             "DB-04",
@@ -969,11 +992,19 @@ def walk_sql(root, traversal_errors):
                 yield os.path.join(dirpath, name)
 
 
+def _visible(text):
+    """text without invisible format characters (zero-width space, byte
+    order mark and the like) and surrounding whitespace."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").strip()
+
+
 def load_waivers(path):
     """Load a waiver file. Returns a list of waiver dicts.
 
-    A waiver without a valid expiry date, an id, or a non-empty string
-    file is skipped with a warning on stderr; backslashes in file become /.
+    A waiver without a valid expiry date, an id, a non-empty string
+    file, or a reason and an owner that show text once spaces and
+    invisible characters are removed is skipped with a warning on
+    stderr; backslashes in file become /.
     """
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
@@ -1000,6 +1031,10 @@ def load_waivers(path):
         wfile = w.get("file")
         if "id" not in w or not isinstance(wfile, str) or not wfile:
             print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
+            continue
+        if not all(isinstance(w.get(key), str) and _visible(w[key]) for key in ("reason", "owner")):
+            print(f"warning: skipping waiver without a reason and an owner (both must be non-empty text): {w}",
+                  file=sys.stderr)
             continue
         waivers.append(
             {**w, "file": wfile.replace("\\", "/"), "expires_date": expires_date}

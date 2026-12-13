@@ -80,6 +80,11 @@ Rules, in the skill's words:
   headline and a "Run status: failed" line say that the run failed,
   and --json carries it as summary.status. Exit code 0 is a verdict
   on the manifest, not permission to use a failed run's data.
+- When the run lists its input files in "source_files", every one
+  must appear in "files_loaded", "files_rejected" or
+  "files_quarantined"; an input file in none of them was dropped
+  without a trace and fails PIP-03. Without "source_files" the checker
+  cannot see a file the pipeline never recorded.
 - A finding names the manifest file that was read, whatever it is
   called. A whole number of any size is read as a number: one too
   large for a float gets a verdict, not a crash.
@@ -87,7 +92,7 @@ Rules, in the skill's words:
 Exit code 0 means no failing check; 1 means at least one check
 failed, which includes a manifest that cannot be read (PIP-01). 2
 means the path does not exist or a folder does not hold exactly one
-manifest. 3 means the script itself crashed. With --strict, warnings
+manifest (a .json file, the extension matched in any case). 3 means the script itself crashed. With --strict, warnings
 also fail. Standard library only.
 
 What this script does NOT do: it does not read the source or the
@@ -131,6 +136,11 @@ REQUIRED_FIELDS = (
 )
 
 INT_FIELDS = ("rows_read", "rows_written", "rows_deduped", "rows_quarantined")
+
+# Optional file-level accounting. When a run lists its input files in
+# source_files, each one must be accounted for in one of the outcome
+# lists: a file in none of them was dropped without a trace.
+FILE_OUTCOME_FIELDS = ("files_loaded", "files_rejected", "files_quarantined")
 
 # One entry per superseded filing, as data-pipelines/SKILL.md defines
 # it: every field is a non-empty string, and the two filing ids name
@@ -316,6 +326,15 @@ def validate_manifest(manifest):
                     problems.append(f"check {i} '{field}' is not an integer")
                 elif field in check and check[field] < 0:
                     problems.append(f"check {i} '{field}' is negative")
+    if "source_files" in manifest:
+        for field in ("source_files",) + FILE_OUTCOME_FIELDS:
+            if field not in manifest:
+                continue
+            names = manifest[field]
+            if not isinstance(names, list):
+                problems.append(f"'{field}' is not a list")
+            elif not all(isinstance(n, str) and _visible(n) for n in names):
+                problems.append(f"'{field}' must list file names as non-empty strings")
     if "supersessions" in manifest:
         entries = manifest["supersessions"]
         if not isinstance(entries, list):
@@ -439,6 +458,34 @@ def evaluate(manifest):
                 "message": f"rows_written {written} does not match rows_read {read} minus deduped {manifest['rows_deduped']} minus quarantined {manifest['rows_quarantined']} (expected {expected}, allowed drift {allowed:.1f})",
                 "evidence": f"read {read}, written {written}, deduped {manifest['rows_deduped']}, quarantined {manifest['rows_quarantined']}, tolerance {manifest['row_count_tolerance']}",
                 "remediation": "Find the missing rows: compare the source count for the window against rows read, then rows read against rows written, before trusting the load.",
+            })
+
+    # PIP-03 at file level: every input file the run listed must be
+    # accounted for as loaded, rejected or quarantined. A file in none
+    # of them is a silent partial load, whatever the row counts say.
+    def _file_names(field):
+        names = manifest.get(field, [])
+        if not isinstance(names, list):
+            return []
+        return [_visible(n) for n in names if isinstance(n, str) and _visible(n)]
+
+    if "source_files" in manifest:
+        accounted = set()
+        for field in FILE_OUTCOME_FIELDS:
+            accounted.update(_file_names(field))
+        missing = [n for n in dict.fromkeys(_file_names("source_files")) if n not in accounted]
+        if missing:
+            findings.append({
+                "id": "PIP-03",
+                "severity": "FAIL",
+                "file": "manifest.json",
+                "line": 0,
+                "message": f"{len(missing)} input file(s) in source_files not accounted for as loaded, "
+                           f"rejected or quarantined: {', '.join(missing[:10])}"
+                           + (" ..." if len(missing) > 10 else ""),
+                "evidence": f"source_files {len(_file_names('source_files'))}, accounted for {len(accounted)}",
+                "remediation": "Find what happened to each missing file and record it in files_loaded, "
+                               "files_rejected or files_quarantined; a file dropped without a trace is a silent partial load.",
             })
 
     # PIP-04: a failed check inside a run marked success, and a check
@@ -875,7 +922,7 @@ def main(argv=None):
 
     path = os.path.abspath(args.path)
     if os.path.isdir(path):
-        candidates = sorted(f for f in os.listdir(path) if f.endswith(".json"))
+        candidates = sorted(f for f in os.listdir(path) if f.lower().endswith(".json"))
         if len(candidates) != 1:
             print(f"expected exactly one .json file in {path}, found {len(candidates)}", file=sys.stderr)
             return 2

@@ -780,7 +780,10 @@ class TestCacheWritePricing(unittest.TestCase):
         self.assertEqual(data["cache_write_tokens"], 1000)
         self.assertAlmostEqual(data["cache_write_cost"], 1.25)
         self.assertAlmostEqual(data["cache_read_saving"], 0.0)
-        self.assertAlmostEqual(data["cache_net"], -1.25)
+        # COST-06 judges the write surcharge (1000 x (1.25 - 1.0) / 1k),
+        # not the whole write cost: the net is the balance judged.
+        self.assertAlmostEqual(data["cache_write_surcharge"], 0.25)
+        self.assertAlmostEqual(data["cache_net"], -0.25)
 
     def test_text_report_prints_the_write_cost_line(self):
         rows = [{"task": "qa", "model": "hosted-big", "input_tokens": 2000,
@@ -816,20 +819,20 @@ class TestCacheWriteEconomics(unittest.TestCase):
         ]
 
     def test_cache_claim_fails_when_writes_cost_more_than_reads_save(self):
-        # Every call writes 1,000 tokens (1.25) and reads 1,000 back
-        # (saving 1.00): caching loses 0.25 per call. Cost per task
-        # still fell (3.50 -> 2.75) because the reads are free — the
-        # old checker would have passed the cache claim. It must fail:
-        # the claimed saving ignores the premium that produced it.
+        # Every call writes 1,000 tokens (1.25, a surcharge of 0.25 over
+        # plain input) and reads only 100 back (saving 0.10): caching
+        # loses 0.15 per call. The claimed saving ignores the premium
+        # that produced it, so the cache claim must fail.
         code, out = run_cost(
-            {"before.json": self.BEFORE, "after.json": self._after(1000, 1000)},
+            {"before.json": self.BEFORE, "after.json": self._after(100, 1000)},
             args=["--before", "before.json", "--after", "after.json",
                   "--method", "cache"],
         )
         self.assertEqual(code, 1, out)
         self.assertIn("COST-06", findings_of(out))
         self.assertIn("cache writes cost 12.50", out)
-        self.assertIn("saved only 10.00", out)
+        self.assertIn("write surcharge 2.50", out)
+        self.assertIn("saved only 1.00", out)
 
     def test_cache_claim_passes_when_reads_cover_the_writes(self):
         # Each call writes 100 tokens (0.125) and reads 1,000 back
@@ -843,8 +846,13 @@ class TestCacheWriteEconomics(unittest.TestCase):
         self.assertNotIn("COST-06", findings_of(out))
 
     def test_net_negative_caching_warns_when_no_method_claimed(self):
+        # Caching loses 0.15 per call (surcharge 0.25, reads save 0.10)
+        # while shorter outputs (500 -> 400 tokens) cut cost per task:
+        # something else saved the money, caching did not.
+        after = [dict(r, output_tokens=400, cost=r["cost"] - 0.3)
+                 for r in self._after(100, 1000)]
         code, out = run_cost(
-            {"before.json": self.BEFORE, "after.json": self._after(1000, 1000)},
+            {"before.json": self.BEFORE, "after.json": after},
             args=["--before", "before.json", "--after", "after.json"],
         )
         self.assertEqual(code, 0, out)
@@ -870,7 +878,7 @@ class TestCacheWriteEconomics(unittest.TestCase):
 
     def test_single_log_with_net_negative_caching_warns(self):
         code, out = run_cost(
-            {"costs.json": self._after(1000, 1000)}, args=["costs.json"])
+            {"costs.json": self._after(100, 1000)}, args=["costs.json"])
         self.assertEqual(code, 0, out)
         self.assertIn("COST-06", findings_of(out))
         self.assertIn("caching lost money net of the write premium", out)
@@ -886,7 +894,8 @@ class TestCacheWriteEconomics(unittest.TestCase):
         savings = data["savings"]
         self.assertAlmostEqual(savings["cache_write_cost_after"], 1.25)
         self.assertAlmostEqual(savings["cache_read_saving_after"], 10.0)
-        self.assertAlmostEqual(savings["cache_net_after"], 8.75)
+        self.assertAlmostEqual(savings["cache_write_surcharge_after"], 0.25)
+        self.assertAlmostEqual(savings["cache_net_after"], 9.75)
         self.assertAlmostEqual(savings["cache_reads_per_write_after"], 10.0)
 
 

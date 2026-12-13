@@ -342,6 +342,22 @@ def cache_write_cost(row, prices, free_models=()):
     return written * prices.get("cache_write_per_1k", 0.0) / 1000.0
 
 
+def cache_write_surcharge(row, prices, free_models=()):
+    """What one row paid to write the cache ABOVE what the same tokens
+    would have cost as plain input: written tokens times (cache_write
+    rate minus input rate, floored at 0). This is the extra money that
+    caching cost, and the figure COST-06 weighs against the read saving.
+    Zero for a free model or when writes cost no more than plain input."""
+    if is_free_model(row.get("model"), free_models):
+        return 0.0
+    try:
+        written = float(row.get("cache_write_tokens") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    premium = max(0.0, prices.get("cache_write_per_1k", 0.0) - prices["input_per_1k"])
+    return written * premium / 1000.0
+
+
 def cache_read_saving(row, prices, free_models=()):
     """What one row saved by reading from cache instead of paying
     plain input price for those tokens. Zero when nothing was read."""
@@ -356,26 +372,30 @@ def cache_read_saving(row, prices, free_models=()):
 
 
 def cache_economics(rows, prices, free_models):
-    """The caching balance of a log: what its writes cost against
-    what its reads saved. Returns a dict with write/read totals and
+    """The caching balance of a log: what its writes cost above plain
+    input (the write surcharge) against what its reads saved; "net" is
+    that balance, and the whole write cost is kept beside it as
+    "write_cost". Returns a dict with write/read totals and
     the reads-per-write ratio (None when nothing was written). A
     cache that is written once and read rarely loses money: the write
     surcharge exceeds the read saving, and the ratio shows it."""
-    write_cost = read_saving = 0.0
+    write_cost = write_surcharge = read_saving = 0.0
     write_tokens = cached_tokens = 0.0
     for row in rows:
         if recompute(row, prices, free_models)[0] is None:
             continue
         write_cost += cache_write_cost(row, prices, free_models)
+        write_surcharge += cache_write_surcharge(row, prices, free_models)
         read_saving += cache_read_saving(row, prices, free_models)
         write_tokens += float(row.get("cache_write_tokens") or 0)
         cached_tokens += float(row.get("cached_input_tokens") or 0)
     return {
         "write_cost": write_cost,
+        "write_surcharge": write_surcharge,
         "read_saving": read_saving,
         "write_tokens": write_tokens,
         "cached_tokens": cached_tokens,
-        "net": read_saving - write_cost,
+        "net": read_saving - write_surcharge,
         "reads_per_write": (cached_tokens / write_tokens) if write_tokens else None,
     }
 
@@ -553,7 +573,7 @@ def aggregate(rows, prices, free_models):
     """
     total_cost = 0.0
     total_in = total_cached = total_out = total_written = 0.0
-    total_write_cost = total_read_saving = 0.0
+    total_write_cost = total_write_surcharge = total_read_saving = 0.0
     rows_ok = 0
     completed = 0
     completed_measured = 0
@@ -574,6 +594,7 @@ def aggregate(rows, prices, free_models):
         total_cached += float(row.get("cached_input_tokens") or 0)
         total_written += float(row.get("cache_write_tokens") or 0)
         total_write_cost += cache_write_cost(row, prices, free_models)
+        total_write_surcharge += cache_write_surcharge(row, prices, free_models)
         total_read_saving += cache_read_saving(row, prices, free_models)
         total_out += float(row["output_tokens"])
     if rows_ok == 0:
@@ -589,8 +610,9 @@ def aggregate(rows, prices, free_models):
         "cached_tokens": total_cached,
         "cache_write_tokens": total_written,
         "cache_write_cost": total_write_cost,
+        "cache_write_surcharge": total_write_surcharge,
         "cache_read_saving": total_read_saving,
-        "cache_net": total_read_saving - total_write_cost,
+        "cache_net": total_read_saving - total_write_surcharge,
         "output_tokens": total_out,
         "avg_input": total_in / rows_ok,
         "cache_share": (total_cached / total_in) if total_in else 0.0,
@@ -736,6 +758,8 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     econ_after = cache_economics(after_rows, prices, free_models)
     summary["cache_write_cost_before"] = econ_before["write_cost"]
     summary["cache_write_cost_after"] = econ_after["write_cost"]
+    summary["cache_write_surcharge_before"] = econ_before["write_surcharge"]
+    summary["cache_write_surcharge_after"] = econ_after["write_surcharge"]
     summary["cache_read_saving_before"] = econ_before["read_saving"]
     summary["cache_read_saving_after"] = econ_after["read_saving"]
     summary["cache_net_after"] = econ_after["net"]
@@ -759,10 +783,12 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
             "evidence": f"cache_write_tokens is 0 on every row of {os.path.basename(after_path)}",
             "remediation": "log cache_write_tokens per invocation (Anthropic reports cache_creation_input_tokens, OpenAI reports the write in its usage), or set cache_write_per_1k to the input rate if writes are genuinely free on your provider",
         })
-    if econ_after["write_cost"] > econ_after["read_saving"] + 1e-9:
+    if econ_after["write_surcharge"] > econ_after["read_saving"] + 1e-9:
         detail = (f"cache writes cost {econ_after['write_cost']:.2f} "
                   f"({econ_after['write_tokens']:.0f} tokens at "
-                  f"{prices.get('cache_write_per_1k', 0.0)} per 1k) but cached reads "
+                  f"{prices.get('cache_write_per_1k', 0.0)} per 1k), a write surcharge "
+                  f"{econ_after['write_surcharge']:.2f} over the plain input rate "
+                  f"{prices['input_per_1k']}, but cached reads "
                   f"saved only {econ_after['read_saving']:.2f} "
                   f"({econ_after['cached_tokens']:.0f} tokens) — net "
                   f"{econ_after['net']:+.2f}")
@@ -780,7 +806,7 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
             "id": "COST-06", "severity": "WARN", "file": after_path, "line": 0,
             "message": f"caching lost money net of the write premium: {detail}",
             "evidence": "the write surcharge exceeds the read saving",
-            "remediation": "the saving, if any, came from another step — do not attribute it to caching until the write cost is covered by reads",
+            "remediation": "the saving, if any, came from another step — do not attribute it to caching until the write surcharge is covered by reads",
         })
 
     # The saving test, in order: first, did spending per completed task
@@ -1014,7 +1040,7 @@ def main(argv=None):
 
     # Single-log cache check (not a savings comparison, which runs its
     # own COST-06 gate inside savings_check): flag a log whose cache
-    # writes cost more than its cached reads saved. That is the
+    # write surcharge (above plain input) exceeds what its cached reads saved. That is the
     # low-hit-rate case — each write is read too rarely to cover its
     # 1.25x premium — and it is a warning here, because a single log
     # makes no saving claim to fail.
@@ -1028,12 +1054,13 @@ def main(argv=None):
                 "evidence": f"cache_write_tokens is 0 across {totals['rows']} rows",
                 "remediation": "log cache_write_tokens per invocation or set cache_write_per_1k to the input rate if writes are free",
             })
-        if totals["cache_write_cost"] > totals["cache_read_saving"] + 1e-9:
+        if totals["cache_write_surcharge"] > totals["cache_read_saving"] + 1e-9:
             findings.append({
                 "id": "COST-06", "severity": "WARN",
                 "file": sources[0] if sources else ".", "line": 0,
                 "message": f"caching lost money net of the write premium: writes cost {totals['cache_write_cost']:.2f} "
-                           f"({totals['cache_write_tokens']:.0f} tokens at {prices.get('cache_write_per_1k', 0.0)} per 1k) "
+                           f"({totals['cache_write_tokens']:.0f} tokens at {prices.get('cache_write_per_1k', 0.0)} per 1k), "
+                           f"a write surcharge {totals['cache_write_surcharge']:.2f} over the plain input rate {prices['input_per_1k']}, "
                            f"but cached reads saved only {totals['cache_read_saving']:.2f} "
                            f"(net {totals['cache_net']:+.2f})",
                 "evidence": f"{totals['cached_tokens']:.0f} cached tokens read",
@@ -1067,6 +1094,7 @@ def main(argv=None):
             "cost_per_completed": totals["cost_per_completed"] if totals else None,
             "cache_write_tokens": totals["cache_write_tokens"] if totals else 0,
             "cache_write_cost": totals["cache_write_cost"] if totals else 0.0,
+            "cache_write_surcharge": totals["cache_write_surcharge"] if totals else 0.0,
             "cache_read_saving": totals["cache_read_saving"] if totals else 0.0,
             "cache_net": totals["cache_net"] if totals else 0.0,
             "by_task": by_task,
@@ -1115,8 +1143,10 @@ def main(argv=None):
               f"{savings['after_completed_assumed']} assumed (missing field)")
         changed = [k for k, v in savings["changed"].items() if v]
         print("Steps whose inputs changed: " + (", ".join(changed) if changed else "none"))
-        print(f"Cache writes: {savings['cache_write_cost_after']:.2f} paid after "
-              f"({savings['cache_write_cost_before']:.2f} before); cached reads saved "
+        print(f"Cache writes: {savings['cache_write_cost_after']:.2f} paid after, "
+              f"surcharge {savings['cache_write_surcharge_after']:.2f} over plain input "
+              f"({savings['cache_write_cost_before']:.2f} paid, surcharge "
+              f"{savings['cache_write_surcharge_before']:.2f} before); cached reads saved "
               f"{savings['cache_read_saving_after']:.2f} "
               f"({savings['cache_read_saving_before']:.2f} before); net after "
               f"{savings['cache_net_after']:+.2f}")
@@ -1128,7 +1158,8 @@ def main(argv=None):
               f"{totals['completed_assumed']} assumed (missing field))")
         if totals["cache_write_tokens"] or totals["cached_tokens"]:
             print(f"Cache-write cost: {totals['cache_write_cost']:.2f} "
-                  f"({totals['cache_write_tokens']:.0f} tokens written); "
+                  f"({totals['cache_write_tokens']:.0f} tokens written, surcharge "
+                  f"{totals['cache_write_surcharge']:.2f} over plain input); "
                   f"cached reads saved {totals['cache_read_saving']:.2f} "
                   f"(net {totals['cache_net']:+.2f})")
     print(f"\nChecked {checked} rows ({skipped} skipped), total cost {fmt_cost(total_cost)} stated, "

@@ -51,8 +51,11 @@ Checks:
             action, naming the hook's ID and an explicit outcome in that
             same event - a startup record for a hook named 'deny-...'
             earns no credit - or a test result in which one case names
-            the test ID, the hook ID, and the outcome together. A bare
-            test file with no evidence it ran does not count.
+            the test ID, the hook ID, and the outcome together (a JUnit
+            <testcase> with no <failure>, <error> or <skipped> child is a
+            passing case). Every registered hook named in a file is
+            checked. A bare test file with no evidence it ran does not
+            count.
     HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
     HAR-10  Progress file present (PROGRESS.md, progress.md)
     HAR-11  Check script present: a file named check or checks, alone or
@@ -98,6 +101,7 @@ import stat
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 CHECKS = {
     "HAR-01": ("WARN", "CLAUDE.md exists and is non-empty"),
@@ -499,6 +503,18 @@ def _names_registered_hook(content, hook_names):
     return None
 
 
+def _registered_hooks_named(content, hook_names):
+    """Every registered hook ID named in the content as a field, in
+    registration order and without repeats. Each one is checked on its
+    own, so a denial recorded by the second registered hook counts even
+    when the first one is also named in the same file."""
+    named = []
+    for name in hook_names:
+        if name and name not in named and _hook_id_field_re(name).search(content):
+            named.append(name)
+    return named
+
+
 def _is_decision_event(line):
     """True when one log line reads as a decision event, not a startup record.
 
@@ -667,27 +683,75 @@ def find_hook_evidence(root, hook_names=()):
             content = _read_text_capped(path)
             if not content:
                 continue
-            hook_id = _names_registered_hook(content, hook_names)
-            if hook_id is None:
-                continue
-            # (a) a hooks log: one event must name the hook ID as a field
-            # and record a decision in which the hook denied an action
-            # in that same event - a hook named on one line and 'denied'
-            # on another line elsewhere in the log is two events about
-            # possibly different actions, not one denial, and a startup
-            # record for a hook named 'deny-...' is no denial at all
-            if ext in LOG_EXTS and _log_event_ties_denial(content, hook_id):
-                return os.path.relpath(path, root)
-            # (b) a test result artifact: one test case and its result
-            # must name the test ID, the hook ID, and the outcome
-            # together - a pass about one test and a denial about another
-            # never combine into evidence for either
-            if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
-                for case in _split_test_cases(content):
-                    if _test_case_ties_denial(case, hook_id):
-                        return os.path.relpath(path, root)
+            for hook_id in _registered_hooks_named(content, hook_names):
+                if _record_ties_denial(content, ext, low, hook_id):
+                    return os.path.relpath(path, root)
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return None
+
+
+def _junit_cases(content):
+    """Read a JUnit XML result into its test cases, or None when the
+    content is not a JUnit document that parses (then the plain-text
+    reading applies). Each case is (passed, text): a <testcase> with a
+    name passes when it has no <failure>, <error> or <skipped> child -
+    that is how JUnit records a pass, with no "pass" word anywhere - and
+    its text is the classname and name line followed by everything the
+    case printed (system-out, system-err), so the case names the test
+    ID, the hook ID and the outcome together or not at all."""
+    if "<testcase" not in content:
+        return None
+    try:
+        tree = ET.fromstring(content.lstrip("\ufeff").encode("utf-8"))
+    except (ET.ParseError, ValueError):
+        return None
+    cases = []
+    for case in tree.iter("testcase"):
+        name = (case.get("name") or "").strip()
+        if not name:
+            continue
+        passed = not any(child.tag in ("failure", "error", "skipped") for child in case)
+        head = f"{case.get('classname') or ''} {name}".strip()
+        cases.append((passed, head + "\n" + "".join(case.itertext())))
+    return cases
+
+
+def _junit_case_ties_denial(text, hook_id):
+    """True when one passing JUnit case names the hook ID as a field and
+    records a decision in which the hook denied an action (read with the
+    hook ID masked out, as for a log event)."""
+    field_re = _hook_id_field_re(hook_id)
+    if not field_re.search(text):
+        return False
+    masked = field_re.sub(" ", text)
+    return any(_is_decision_event(line) for line in masked.splitlines())
+
+
+def _record_ties_denial(content, ext, low, hook_id):
+    """True when the evidence file records a denial by this one
+    registered hook: (a) as a hooks log event or (b) as a passing test
+    case (see find_hook_evidence)."""
+    # (a) a hooks log: one event must name the hook ID as a field
+    # and record a decision in which the hook denied an action
+    # in that same event - a hook named on one line and 'denied'
+    # on another line elsewhere in the log is two events about
+    # possibly different actions, not one denial, and a startup
+    # record for a hook named 'deny-...' is no denial at all
+    if ext in LOG_EXTS and _log_event_ties_denial(content, hook_id):
+        return True
+    # (b) a test result artifact: one test case and its result
+    # must name the test ID, the hook ID, and the outcome
+    # together - a pass about one test and a denial about another
+    # never combine into evidence for either
+    if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
+        junit = _junit_cases(content)
+        if junit is not None:
+            return any(passed and _junit_case_ties_denial(text, hook_id)
+                       for passed, text in junit)
+        for case in _split_test_cases(content):
+            if _test_case_ties_denial(case, hook_id):
+                return True
+    return False
 
 
 def _git(cwd, *args):

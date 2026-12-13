@@ -412,15 +412,45 @@ def normalize_number(token):
     return number
 
 
+_MINUS_SIGNS = ("-", "\u2212")
+
+
+def number_is_negative(text, match):
+    """True when a minus sign (ASCII hyphen-minus or U+2212) sits
+    directly before the number's digits and is not itself joined to a
+    letter or digit before it. "-3.1", "(-3.1)" and "\u22123.1" are
+    negative; "10-20", "COVID-19" and "2024-05-01" are a range, a
+    compound and a date, not negative numbers; a bullet dash followed
+    by a space is not directly before the digits. "+" or no sign is
+    positive."""
+    start = match.start()
+    if start == 0 or text[start - 1] not in _MINUS_SIGNS:
+        return False
+    return start < 2 or not text[start - 2].isalnum()
+
+
+def signed_number(text, match):
+    """normalize_number with the sign kept: "-3.1" and "3.1" differ,
+    "+4.5" equals "4.5", and "-0" equals "0"."""
+    number = normalize_number(match.group(0))
+    if number_is_negative(text, match) and number.strip("0.") != "":
+        return "-" + number
+    return number
+
+
 def numbers_missing_from(claim_text, passage_text):
     """Numbers stated in the claim that the passage never states
-    (whole-number comparison after normalize_number)."""
-    passage_nums = {normalize_number(m.group(0))
-                    for m in NUMBER_RE.finditer(passage_text or "")}
+    (whole-number comparison after normalize_number, sign included:
+    a claim of -3.1 is not supported by a passage that says 3.1)."""
+    passage_text = passage_text or ""
+    claim_text = claim_text or ""
+    passage_nums = {signed_number(passage_text, m)
+                    for m in NUMBER_RE.finditer(passage_text)}
     missing = []
-    for m in NUMBER_RE.finditer(claim_text or ""):
-        if normalize_number(m.group(0)) not in passage_nums:
-            missing.append(m.group(0).rstrip(","))
+    for m in NUMBER_RE.finditer(claim_text):
+        if signed_number(claim_text, m) not in passage_nums:
+            token = m.group(0).rstrip(",")
+            missing.append(("-" + token) if number_is_negative(claim_text, m) else token)
     return missing
 
 
