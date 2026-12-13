@@ -1,0 +1,11 @@
+{
+    "waivers": [
+        {
+            "expires": "2027-12-31",
+            "file": "0007_orders_status_index.sql",
+            "id": "DB-02",
+            "owner": "example-owner",
+            "reason": "EXAMPLE ONLY — this waiver is not real. The orders table holds a few thousand rows and this migration runs in the weekly maintenance window, so building the index without CONCURRENTLY blocks writes for well under a second. A real waiver needs a reason, an owner and an expiry date, and it stops working on the expiry date."
+        }
+    ]
+}

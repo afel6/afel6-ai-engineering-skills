@@ -32,9 +32,9 @@ you fix or waive it. To record a justified exception, put an ignore comment
 on the flagged line, for example:
     -- db-check: ignore DB-02
 For a longer-lived exception, use a waiver file instead (see
-scripts/waivers.example.json):
-    {"waivers": [{"id": "DB-02", "file": "0001_init.sql",
-                  "reason": "initial schema, no live table to lock",
+scripts/db-waivers.example.json):
+    {"waivers": [{"id": "DB-02", "file": "0007_orders_status_index.sql",
+                  "reason": "small table, built in the maintenance window",
                   "owner": "Raouf", "expires": "2027-01-31"}]}
 A finding is waived when its check id matches and the waiver's file equals
 the finding's path relative to the scanned folder (written with /), and today is on or before the expiry
@@ -1076,7 +1076,7 @@ def main(argv=None):
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
     parser.add_argument("--no-evidence", action="store_true", help="omit evidence excerpts from text and JSON output")
-    parser.add_argument("--waivers", metavar="FILE", default=None, help="JSON waiver file (see scripts/waivers.example.json)")
+    parser.add_argument("--waivers", metavar="FILE", default=None, help="JSON waiver file (see scripts/db-waivers.example.json)")
     parser.add_argument("--self-test", action="store_true", help="check the skill's own example migrations")
     args = parser.parse_args(argv)
 

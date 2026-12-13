@@ -121,9 +121,10 @@ class WaiversExampleInstallTest(unittest.TestCase):
     """A script whose --help names the waivers example gets that file in its installed skill."""
 
     SKILLS = {
-        "vibecode-security": "audit-vibecode.py",
-        "safe-deployment": "deploy-check.py",
-        "database-design": "db-check.py",
+        "vibecode-security": ("audit-vibecode.py", WAIVERS),
+        "safe-deployment": ("deploy-check.py", WAIVERS),
+        # Since 0.27.2 db-check names a DB-02 example of its own.
+        "database-design": ("db-check.py", "scripts/db-waivers.example.json"),
     }
 
     @classmethod
@@ -140,14 +141,14 @@ class WaiversExampleInstallTest(unittest.TestCase):
         self.assertEqual(self.proc.returncode, 0, out(self.proc))
 
     def test_help_names_the_example_and_the_installed_skill_has_it(self):
-        for skill, script in sorted(self.SKILLS.items()):
+        for skill, (script, named) in sorted(self.SKILLS.items()):
             with self.subTest(skill=skill):
                 installed = os.path.join(self.target, skill, "scripts", script)
                 proc = run(installed, "--help")
                 self.assertEqual(proc.returncode, 0, out(proc))
-                self.assertIn(WAIVERS, " ".join(out(proc).split()))
-                example = os.path.join(self.target, skill, *WAIVERS.split("/"))
-                self.assertTrue(os.path.isfile(example), "--help names %s; the installed skill lacks it" % WAIVERS)
+                self.assertIn(named, " ".join(out(proc).split()))
+                example = os.path.join(self.target, skill, *named.split("/"))
+                self.assertTrue(os.path.isfile(example), "--help names %s; the installed skill lacks it" % named)
                 with open(example, encoding="utf-8") as handle:
                     self.assertIn("waivers", json.load(handle))
 

@@ -78,6 +78,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_deploy_check.py` — 28 tests for `deploy-check.py`.
 - `test_loadtest_check.py` — 25 tests for `loadtest-check.py`.
 - `test_db_check.py` — 46 tests for `db-check.py`, including its `--self-test`.
+- `test_db_waivers_example.py` — 3 tests that `scripts/db-waivers.example.json` holds only complete DB waivers, that it waives the DB-02 finding of the migration file it names under `--strict`, and that database-design names it and its install carries it.
 - `test_rag_route_check.py` — 21 tests for `rag-route-check.py`.
 - `test_doc_layout_check.py` — 30 tests for `doc-layout-check.py`.
 - `test_patch_harness_check.py` — 30 tests for `patch-harness-check.py`.
@@ -147,7 +148,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_skillspector_wording_airgap.py` — 5 tests that `airgap-check.py` reads the same dotenv file names as before its reworded `is_env_file` (the old body is kept in the test and compared over every short name and 100,000 random ones) and that the reference's config-file example is still reported as AIR-01.
 - `test_skillspector_wording_vibecode.py` — 5 tests that `audit-vibecode.py` reads the same dotenv file names as before its reworded `is_env_file`, compared the same way, that VIB-09 and `is_code_file` give the old answers, and that the reworded docstring still states the dotenv rule and the PyJWT verify keyword.
 
-2624 tests in total. A suite proves what its standard catches and what it
+2627 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

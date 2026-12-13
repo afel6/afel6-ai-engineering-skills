@@ -61,7 +61,7 @@ A web product opened on a phone is a web platform. Run these cases for it; do no
 
 Read references/ui-deslop.md when the QA pass also covers generated-UI polish.
 
-Scripted contrast and de-slop check (Needs Node.js, plus Playwright installed where the script can import it: `npm install --prefix "${CLAUDE_SKILL_DIR}" playwright`, then `npx playwright install chromium`. A plain `npm install playwright` in the project, as the script's own message suggests, is not found when the skill is installed outside the project, such as in ~/.claude/skills):
+Scripted contrast and de-slop check (Needs Node.js, plus Playwright installed where the script can import it: `npm install --prefix "${CLAUDE_SKILL_DIR}" playwright`, then `npx playwright install chromium`. A plain `npm install playwright` in your project is not found when the skill is installed outside it, such as in ~/.claude/skills; the script's own error message says the same):
 
 ```sh
 node "${CLAUDE_SKILL_DIR}/examples/real-world-testing/wcag-deslop-check.mjs" <page-url> [--json]
