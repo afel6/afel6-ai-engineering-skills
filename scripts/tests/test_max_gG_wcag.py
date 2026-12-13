@@ -221,7 +221,9 @@ class TestPureLogicUnitTests(unittest.TestCase):
     """The .test.mjs file beside the script was run by no test and no CI step."""
 
     def test_node_unit_tests_pass(self):
-        proc = subprocess.run([NODE, "--test", str(UNIT_TESTS)], capture_output=True, text=True,
+        # TAP, not the default: newer Node prints its spec format even into a pipe.
+        proc = subprocess.run([NODE, "--test", "--test-reporter=tap", str(UNIT_TESTS)],
+                              capture_output=True, text=True,
                               encoding="utf-8", timeout=RUN_TIMEOUT_SECONDS)
         self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-1000:])
         self.assertRegex(proc.stdout, r"(?m)^# fail 0$")

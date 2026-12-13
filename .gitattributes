@@ -1,2 +1,5 @@
-# bash refuses a script with CRLF line endings, so keep LF on every checkout.
+# Keep LF on every checkout, Windows included: bash refuses a script with
+# CRLF line endings, and the suite checks every skill file for LF only
+# (test_max_gF). Git still detects binary files and leaves them alone.
+* text=auto eol=lf
 *.sh text eol=lf

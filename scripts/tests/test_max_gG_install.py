@@ -28,6 +28,22 @@ from pathlib import Path
 
 REAL_REPO = Path(__file__).resolve().parents[2]
 HANG_LIMIT = 300  # only catches a hang
+
+
+def posix_bash():
+    """bash that can run install.sh, or None. On Windows, bash.exe in System32
+    or WindowsApps is the WSL launcher: with no Linux installed (a GitHub
+    Windows runner) it only says so and exits 1, so it does not count."""
+    bash = shutil.which("bash")
+    if bash and os.name == "nt":
+        folder = os.path.normcase(os.path.dirname(bash))
+        system32 = os.path.normcase(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32"))
+        if folder == system32 or folder.endswith(os.path.normcase(r"\WindowsApps")):
+            return None
+    return bash
+
+
+BASH = posix_bash()
 REF = "${CLAUDE_SKILL_DIR}/"
 
 
@@ -373,13 +389,14 @@ class TestGuardRealRepo(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue((target / "ship-and-signal" / "SKILL.md").is_file())
 
-    @unittest.skipUnless(shutil.which("bash"), "bash is not installed")
+    @unittest.skipUnless(BASH, "no POSIX bash (missing, or only the WSL launcher)")
     def test_guard_install_sh_runs_from_another_folder_and_keeps_the_exit_code(self):
-        target = self.work / "from sh"
-        for args, want in ((["--target", str(target), "--skills", "ship-and-signal"], 0),
-                           (["--target", str(target), "--skills", "ship-and-signal"], 1),
-                           (["--target", str(target), "--skills", "no-such-skill"], 2)):
-            proc = subprocess.run(["bash", str(REAL_REPO / "install.sh")] + args,
+        # Forward slashes: Git Bash on Windows drops the backslashes of a path it is given.
+        target = (self.work / "from sh").as_posix()
+        for args, want in ((["--target", target, "--skills", "ship-and-signal"], 0),
+                           (["--target", target, "--skills", "ship-and-signal"], 1),
+                           (["--target", target, "--skills", "no-such-skill"], 2)):
+            proc = subprocess.run([BASH, (REAL_REPO / "install.sh").as_posix()] + args,
                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=HANG_LIMIT,
                                   cwd=str(self.empty), env=child_env(self.home))
