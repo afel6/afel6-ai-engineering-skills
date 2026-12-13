@@ -1,8 +1,10 @@
-"""Tests for the display-string checks of scripts/arabic-asr-eval.py:
-ARV-06 (isolate and embedding controls balanced), ARV-07 (numbers the
+"""Tests for the display-string checks of scripts/voice-eval.py:
+VOI-06 (isolate and embedding controls balanced), VOI-07 (numbers the
 bidi algorithm moves: a number after right-to-left text in a
-left-to-right line, and digit groups shown in reverse order) and ARV-08
-(the line's direction is not the direction of most of its letters).
+left-to-right line, and digit groups shown in reverse order) and VOI-08
+(the line's direction is not the direction of most of its letters). They read
+only right-to-left text: a display string of an Arabic pair, one shown
+with display_dir "rtl", or one that holds right-to-left letters.
 
 Expected results follow the Unicode Bidirectional Algorithm (UAX #9):
 P2-P3 for the paragraph direction, W2 and W7 for European digits after
@@ -19,7 +21,7 @@ import tempfile
 import unittest
 
 from script_runs import RUN_TIMEOUT_SECONDS
-from test_arabic_asr_eval import CHECKER, STD_NORM, load_module
+from test_voice_eval import CHECKER, load_module
 
 LRI, RLI, FSI, PDI = "\u2066", "\u2067", "\u2068", "\u2069"
 RLE, PDF, LRM = "\u202b", "\u202c", "\u200e"
@@ -36,21 +38,21 @@ class DisplayRules(unittest.TestCase):
     def assert_clean(self, text, direction="auto"):
         self.assertEqual(self.found(text, direction), set(), text)
 
-    # ARV-06
+    # VOI-06
     def test_unclosed_isolate_fails(self):
-        self.assertIn(("ARV-06", "FAIL"), self.found("Name: " + RLI + "مرحبا"))
+        self.assertIn(("VOI-06", "FAIL"), self.found("Name: " + RLI + "مرحبا"))
 
     def test_closing_isolate_with_nothing_open_fails(self):
-        self.assertIn(("ARV-06", "FAIL"), self.found("abc" + PDI))
+        self.assertIn(("VOI-06", "FAIL"), self.found("abc" + PDI))
 
     def test_pdf_cannot_close_an_isolate(self):
-        self.assertIn(("ARV-06", "FAIL"), self.found(LRI + "abc" + PDF + PDI))
+        self.assertIn(("VOI-06", "FAIL"), self.found(LRI + "abc" + PDF + PDI))
 
     def test_embedding_left_open_inside_an_isolate_fails(self):
-        self.assertIn(("ARV-06", "FAIL"), self.found(RLI + "\u202aabc" + PDI))
+        self.assertIn(("VOI-06", "FAIL"), self.found(RLI + "\u202aabc" + PDI))
 
     def test_paragraph_end_closes_every_control(self):
-        self.assertIn(("ARV-06", "FAIL"), self.found(RLI + "abc\ndef" + PDI))
+        self.assertIn(("VOI-06", "FAIL"), self.found(RLI + "abc\ndef" + PDI))
 
     def test_balanced_and_nested_isolates_pass(self):
         self.assert_clean("Reply from " + FSI + "مرحبا" + PDI + " - 5 replies")
@@ -58,14 +60,14 @@ class DisplayRules(unittest.TestCase):
 
     def test_balanced_embedding_is_only_a_warning(self):
         found = self.found("Name: " + RLE + "مرحبا" + PDF)
-        self.assertIn(("ARV-06", "WARN"), found)
-        self.assertNotIn(("ARV-06", "FAIL"), found)
-        self.assertIn(("ARV-06", "FAIL"), self.found("Name: " + RLE + "مرحبا"))
+        self.assertIn(("VOI-06", "WARN"), found)
+        self.assertNotIn(("VOI-06", "FAIL"), found)
+        self.assertIn(("VOI-06", "FAIL"), self.found("Name: " + RLE + "مرحبا"))
 
-    # ARV-07, a number after right-to-left text in a left-to-right line
+    # VOI-07, a number after right-to-left text in a left-to-right line
     def test_number_after_arabic_in_an_english_line_fails(self):
-        self.assertIn(("ARV-07", "FAIL"), self.found("Reply from مرحبا - 5 replies"))
-        self.assertIn(("ARV-07", "FAIL"), self.found("مرحبا 5", "ltr"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("Reply from مرحبا - 5 replies"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("مرحبا 5", "ltr"))
 
     def test_isolate_or_mark_fixes_the_spillover(self):
         self.assert_clean("Reply from " + FSI + "مرحبا" + PDI + " - 5 replies")
@@ -77,16 +79,16 @@ class DisplayRules(unittest.TestCase):
     def test_bracket_keeps_the_number_with_the_english_text(self):
         self.assert_clean("Reply from مرحبا (5 replies)")
 
-    # ARV-07, digit groups shown in reverse order
+    # VOI-07, digit groups shown in reverse order
     def test_spaced_phone_number_after_arabic_fails(self):
-        self.assertIn(("ARV-07", "FAIL"), self.found("رقمي +966 50 123 4567"))
-        self.assertIn(("ARV-07", "FAIL"), self.found("رقمي ٠٥٠ ١٢٣ ٤٥٦٧"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("رقمي +966 50 123 4567"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("رقمي ٠٥٠ ١٢٣ ٤٥٦٧"))
 
     def test_hyphenated_date_after_arabic_fails(self):
-        self.assertIn(("ARV-07", "FAIL"), self.found("الموعد 2026-12-13"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("الموعد 2026-12-13"))
 
     def test_digit_groups_at_the_start_of_a_right_to_left_line_fail(self):
-        self.assertIn(("ARV-07", "FAIL"), self.found("050 123", "rtl"))
+        self.assertIn(("VOI-07", "FAIL"), self.found("050 123", "rtl"))
 
     def test_one_separator_keeps_a_number_whole(self):
         self.assert_clean("الساعة 10:30 والتاريخ 13/12/2026 والمبلغ 1,250.75")
@@ -100,13 +102,13 @@ class DisplayRules(unittest.TestCase):
         self.assert_clean("عرض save 50% الآن")
         self.assert_clean("هل تريد email؟")
 
-    # ARV-08
+    # VOI-08
     def test_auto_direction_from_an_english_first_word_is_warned(self):
-        self.assertIn(("ARV-08", "WARN"), self.found("OK شكرا جزيلا لك"))
+        self.assertIn(("VOI-08", "WARN"), self.found("OK شكرا جزيلا لك"))
         self.assertEqual(self.found("OK شكرا جزيلا لك", "rtl"), set())
 
     def test_explicit_direction_against_most_letters_is_warned(self):
-        self.assertIn(("ARV-08", "WARN"), self.found("شكرا جزيلا لك", "ltr"))
+        self.assertIn(("VOI-08", "WARN"), self.found("شكرا جزيلا لك", "ltr"))
 
     def test_mostly_english_line_starting_in_english_passes(self):
         self.assert_clean("Please call Ahmed tomorrow مرحبا")
@@ -117,14 +119,14 @@ class DisplayRules(unittest.TestCase):
 
 class DisplayCli(unittest.TestCase):
     def run_rows(self, rows, extra=()):
-        folder = tempfile.mkdtemp(prefix="arv-bidi-")
+        folder = tempfile.mkdtemp(prefix="voi-bidi-")
         self.addCleanup(shutil.rmtree, folder, True)
         pairs = os.path.join(folder, "pairs.jsonl")
         with open(pairs, "w", encoding="utf-8") as fh:
             fh.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
         cfg = os.path.join(folder, "config.json")
         with open(cfg, "w", encoding="utf-8") as fh:
-            json.dump({"normalisation": STD_NORM}, fh)
+            json.dump({"default_lang": "ar", "normalisation": {"ar": "standard", "en": "standard"}}, fh)
         proc = subprocess.run(
             [sys.executable, CHECKER, pairs, "--config", cfg, "--json", *extra],
             capture_output=True, encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS,
@@ -137,7 +139,7 @@ class DisplayCli(unittest.TestCase):
                 {"ref": "رقمي", "hyp": "رقمي", "display": "رقمي 050 123 4567", "display_dir": "rtl"}]
         proc, out = self.run_rows(rows)
         self.assertEqual(proc.returncode, 1)
-        hits = [f for f in out["findings"] if f["id"] == "ARV-07"]
+        hits = [f for f in out["findings"] if f["id"] == "VOI-07"]
         self.assertEqual([f["line"] for f in hits], [2])
         self.assertIn("050 123 4567", hits[0]["evidence"])
 
@@ -145,13 +147,27 @@ class DisplayCli(unittest.TestCase):
         rows = [{"ref": "نعم", "hyp": "نعم", "display": "OK شكرا جزيلا لك"}]
         proc, out = self.run_rows(rows)
         self.assertEqual(proc.returncode, 0)
-        self.assertEqual({f["id"] for f in out["findings"]}, {"ARV-08"})
+        self.assertEqual({f["id"] for f in out["findings"]}, {"VOI-08"})
         proc, _ = self.run_rows(rows, ["--strict"])
         self.assertEqual(proc.returncode, 1)
 
     def test_no_display_string_means_display_checks_not_run(self):
         _, out = self.run_rows([{"ref": "نعم", "hyp": "نعم"}])
-        self.assertIn("ARV-06", " ".join(out["not_run"]))
+        self.assertIn("VOI-06", " ".join(out["not_run"]))
+
+    def test_display_checks_read_only_right_to_left_text(self):
+        rows = [{"ref": "call me", "hyp": "call me", "lang": "en", "display": "Call 050 123 4567 " + RLI + "x"},
+                {"ref": "call me", "hyp": "call me", "lang": "en", "display": "Reply from مرحبا - 5 replies"},
+                {"ref": "نعم", "hyp": "نعم", "display": "050 123", "display_dir": "rtl"},
+                {"ref": "call me", "hyp": "call me", "lang": "en", "display": "050 123", "display_dir": "rtl"}]
+        _, out = self.run_rows(rows)
+        self.assertEqual(sorted({f["line"] for f in out["findings"]}), [2, 3, 4])
+        self.assertEqual({f["id"] for f in out["findings"]}, {"VOI-07"})
+
+    def test_english_only_display_strings_leave_the_display_checks_not_run(self):
+        proc, out = self.run_rows([{"ref": "a", "hyp": "a", "lang": "en", "display": "Call 050 123 " + PDI}])
+        self.assertEqual(proc.returncode, 0, out["findings"])
+        self.assertIn("VOI-06", " ".join(out["not_run"]))
 
 
 if __name__ == "__main__":

@@ -250,8 +250,7 @@ material without naming its author.
   mentioned), WER and CER both reported, and the authors' own finding
   that every model they ran does best on MSA and clearly worse on
   dialects such as Egyptian and Khaliji. Cited in:
-  `arabic-voice-interfaces` (SKILL.md, references/dialects-and-vendors.md,
-  references/normalisation-and-metrics.md). Status: **verified** — the
+  `voice-interfaces` (references/arabic.md). Status: **verified** — the
   arXiv listing and the v1 HTML read on 13 December 2026; the Interspeech
   2025 venue comes from an ISCA archive entry found by search and not
   opened; the leaderboard's code and hosted board were not opened.
@@ -261,37 +260,59 @@ material without naming its author.
   dialectal Arabic has no clearly defined orthography, multi-reference
   and average WER, and the five-class dialect identification task
   (Egyptian, Levantine, Gulf, North African, MSA). Cited in:
-  `arabic-voice-interfaces` (SKILL.md, references/dialects-and-vendors.md,
-  references/normalisation-and-metrics.md). Status: **verified** — the
+  `voice-interfaces` (references/arabic.md). Status: **verified** — the
   abstract page and the paper body (ar5iv HTML) read on 13 December 2026.
 - **The MGB-2 Challenge: Arabic Multi-Dialect Broadcast Media
   Recognition** — Ahmed Ali, Peter Bell and colleagues, arXiv:1609.05625
   (v1 19 September 2016, v3 31 August 2019). The source for MGB-2 being
   broadcast speech from Aljazeera programmes with lightly supervised
-  transcriptions. Cited in: `arabic-voice-interfaces`
-  (references/dialects-and-vendors.md). Status: **verified** — abstract
+  transcriptions. Cited in: `voice-interfaces`
+  (references/arabic.md). Status: **verified** — abstract
   page read on 13 December 2026; the paper body was not read.
 - **LSTM-TDNN with convolutional front-end for Dialect Identification in
   the 2019 Multi-Genre Broadcast Challenge** — Xiaoxiao Miao and Ian
   McLoughlin, arXiv:1912.09003 (19 December 2019). The source for the
   MGB-5 dialect identification task having 17 target dialects from 17
   Arabic countries, as this system paper describes the task. Cited in:
-  `arabic-voice-interfaces` (references/dialects-and-vendors.md). Status:
+  `voice-interfaces` (references/arabic.md). Status:
   **verified** — abstract page and paper body (ar5iv HTML) read on
   13 December 2026; the MGB-5 overview paper itself was not opened.
 - **Robust Speech Recognition via Large-Scale Weak Supervision** (Whisper)
   — Alec Radford, Jong Wook Kim, Tao Xu and colleagues, arXiv:2212.04356
   (6 December 2022). Cited only as a multilingual model evaluated
   zero-shot that reports results per language. Cited in:
-  `arabic-voice-interfaces` (references/dialects-and-vendors.md). Status:
+  `voice-interfaces` (references/arabic.md). Status:
   **verified** — abstract page read on 13 December 2026; the paper body
   was not read and no figure is quoted from it.
 - **Scaling Speech Technology to 1,000+ Languages** (MMS) — Vineel Pratap
   and colleagues, arXiv:2305.13516 (22 May 2023). The source for one ASR
   model and TTS models covering 1,107 languages, as the abstract states.
-  Cited in: `arabic-voice-interfaces` (references/dialects-and-vendors.md).
+  Cited in: `voice-interfaces` (references/arabic.md).
   Status: **verified** — abstract page read on 13 December 2026; the
   paper body was not read and its comparison with Whisper is not quoted.
+- **Open ASR Leaderboard: Towards Reproducible and Transparent
+  Multilingual and Long-Form Speech Recognition Evaluation** — Vaibhav
+  Srivastav and colleagues, arXiv:2510.06961 (v1 8 October 2025, v4
+  30 March 2026). The source for a leaderboard of open and proprietary
+  recognisers with English short-form and long-form tracks and a
+  multilingual track, WER and inverse real-time factor computed one way
+  for all systems, and its English normalisation "closely following that
+  of Whisper" (number normalisation, spelling standardisation, filler
+  removal; section 2.3). Cited in: `voice-interfaces`
+  (references/asr-and-normalisation.md). Status: **verified** — the
+  abstract page and the v4 HTML (sections 2.2 and 2.3) read on
+  13 December 2026; no leaderboard figure is quoted.
+- **Racial disparities in automated speech recognition** — Allison
+  Koenecke, Andrew Nam, Emily Lake and colleagues, Proceedings of the
+  National Academy of Sciences 117(14):7684–7689 (2020),
+  doi:10.1073/pnas.1915768117. The source for five commercial recognisers
+  (Amazon, Apple, Google, IBM, Microsoft) showing an average word error
+  rate of 0.35 for Black speakers against 0.19 for white speakers on
+  audio matched on age and gender (independent study). Cited in: `voice-interfaces`
+  (SKILL.md, references/asr-and-normalisation.md). Status: **verified**
+  — the abstract and citation read on the IDEAS/RePEc record on
+  13 December 2026; the PNAS page refused the request and the paper body
+  was not read.
 - **Efficient Guided Generation for Large Language Models** — Brandon T.
   Willard and Rémi Louf, arXiv:2307.09702 (v1 19 July 2023, v4 19 August
   2023). The source for guiding generation with regular expressions and
@@ -1684,8 +1705,8 @@ material without naming its author.
   one separator between two numbers, terminators beside digits), N1 and
   N2 (neutrals), X8 (a paragraph end closes every control), and the
   encouragement to use isolates instead of embeddings in new documents.
-  Cited in: `arabic-voice-interfaces` (SKILL.md,
-  references/bidi-display.md, scripts/arabic-asr-eval.py). Status:
+  Cited in: `voice-interfaces` (references/bidi-display.md,
+  scripts/voice_text.py). Status:
   **verified** — read on 13 December 2026; the bidi classes of single
   characters (slash, no-break space, Arabic punctuation and digits) were
   read from Python's `unicodedata` rather than from the annex.
@@ -1694,26 +1715,26 @@ material without naming its author.
   The source for `bdi` and `dir="auto"` around inserted text, spillover
   of numbers next to opposite-direction text, embedding controls not
   isolating text, and the isolate controls for places where markup
-  cannot be used. Cited in: `arabic-voice-interfaces` (SKILL.md,
-  references/bidi-display.md). Status: **verified** — read on
+  cannot be used. Cited in: `voice-interfaces`
+  (references/bidi-display.md). Status: **verified** — read on
   13 December 2026; no last-updated date was in the text read.
 - **W3C Internationalization: Structural markup and right-to-left text
   in HTML** — Link: https://www.w3.org/International/questions/qa-html-dir.
   The source for `dir="auto"` taking the first strongly typed character
-  and not being foolproof. Cited in: `arabic-voice-interfaces` (SKILL.md,
-  references/bidi-display.md). Status: **verified** — read on
+  and not being foolproof. Cited in: `voice-interfaces`
+  (references/bidi-display.md). Status: **verified** — read on
   13 December 2026.
 - **General Data Protection Regulation, Regulation (EU) 2016/679** —
   Link: https://eur-lex.europa.eu/eli/reg/2016/679/oj. The source for
   the definition of biometric data (Article 4(14)), the prohibition on
   processing it to uniquely identify a person (Article 9(1)) and the
   explicit-consent exception (Article 9(2)(a)). Cited in:
-  `arabic-voice-interfaces` (SKILL.md, references/privacy-and-consent.md).
+  `voice-interfaces` (references/accessibility-and-privacy.md).
   Status: **verified** — those articles read on 13 December 2026.
 - **EDPB Guidelines 02/2021 on virtual voice assistants** — Link:
   https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-022021-virtual-voice-assistants_en.
   Named as further reading; final version adopted 7 July 2021. Cited in:
-  `arabic-voice-interfaces` (references/privacy-and-consent.md). Status:
+  `voice-interfaces` (references/accessibility-and-privacy.md). Status:
   **verified** for the title and adoption date only — the EDPB page read
   on 13 December 2026; the guideline text (a PDF) could not be read, and
   the skill draws no rule from it.
@@ -1726,10 +1747,90 @@ material without naming its author.
   regulator, biometric data listed as sensitive) and the UAE's Federal
   Decree-Law No. 45 of 2021 (biometric data within sensitive personal
   data, and its definition of biometric data). Cited in:
-  `arabic-voice-interfaces` (SKILL.md, references/privacy-and-consent.md).
+  `voice-interfaces` (references/arabic.md).
   Status: **verified** — both pages read on 13 December 2026; they are a
   law firm's summary, and the official texts of either law were not
   opened.
+- **W3C Speech Synthesis Markup Language (SSML) Version 1.1** — W3C
+  Recommendation, 7 September 2010. Link:
+  https://www.w3.org/TR/speech-synthesis11/. The source for the `say-as`,
+  `sub`, `phoneme`, `lexicon`, `lookup`, `lang`, `voice`, `emphasis`
+  (3.2.2), `break` (3.2.3) and `prosody` (3.2.4) elements, PLS
+  as the default lexicon type, and SSML 1.1 not enumerating the `say-as`
+  attribute values. Cited in: `voice-interfaces` (SKILL.md, references/tts.md).
+  Status: **verified** — read on 13 December 2026 (the first part of the
+  page; the elements named were all in it).
+- **W3C Note: SSML 1.0 say-as attribute values** — W3C Working Group
+  Note, 26 May 2005. Link: https://www.w3.org/TR/ssml-sayas/. The source
+  for the `interpret-as` values `date` (with formats such as `mdy`, `dmy`
+  and `ymd`), `time`, `telephone`, `characters`, `cardinal` and
+  `ordinal`. Cited in: `voice-interfaces` (references/tts.md). Status: **verified** —
+  read on 13 December 2026.
+- **W3C Pronunciation Lexicon Specification (PLS) Version 1.0** — W3C
+  Recommendation, 14 October 2008. Link:
+  https://www.w3.org/TR/pronunciation-lexicon/. The source for a lexicon
+  format shared by ASR and TTS engines, with `lexeme`, `grapheme`,
+  `phoneme` and `alias`. Cited in: `voice-interfaces` (SKILL.md, references/tts.md).
+  Status: **verified** — read on 13 December 2026.
+- **WCAG 2.2 (W3C), success criteria 1.2.2 Captions (Prerecorded), 1.2.4
+  Captions (Live) and 2.2.1 Timing Adjustable** — Links:
+  https://www.w3.org/TR/WCAG22/ and
+  https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html.
+  1.2.2 (Level A): captions for all prerecorded audio content in
+  synchronized media; 1.2.4 (Level AA): captions for all live audio
+  content in synchronized media; 2.2.1 (Level A): a time limit set by the
+  content can be turned off, adjusted or extended. Cited in: `voice-interfaces`
+  (references/accessibility-and-privacy.md). Status: **verified** — the
+  Recommendation (version dated 12 December 2024) and the Understanding
+  page read on 13 December 2026; applying 2.2.1 to voice timeouts is the
+  skill's analogy, not a WCAG requirement.
+- **WebVTT: The Web Video Text Tracks Format** — W3C Candidate
+  Recommendation Draft, 20 May 2026. Link:
+  https://www.w3.org/TR/webvtt1/. The source for timed caption cues and
+  voice spans (`<v>`) naming the speaker. Cited in: `voice-interfaces`
+  (references/accessibility-and-privacy.md). Status: **verified** — read
+  on 13 December 2026.
+- **RFC 3551: RTP Profile for Audio and Video Conferences with Minimal
+  Control** — July 2003. Link: https://www.rfc-editor.org/rfc/rfc3551.html.
+  The source for PCMU and PCMA (G.711) at an 8,000 Hz clock rate
+  (Table 4) and G.722 audio being sampled at 16,000 Hz (section 4.5.2).
+  Cited in: `voice-interfaces` (references/asr-and-normalisation.md). Status:
+  **verified** — read on 13 December 2026.
+- **Twilio Media Streams: WebSocket messages** — Link:
+  https://www.twilio.com/docs/voice/media-streams/websocket-messages.
+  The source for the media format of a stream: encoding always
+  `audio/x-mulaw`, sample rate always 8000, one channel. Cited in: `voice-interfaces`
+  (references/asr-and-normalisation.md). Status: **verified** — read on
+  13 December 2026 (vendor documentation).
+- **OpenAI API documentation: Voice activity detection (VAD)** — Link:
+  https://developers.openai.com/api/docs/guides/realtime-vad. The source
+  for the Realtime API's `server_vad` (silence-based, with
+  `silence_duration_ms`) and `semantic_vad` (a classifier on the user's
+  words, with `eagerness`). Cited in: `voice-interfaces`
+  (references/architecture-and-turn-taking.md). Status: **verified** —
+  read on 13 December 2026 (vendor documentation; no default value is
+  quoted).
+- **FCC Declaratory Ruling FCC 24-17, CG Docket No. 23-362** —
+  "Implications of Artificial Intelligence Technologies on Protecting
+  Consumers from Unwanted Robocalls and Robotexts", adopted 2 February
+  2024, released 8 February 2024. Link:
+  https://docs.fcc.gov/public/attachments/FCC-24-17A1.pdf. The source for
+  the TCPA's restrictions on artificial or prerecorded voice covering
+  current AI technologies that generate human voices, so such calls need
+  the called party's prior express consent absent an emergency purpose
+  or exemption (paragraph 2). Cited in: `voice-interfaces` (SKILL.md,
+  references/dialogue-and-telephony.md,
+  references/accessibility-and-privacy.md). Status: **verified** — the
+  ruling's first pages read on 13 December 2026.
+- **Reporters Committee for Freedom of the Press: California Reporter's
+  Recording Guide** — Link:
+  https://reporterscommittee.org/reporters-recording-guide/california/.
+  The source for California requiring that all parties to a
+  confidential conversation consent to its recording, tied to Penal Code
+  section 632(a). Cited in: `voice-interfaces`
+  (references/accessibility-and-privacy.md). Status: **verified** — read
+  on 13 December 2026; it is a press-freedom group's summary, and the
+  statute text itself could not be opened.
 - **JSON Schema 2020-12, core and validation** — Internet-Drafts
   draft-bhutton-json-schema-01 and
   draft-bhutton-json-schema-validation-01 (16 June 2022). Links:
@@ -1871,8 +1972,8 @@ material without naming its author.
   `normalize_alef_maksura_ar` (U+0649 to U+064A) and
   `normalize_teh_marbuta_ar` (U+0629 to U+0647) map, and for
   `dediac_ar` removing U+064B to U+0652 and U+0670 (`AR_DIAC_CHARSET`).
-  Cited in: `arabic-voice-interfaces`
-  (references/normalisation-and-metrics.md). Status: **verified** —
+  Cited in: `voice-interfaces`
+  (references/arabic.md). Status: **verified** —
   `camel_tools/utils/normalize.py`, `dediac.py` and `charsets.py` on the
   master branch and the `camel_tools.utils.normalize` documentation page
   read on 13 December 2026. No code is copied: the checker's steps are
@@ -1883,11 +1984,19 @@ material without naming its author.
   `whisper/normalizers/basic.py`: `remove_symbols` applies NFKC and turns
   every character of the Unicode mark, symbol and punctuation categories
   into a space, and `remove_symbols_and_diacritics` applies NFKD and
-  drops nonspacing marks. Cited in: `arabic-voice-interfaces` (SKILL.md,
-  references/normalisation-and-metrics.md). Status: **verified** — the
-  file and the licence read on the main branch on 13 December 2026; the
-  effect on Arabic words was checked by running the same `unicodedata`
-  operations locally. No code is copied or recommended for install.
+  drops nonspacing marks; and `whisper/normalizers/english.py`: its
+  filler list (hmm, mm, mhm, mmm, uh, um), its contraction table (won't,
+  can't and let's first, then n't, 're, 's, 'd, 'll, 't, 've, 'm), the
+  removal of commas between digits, spelled numbers turned into digits
+  with successive single digits joined into one number, and British and
+  American spellings standardised. Cited in: `voice-interfaces`
+  (SKILL.md, references/asr-and-normalisation.md, references/arabic.md,
+  scripts/voice_text.py). Status: **verified** — `basic.py` and the
+  licence read on the main branch on 13 December 2026 and `english.py`
+  read on the same day; the effect on Arabic words was checked by running
+  the same `unicodedata` operations locally. No code is copied: the
+  English profile's filler list and contraction table are written from
+  that reading, and nothing is recommended for install.
 
 ## Tools a skill tells the reader to install
 

@@ -1,5 +1,7 @@
 # Showing Arabic transcripts: bidirectional text
 
+This file applies only where Arabic, or other right-to-left text, is actually shown. An English-only product needs none of it, and the checker reads a display string only when its pair is Arabic, its `display_dir` is `rtl`, or it holds a right-to-left letter.
+
 Arabic runs right-to-left; Latin words, digits and most code run left-to-right. Every screen and every plain-text channel that shows a transcript has to resolve the two, and the Unicode Bidirectional Algorithm (UAX #9, read in its Unicode 18.0.0 revision) decides how. Know the few rules that cause most transcript bugs.
 
 ## The rules behind most bugs
@@ -27,7 +29,7 @@ Write these controls with escapes in code (`\u2066`), never as literal invisible
 - Put speaker labels, timestamps and confidence badges in their own elements, and wrap every inserted value whose direction you do not control in `<bdi>` (or an element with `dir`).
 - Wrap phone numbers, ids, dates and amounts in `<bdi dir="ltr">`, so the digit groups keep their order inside Arabic text.
 - In channels with no markup (push notifications, SMS, title attributes, CSV exports, logs), use the Unicode isolates instead: the W3C article on inline markup says the isolate controls are for places where markup cannot be used.
-- Strip isolates and marks before scoring: copied transcripts keep them, and they count as characters in CER (`strip_format_controls`).
+- Strip isolates and marks before scoring: copied transcripts keep them, and they count as characters in CER (`strip_format_controls`, in every profile).
 - Choose one digit shape per locale and user setting, Arabic-Indic or Western, and never mix shapes inside one number. Arabic-Indic digits (U+0660 to U+0669) and Persian digits (U+06F0 to U+06F9) also behave differently in bidi: the first are Arabic numbers, the second European numbers.
 - Align with `text-align: start`, not `left`, so the alignment follows the direction.
 
@@ -39,7 +41,7 @@ Write these controls with escapes in code (`\u2066`), never as literal invisible
 - An Arabic line with a Latin brand and a model number: `اشتريت iPhone 15 جديد`.
 - A line with a newline inside a highlighted span (an isolate that crosses lines).
 
-Put the rendered strings in the pairs file's `display` field with their `display_dir`, and run `python "${CLAUDE_SKILL_DIR}/scripts/arabic-asr-eval.py" pairs.jsonl --config eval-config.json`: `ARV-06`, `ARV-07` and `ARV-08` read them (rules in `references/eval-set-and-checker.md`). The checker reads Unicode controls, not HTML; check markup by eye on a real screen.
+Put the rendered strings in the pairs file's `display` field with their `lang` and `display_dir`, and run `python "${CLAUDE_SKILL_DIR}/scripts/voice-eval.py" pairs.jsonl --config eval-config.json`: `VOI-06`, `VOI-07` and `VOI-08` read them (rules in `references/eval-set-and-checker.md`). The checker reads Unicode controls, not HTML; check markup by eye on a real screen.
 
 ## Sources
 
