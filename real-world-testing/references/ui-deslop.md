@@ -43,7 +43,10 @@ Slop often fails accessibility too: glow and grey-on-grey text fail WCAG contras
 
 - Run a Lighthouse accessibility audit first and fix the contrast failures. WCAG AA thresholds: 4.5:1 normal text, 3:1 large text, 3:1 non-text components and graphics.
 - Run the scripted check from SKILL.md and save its output beside the run record. Checks 7, 18 and 20 stay manual: the script reports them as manual and never passes them.
+- How the script reads contrast: the text colour is faded by its alpha and by the opacity of the element and its ancestors, see-through backgrounds are blended down to the first solid colour or the white page, and a gradient is judged at its worst colour stop. Text on a picture is not judged: it is printed as manual and the run exits 1.
+- The glow check (3) flags a coloured or light shadow, not an ordinary dark drop shadow. The stat-banner check (15) reads class and id names, and the icon check (17) needs two or more cards. All de-slop checks are heuristics.
 - Check grey-on-grey pairs by hand: muted body text, placeholders, secondary labels.
 - Make every interactive element reachable by keyboard alone, with visible focus.
 - Lighthouse and the script cover only part of WCAG. Test with a screen reader and record a manual review before claiming the interface is accessible.
 - The fixtures next to the script (`${CLAUDE_SKILL_DIR}/examples/real-world-testing/fixture-slop.html` and `${CLAUDE_SKILL_DIR}/examples/real-world-testing/fixture-clean.html`) show it fails one and passes the other.
+- The script's unit tests sit next to it and need Node.js but no browser: `node --test "${CLAUDE_SKILL_DIR}/examples/real-world-testing/wcag-deslop-check.test.mjs"`. `${CLAUDE_SKILL_DIR}/examples/real-world-testing/README.md` says how contrast is worked out and lists the exit codes.

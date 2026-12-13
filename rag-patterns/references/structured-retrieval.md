@@ -54,7 +54,7 @@ Example node (fictional):
 
 ## Apply the idea without the full system
 
-- Build a section tree from headings before changing anything else (see Build the tree below).
+- Build a section tree from headings before changing anything else (see Build the tree above).
 - Retrieve whole sections instead of flat chunks, and pass the section path with the text so the model sees the context the headings carry.
 - For filings, store form_type and filing_date with each section. When an original and its amendment disagree on the same fact, follow rag-quality's rule for conflicting chunks under "Generate only from what was retrieved".
 - Constrain generated answers to real section titles, and reject any answer that cites a section that does not exist in the tree.

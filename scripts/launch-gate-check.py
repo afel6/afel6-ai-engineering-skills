@@ -8,9 +8,11 @@ does not have are skipped, not waived. This script checks the record
 that proves it: the required fields, the item list against the skill's
 catalogue, waiver expiry, that skipped surfaces are marked inapplicable
 instead of waived as risks, the two-tenant denial test, and the
-launch-night fields. It never prints the record's contents beyond a
-field path, so there is no evidence to suppress and no --no-evidence
-flag.
+launch-night fields. A finding names a field path. It quotes a value
+only where the value is the problem (an item id, a status, an expiry
+date, a step's expected or observed text, a key), cut to 60 characters,
+and never the text of a reason, a risk or an approver. There is no
+--no-evidence flag.
 
 Usage:
     python3 launch-gate-check.py launch-gate.json
@@ -19,7 +21,8 @@ Usage:
 
 Exit code 0 means the gate passes; 1 means at least one check failed.
 With --strict, any warning also fails the run. Exit code 2 means the
-file could not be read or is not valid JSON. Standard library only.
+file could not be read, is not valid JSON, or is nested too deeply to
+read. Standard library only.
 
 A finding names its field path, for example items[2].waiver.expires
 or two_tenant_test.steps[3].passed. A JSON syntax error names the
@@ -27,8 +30,12 @@ line and column where parsing stopped.
 
 Checks:
     LGC-01  FAIL  required top-level field missing, empty, or the
-                  wrong type; the items list is empty (no check
-                  passes on zero items)
+                  wrong type; product or version holds only a
+                  placeholder (Placeholders, below); the items list
+                  is empty (no check passes on zero items); a key
+                  appears twice in one object (JSON keeps the last
+                  one, so the record would show a reader one value
+                  and the check another)
     LGC-02  FAIL  surfaces block incomplete, or a surface is not true
                   or false
     LGC-03  FAIL  a catalogue item is missing from the items list, or
@@ -38,8 +45,11 @@ Checks:
                   a surface it does not have cannot be marked passed
                   or waived
     LGC-05  FAIL  a waiver is missing its reason, risk, approver or
-                  expiry date, or the expiry date has passed
-    LGC-06  FAIL  an inapplicable item has no written reason
+                  expiry date, one of the three texts holds only a
+                  placeholder, the expiry date has passed, or the
+                  waiver runs out before the record's launch date
+    LGC-06  FAIL  an inapplicable item has no written reason, or the
+                  reason holds only a placeholder
     LGC-07  FAIL  the two-tenant denial test is missing, incomplete,
                   or a step did not pass. A step's expected and
                   observed text must each be a plain result of the
@@ -50,7 +60,17 @@ Checks:
                   message asking for a plain result
     LGC-08  FAIL  a launch-night field is missing or false when its
                   surface requires it
-    LGC-09  WARN  an unknown item id, or an unknown top-level field
+    LGC-09  WARN  an unknown item id, an unknown top-level field, or
+                  an unknown key in surfaces
+
+Placeholders. A text that holds nothing but one of these, in any
+letter case and with any punctuation around it, is read as not
+written: tbd, tba, tbc, todo, fixme, n/a, na, none, null, nil,
+unknown, xxx, placeholder, or punctuation alone (-, ?, ...). A text
+that starts with todo or fixme and a colon is one too ("todo: fill
+in"). Any other text passes, so "N. A. Haddad" and "none of the
+uploads are scanned yet" are read as written. The check does not
+judge whether a reason is a good one.
 
 The item catalogue and the surfaces come from the skill. An item's
 surface is the product surface the item only applies to; an item with
@@ -244,6 +264,32 @@ def _is_text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+_PLACEHOLDERS = frozenset("tbd tba tbc todo fixme na none null nil unknown xxx placeholder".split())
+_PLACEHOLDER_LEAD_RE = re.compile(r"\s*(?:todo|fixme)\s*:", re.IGNORECASE)
+MAX_SHOWN = 60
+
+
+def _is_placeholder(value):
+    """True when a text holds nothing but a placeholder word or punctuation (Placeholders in the docstring)."""
+    if _PLACEHOLDER_LEAD_RE.match(value):
+        return True
+    letters = "".join(ch for ch in value.lower() if ch.isalnum())
+    return letters == "" or letters in _PLACEHOLDERS
+
+
+def _cut(text):
+    """A key or an id as a finding names it: cut to MAX_SHOWN characters."""
+    return text if len(text) <= MAX_SHOWN else text[:MAX_SHOWN] + "..."
+
+
+def _shown(value):
+    """A record value as a finding quotes it: its repr, cut to MAX_SHOWN characters."""
+    text = value if isinstance(value, str) else repr(value)
+    if len(text) > MAX_SHOWN:
+        return repr(text[:MAX_SHOWN]) + " (cut)"
+    return repr(text) if isinstance(value, str) else text
+
+
 def _parse_date(value):
     """An ISO date string as a date, or None when it is not one."""
     if not isinstance(value, str):
@@ -254,8 +300,11 @@ def _parse_date(value):
         return None
 
 
-def validate(data):
+def validate(data, duplicate_keys=()):
     """Return a list of findings for a parsed launch-gate record.
+
+    duplicate_keys holds every key that appeared twice in one JSON
+    object of the file, as load_record collects them.
 
     A finding is a dict with id, severity, field, message and
     remediation. The checks run in field order, and each check runs
@@ -273,6 +322,10 @@ def validate(data):
             "remediation": remediation,
         })
 
+    for key in dict.fromkeys(duplicate_keys):
+        add("LGC-01", "$", f"key {_cut(key)} appears twice in one object; JSON keeps only the last one",
+            "write each key once in an object, so the record a person reads is the record the check reads")
+
     if not isinstance(data, dict):
         add("LGC-01", "$", "the record is not a JSON object",
             "write the launch gate as one JSON object with product, version, date, surfaces, items and launch_night")
@@ -285,12 +338,16 @@ def validate(data):
         elif not _is_text(data[key]):
             add("LGC-01", key, f"required field {key} is empty or not text",
                 f"record the product {key} as text in the launch gate")
+        elif _is_placeholder(data[key]):
+            add("LGC-01", key, f"required field {key} holds only a placeholder",
+                f"record the real product {key} in the launch gate")
     if "date" not in data:
         add("LGC-01", "date", "required field date is missing",
             "record the launch date as an ISO date, for example 2026-12-05")
     elif _parse_date(data["date"]) is None:
         add("LGC-01", "date", "date is not an ISO date",
             "record the launch date as an ISO date, for example 2026-12-05")
+    launch = _parse_date(data.get("date"))
 
     surfaces = data.get("surfaces")
     surfaces_ok = isinstance(surfaces, dict)
@@ -306,6 +363,10 @@ def validate(data):
             elif not isinstance(surfaces[key], bool):
                 add("LGC-02", f"surfaces.{key}", f"surface {key} is not true or false",
                     f"record {key} as true when the product has it and false when it does not")
+        for key in surfaces:
+            if key not in SURFACES:
+                add("LGC-09", f"surfaces.{_cut(key)}", f"unknown surface {_cut(key)}: no item depends on it",
+                    "use the surface names from the skill (" + ", ".join(SURFACES) + "), or drop the key")
 
     items = data.get("items")
     if not isinstance(items, list):
@@ -329,21 +390,33 @@ def validate(data):
                 "give every item the id from the skill's catalogue")
             continue
         if item_id in seen:
-            add("LGC-03", f"{field}.id", f"item {item_id} appears twice",
+            add("LGC-03", f"{field}.id", f"item {_cut(item_id)} appears twice",
                 "list each catalogue item once, with one status")
             continue
         seen[item_id] = i
         if item_id not in ITEMS:
-            add("LGC-09", f"{field}.id", f"unknown item id {item_id}",
+            add("LGC-09", f"{field}.id", f"unknown item id {_cut(item_id)}",
                 "use an id from the skill's catalogue, or drop the item if the skill does not define it")
             continue
         status = item.get("status")
-        if status not in STATUSES:
-            add("LGC-04", f"{field}.status",
-                f"item {item_id} has status {status!r}, not passed, waived or inapplicable",
-                "set the status to passed, waived or inapplicable")
-            continue
         surface = ITEMS[item_id]
+        if status not in STATUSES:
+            # Name only the statuses this item may take, so that following
+            # the fix text does not lead straight to a second LGC-04.
+            recorded = surfaces.get(surface) if surface else None
+            if surface is None:
+                fix = ("set the status to passed, or to waived with a written reason, risk, approver "
+                       "and expiry date; this item is mandatory and cannot be marked not applicable")
+            elif recorded is True:
+                fix = ("set the status to passed, or to waived with a written reason, risk, approver "
+                       f"and expiry date; the product has {surface}, so the item cannot be marked not applicable")
+            elif recorded is False:
+                fix = (f"set the status to inapplicable with a written reason: the product has no {surface}")
+            else:
+                fix = "set the status to passed, waived or inapplicable"
+            add("LGC-04", f"{field}.status",
+                f"item {item_id} has status {_shown(status)}, not passed, waived or inapplicable", fix)
+            continue
         present = surfaces.get(surface) is True if surface else None
         if surface is None and status == "inapplicable":
             add("LGC-04", f"{field}.status",
@@ -369,6 +442,11 @@ def validate(data):
                         add("LGC-05", f"{field}.waiver.{key}",
                             f"waiver for {item_id} has no {key}",
                             f"record the {key} with the waiver")
+                    elif _is_placeholder(waiver[key]):
+                        add("LGC-05", f"{field}.waiver.{key}",
+                            f"waiver for {item_id} holds only a placeholder as its {key}",
+                            f"write the real {key} with the waiver"
+                            + (": the person who accepts the risk" if key == "approver" else ""))
                 expires = _parse_date(waiver.get("expires"))
                 if expires is None:
                     add("LGC-05", f"{field}.waiver.expires",
@@ -378,9 +456,17 @@ def validate(data):
                     add("LGC-05", f"{field}.waiver.expires",
                         f"waiver for {item_id} expired {waiver['expires']}",
                         "renew the waiver with a new expiry date, or fix the item")
+                elif launch is not None and expires < launch:
+                    add("LGC-05", f"{field}.waiver.expires",
+                        f"waiver for {item_id} runs out {waiver['expires']}, before the launch date",
+                        "set an expiry date on or after the launch date, or fix the item before launch")
         if status == "inapplicable" and not _is_text(item.get("reason")):
             add("LGC-06", f"{field}.reason",
                 f"item {item_id} is marked inapplicable with no written reason",
+                "write the reason the item does not apply, for example the product has no such surface")
+        elif status == "inapplicable" and _is_placeholder(item["reason"]):
+            add("LGC-06", f"{field}.reason",
+                f"item {item_id} is marked inapplicable with only a placeholder as its reason",
                 "write the reason the item does not apply, for example the product has no such surface")
 
     for item_id in ITEMS:
@@ -407,7 +493,7 @@ def validate(data):
                     if isinstance(step, dict) and _is_text(step.get("id")):
                         if step["id"] in by_id:
                             add("LGC-07", f"two_tenant_test.steps[{j}].id",
-                                f"two-tenant test step {step['id']} appears twice",
+                                f"two-tenant test step {_cut(step['id'])} appears twice",
                                 "record each step once, with the result of the final run")
                             continue
                         by_id[step["id"]] = (j, step)
@@ -425,11 +511,12 @@ def validate(data):
                             "record the expected result before the run and the observed result after it")
                     elif not _plain_result(step["expected"], expected):
                         add("LGC-07", f"{field}.expected",
-                            f"two-tenant test step {step_id} must expect {expected!r}, not {step['expected']!r}",
+                            f"two-tenant test step {step_id} must expect {expected!r}, not {_shown(step['expected'])}",
                             f"set expected to a plain result, {_RESULTS[expected]['example']}; the skill fixes this step's expected result")
                     elif not _plain_result(step["observed"], expected):
                         add("LGC-07", f"{field}.observed",
-                            f"two-tenant test step {step_id} observed {step['observed']!r}, expected {step['expected']!r}: "
+                            f"two-tenant test step {step_id} observed {_shown(step['observed'])}, "
+                            f"expected {_shown(step['expected'])}: "
                             f"the observed text is not a plain result of {expected!r}",
                             f"if the step did not end {expected}, fix the storage rules and re-run the test; if it did, "
                             f"record observed as a plain result, {_RESULTS[expected]['example']} "
@@ -467,9 +554,24 @@ def validate(data):
     for key in data:
         if key not in ("product", "version", "date", "surfaces", "items",
                        "two_tenant_test", "launch_night"):
-            add("LGC-09", key, f"unknown top-level field {key}",
+            add("LGC-09", _cut(key), f"unknown top-level field {_cut(key)}",
                 "drop the field, or keep it out of the launch gate")
     return findings
+
+
+def load_record(raw):
+    """Parse the record's JSON text. Returns (data, duplicate_keys): every key that appears twice in one object."""
+    duplicates = []
+
+    def pairs(items):
+        seen = set()
+        for key, _value in items:
+            if key in seen:
+                duplicates.append(key)
+            seen.add(key)
+        return dict(items)
+
+    return json.loads(raw, object_pairs_hook=pairs), duplicates
 
 
 def main(argv=None):
@@ -497,12 +599,16 @@ def main(argv=None):
         print(f"{args.file}: not UTF-8 text (save the record as UTF-8): {exc}", file=sys.stderr)
         return 2
     try:
-        data = json.loads(raw)
+        data, duplicate_keys = load_record(raw)
     except json.JSONDecodeError as exc:
         print(f"{args.file}: invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}", file=sys.stderr)
         return 2
+    except RecursionError:
+        print(f"{args.file}: the JSON is nested too deeply to read; a launch-gate record is at most four levels deep",
+              file=sys.stderr)
+        return 2
 
-    findings = validate(data)
+    findings = validate(data, duplicate_keys)
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
 

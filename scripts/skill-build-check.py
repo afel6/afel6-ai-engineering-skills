@@ -513,6 +513,7 @@ RESTRICTED = [
      [r"jetbrains"], "JetBrains as the source", ["jetbrains"]),
 ]
 
+ONE_EXAMPLE_LABEL = [rule[1] for rule in RESTRICTED if rule[0] == "R02"][0]
 SOURCE_TYPE_RE = re.compile(
     r"provider self-eval|vendor claim|vendor self-eval|author self-eval|provider pricing"
     r"|\bsimulat(?:ion|ed)\b|own measurement", re.I)
@@ -549,6 +550,10 @@ MULTIPLE_RE = re.compile(
 RATIO_RE = re.compile(r"(?<![\w.:])" + _FIGURE + r"\s?:\s?1\b(?![\d:])")
 TOKEN_PAIR_RE = re.compile(
     r"(?<![\w.,])(\d[\d,.]{0,20}\s?[km]?)\s?(?:to|→|->|–|-)\s?~?(\d[\d,.]{0,20}\s?[km]?)\s+tokens?\b", re.I)
+TOKEN_COUNT_RE = re.compile(
+    r"(?<![\w.,])(\d[\d,.]{0,20}\s?[km]?)\s+(fewer\s+|less\s+)?tokens?\b", re.I)
+TOKEN_LIMIT_BEFORE_RE = re.compile(
+    r"\b(?:at|to|under|below|above|over|after|within|beyond|past|every|per|than|of)\s+(?:about\s+|roughly\s+|~\s?)?$", re.I)
 TOKEN_CONTEXT_RE = re.compile(
     r"\btokens?\b|\bcontext\b|\bprompts?\b|\bcosts?\b|\bcheaper\b|\bsavings?\b|\bspend\b|compress", re.I)
 RESULT_CONTEXT_RE = re.compile(
@@ -574,6 +579,7 @@ PLAIN_SCRIPT_RE = re.compile(
     r"(?<![\w/.}-])((?:scripts|examples|bin|tools)/[\w./-]{0,200}?\w\.(?:py|mjs|cjs|js|ts|sh|bash|ps1))"
     r"(?![\w-])")
 RUN_BEFORE_RE = re.compile(r"\b(?:python[\d.]*|py)(?:\.exe)?\s+(?:-\w+\s+)*[\"']?$", re.I)
+PLAIN_RUN_RE = re.compile(r"\b(?:python[\d.]*|py|node|bash|sh)(?:\.exe)?\s+(?:-\w+\s+)*[\"']?$", re.I)
 RUNS_AT_IMPORT_RE = re.compile(r"^(?:sys\.exit\(|raise SystemExit\(|main\(\))", re.M)
 BLOCK_SCALAR_RE = re.compile(r"^[>|][+-]?\d?$")
 REF_RE = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/([^\s\"'`<>()\[\]{}|,;]+)(<?)")
@@ -582,14 +588,21 @@ FLAG_RE = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 CODE_SPAN_RE = re.compile(r"`([^`]+)`")
 ID_RANGE_RE = re.compile(
     r"\b([A-Z]{2,6})-(\d{2,3})\s?(?:to|through|–|—|-|\.\.\.?|…)\s?\1-(\d{2,3})\b")
+SINGLE_ID_RE = re.compile(r"(?<![\w-])([A-Z]{2,6})-(\d{2,3})(?![\w-])")
 HELP_PATH_RE = re.compile(r"(?<![\w/.-])((?:scripts|examples|references)/[\w./-]{0,200}\w\.\w{1,12})")
 SIZE_CLAIM_RE = re.compile(r"\b(?:under|below|at most|within)\s+~?(\d[\d,]{0,11})\s+tokens\b", re.I)
 SELF_WORD_RE = re.compile(r"\bthis (?:file|skill)\b|\bSKILL\.md\b", re.I)
-GITHUB_RE = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
+GITHUB_RE = re.compile(r"(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 INSTALL_RE = re.compile(
-    r"\b(pip3?|pipx|uv pip|uv tool|npm|pnpm|yarn|cargo|brew|go|gem)\s+(install|add|i)\s+([^`\n;&|]+)"
+    r"\b(pip3?|pipx|uv pip|uv tool|npm|pnpm|yarn|cargo|brew|go|gem|apt-get|apt|dnf|yum|conda|mamba|choco|winget"
+    r"|scoop|apk)\s+(install|add|i)\s+([^`\n;&|]+)"
     r"|\b(npx|uvx|pipx run)\s+([^`\n;&|]+)"
     r"|\b(docker)\s+(pull)\s+([^`\n;&|]+)")
+# An installer fetched from the web and piped straight into a shell. The host is what gets checked.
+PIPED_INSTALL_RE = re.compile(
+    r"\b(?:curl|wget)\b[^`\n|]{0,200}?https?://([A-Za-z0-9.-]+)[^`\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
+    r"|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^`\n|]{0,200}?https?://([A-Za-z0-9.-]+)[^`\n|]*\|\s*iex\b",
+    re.I)
 INSTALL_WORD_RE = re.compile(
     r"\binstall\w*|\brequires?\b|\bneeds?\b|\bprerequisites?\b|\bdepend\w*|\bset ?up\b", re.I)
 # Hosts reserved for documentation: a command that points at one is an example.
@@ -637,6 +650,14 @@ TOKEN_RULE_PATTERNS = [
      "leave the user's words as they are; brevity is for the agent's own chat"),
     (re.compile(r"\b(?:rewrite|reprint|re-emit|output|emit)\b[^.!?]{0,20}\b(?:whole|entire|full)\b"
                 r"[^.!?]{0,10}\bfile\b", re.I),
+     "tells the agent to output a whole file where a diff would do",
+     "ask for a minimal diff"),
+    (re.compile(r"\b(?:echo|print|paste|show|repeat|send|return)\b[^.!?]{0,20}\b(?:every|each|all)\s+lines?\b"
+                r"[^.!?]{0,30}\b(?:logs?|output|file|transcript|trace)\b", re.I),
+     "tells the agent to put a whole log, file or output into the chat",
+     "say which slice to read or return, and where the full output is saved"),
+    (re.compile(r"\b(?:print|show|output|paste|send|emit)\b[^.!?]{0,15}\bfile\b[^.!?]{0,20}"
+                r"\b(?:again|from top to bottom|in full|top to bottom)\b", re.I),
      "tells the agent to output a whole file where a diff would do",
      "ask for a minimal diff"),
 ]
@@ -988,6 +1009,7 @@ class Skill:
         if not os.path.isfile(skill_md) and not any(rel == rel_to(skill_md, repo) for rel, _p in self.problems):
             self.problems.append((rel_to(skill_md, repo), "not-a-file"))
         self.refs = []
+        self.plain_runs = []    # commands that run a repo script named without ${CLAUDE_SKILL_DIR}
         self.bad_refs = []      # paths the docs name that could leave the skill folder; never opened
         named, run = [], set()
         for doc in self.docs:
@@ -1003,7 +1025,10 @@ class Skill:
                     self._name(ref, line[max(0, match.start() - 200):match.start()], named, run)
                 for match in PLAIN_SCRIPT_RE.finditer(line):
                     if not unsafe_ref(match.group(1)):
-                        self._name(match.group(1), line[max(0, match.start() - 200):match.start()], named, run)
+                        before = line[max(0, match.start() - 200):match.start()]
+                        self._name(match.group(1), before, named, run)
+                        if PLAIN_RUN_RE.search(before) and self.resolve(match.group(1)) is not None:
+                            self.plain_runs.append((doc, i + 1, match.group(1)))
         self.outside = []   # files the docs name that live outside the skill folder
         for _doc, _line, ref in self.refs:
             parts = [part for part in ref.split("/") if part]
@@ -1176,6 +1201,45 @@ def restricted_hits(line):
     return hits
 
 
+# The Anthropic "Code execution with MCP" figure (R02), also as its token pair. It is one worked example:
+# a sentence that holds it may not also tell the reader to expect, plan for or count on that saving.
+ONE_EXAMPLE_FIGURE_RE = re.compile(
+    r"(?<![\d.])98\.7" + PCT
+    + r"|(?<![\d.,])150[,\s]?000\b[^.;]{0,60}?(?<![\d.,])2[,\s]?000\b"
+    + r"|(?<![\d.,])150\s?k\b[^.;]{0,40}?(?<![\d.,])2\s?k\b", re.I)
+EXPECTED_SAVING_RE = re.compile(
+    r"\bexpect(?:s|ed|ing)?\b|\bguarantee[sd]?\b|\bpromis(?:e|es|ed|ing)\b|\btypical(?:ly)?\b"
+    r"|\bon average\b|\bplan (?:for|on)\b|\bcount on\b|\brely on\b|\bbudget for\b"
+    r"|\b(?:always|usually|routinely)\s+(?:\w+\s+)?(?:sav|cut|reduc|drop|fall|shrink|get|see)\w*"
+    r"|(?:\b(?:will|should|must)|'ll)\s+(?:\w+\s+)?(?:save|see|get|cut|drop|fall|shrink|reduce)\b"
+    r"|\byou(?:r\s+[\w-]+)?\s+(?:get|save|see)s?\b", re.I)
+EXPECTATION_DENIED_RE = re.compile(
+    r"(?:\b(?:no|not|non|never|without|nor|cannot|nobody)\b|n't)"
+    r"(?:\s+(?!(?:so|and|but|then|yet|because|which|you)\b)[\w'-]+){0,4}\s+$", re.I)
+SENTENCE_END_RE = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[\"'`(\[]*[A-Z])")
+
+
+def expected_saving(line):
+    """The words that quote the one-worked-example figure as a saving to expect, or None.
+
+    Only the sentence that holds the figure is read; a promise in another sentence is not seen.
+    """
+    start = 0
+    spans = []
+    for end in SENTENCE_END_RE.finditer(line):
+        spans.append((start, end.start()))
+        start = end.end()
+    spans.append((start, len(line)))
+    for begin, stop in spans:
+        sentence = line[begin:stop]
+        if not ONE_EXAMPLE_FIGURE_RE.search(sentence):
+            continue
+        for match in EXPECTED_SAVING_RE.finditer(sentence):
+            if not EXPECTATION_DENIED_RE.search(sentence[max(0, match.start() - 60):match.start()] + " "):
+                return match.group(0)
+    return None
+
+
 def _amount(text):
     text = re.sub(r"[,\s]", "", text.lower()).rstrip(".")
     factor = 1
@@ -1199,8 +1263,22 @@ def _beside(line, match):
     return line[max(0, match.start() - NEAR_CHARS):match.start()], line[match.end():match.end() + NEAR_CHARS]
 
 
+def token_count_saving(line):
+    """True for a saving given as a token count: "saves 12,000 tokens", "9k fewer tokens"."""
+    for match in TOKEN_COUNT_RE.finditer(line):
+        before = line[max(0, match.start() - NEAR_CHARS):match.start()]
+        # "cut at 100,000 tokens" and "trimmed to 4,000 tokens" name a limit, not a saving.
+        if TOKEN_LIMIT_BEFORE_RE.search(before):
+            continue
+        if match.group(2) or SAVING_BEFORE_RE.search(before):
+            return True
+    return False
+
+
 def figure_kind(line):
     """What kind of unlabelled figure the line holds: "token", "result" or None."""
+    if token_count_saving(line):
+        return "token"
     pair = TOKEN_PAIR_RE.search(line)
     if pair:
         if PAIR_CLAIM_RE.search(line):
@@ -1243,7 +1321,7 @@ def unlabelled_figure(line):
     kind = figure_kind(line)
     if kind is None or has_source_type(line) or NON_CLAIM_RE.search(line):
         return None
-    if WEAK_NON_CLAIM_RE.search(line) and not states_a_saving(line):
+    if WEAK_NON_CLAIM_RE.search(line) and not states_a_saving(line) and not token_count_saving(line):
         return None
     return kind
 
@@ -1459,6 +1537,11 @@ def check_structure(skill, report):
         report.add(cid, "FAIL", rel_md, 1, "SKILL.md has no closed frontmatter",
                    remediation="start the file with '---', name:, description: and a closing '---'")
         return
+    body_start = len(front) + 2
+    if not any(line.strip() for line in doc.lines[body_start:]):
+        report.add(cid, "FAIL", rel_md, min(body_start + 1, max(1, len(doc.lines))),
+                   "SKILL.md has no text after the frontmatter",
+                   remediation="write the skill's instructions below the closing '---'")
     folded = len(report.findings)
     name, name_line = _one_value(front, "name", rel_md, 2, "frontmatter", report, 2)
     description, description_line = _one_value(front, "description", rel_md, 2, "frontmatter", report, 3)
@@ -1492,6 +1575,17 @@ def check_structure(skill, report):
         if not top_values(yaml_doc.lines, key):
             report.add(cid, "FAIL", rel_yaml, 0, "skill.yaml has no %s" % key)
         values[key] = _one_value(yaml_doc.lines, key, rel_yaml, 1, "skill.yaml", report)
+    for key in ("title", "category", "include_in_prompt"):
+        value, value_line = values[key]
+        if value is None or not top_values(yaml_doc.lines, key):
+            continue
+        if not value.strip():
+            report.add(cid, "FAIL", rel_yaml, value_line, "skill.yaml %s is empty" % key,
+                       remediation="give %s a value" % key)
+        elif key == "include_in_prompt" and value not in ("true", "false"):
+            report.add(cid, "FAIL", rel_yaml, value_line,
+                       "skill.yaml include_in_prompt must be true or false, not %s" % one_line(value)[:40],
+                       remediation="write include_in_prompt: true or include_in_prompt: false, without quotes")
     yaml_name, yaml_name_line = values["name"]
     if yaml_name is not None and yaml_name != skill.name:
         report.add(cid, "FAIL", rel_yaml, yaml_name_line,
@@ -1566,6 +1660,13 @@ def check_labels(docs, report, sources=None, skill_name=None):
                                    "quoted figure %s (%s) has no SOURCES.md entry that names this skill"
                                    % (rid, label), line,
                                    "add a SOURCES.md entry for the source with \"Cited in: `%s`\"" % skill_name)
+            promised = expected_saving(line)
+            if promised:
+                flagged = True
+                report.add("SBC-03", "FAIL", doc.rel, i + 1,
+                           "restricted figure R02 (%s) is quoted as a saving to expect (\"%s\")"
+                           % (ONE_EXAMPLE_LABEL, promised), line,
+                           "say it is one worked example in a vendor post, and remove the words that promise it")
             if flagged or (restricted and not flagged and has_source_type(line)):
                 continue
             kind = unlabelled_figure(line)
@@ -1650,7 +1751,10 @@ def check_docs_match_code(skill, report, probes):
         for i, line in enumerate(doc.lines):
             spans = [line] if doc.fenced[i] else CODE_SPAN_RE.findall(line)
             for name, path in by_name.items():
-                known = set(FLAG_RE.findall(skill.source(path) or ""))
+                # A script with an argparse parser has the options its parser adds: the word left in a
+                # comment or a message after the option was removed does not count. A script that reads
+                # its options by hand is matched on its text.
+                known = argparse_flags(skill.source(path) or "") or set(FLAG_RE.findall(skill.source(path) or ""))
                 if "argparse" in (skill.source(path) or ""):
                     known.add("--help")
                 for span in spans:
@@ -1674,6 +1778,25 @@ def check_docs_match_code(skill, report, probes):
                     report.add(cid, "FAIL", doc.rel, i + 1,
                                "the doc names %s but the script has no %s" % (match.group(0), ", ".join(missing)),
                                line, "name only the check ids the script runs")
+    # One id of a family the scripts use (two ids or more with that prefix) must be an id they have.
+    families = {}
+    for found in SINGLE_ID_RE.finditer(combined):
+        families.setdefault(found.group(1), set()).add(found.group(0))
+    for doc in skill.docs:
+        for i, line in enumerate(doc.lines):
+            in_range = [m.span() for m in ID_RANGE_RE.finditer(line)]
+            for match in SINGLE_ID_RE.finditer(line):
+                have = families.get(match.group(1), ())
+                if len(have) < 2 or match.group(0) in have or len(match.group(2)) != len(next(iter(have)).split("-")[1]):
+                    continue
+                if any(start <= match.start() < end for start, end in in_range):
+                    continue
+                # "There is no VIB-11" says the same as the script does.
+                if NEGATED_RE.search(line[max(0, match.start() - 60):match.start()]):
+                    continue
+                report.add(cid, "FAIL", doc.rel, i + 1,
+                           "the doc names %s but the script has no %s" % (match.group(0), match.group(0)),
+                           line, "name only the check ids the script runs")
     for path in skill.cli:
         source = skill.source(path) or ""
         undocumented = sorted(f for f in argparse_flags(source)
@@ -1860,8 +1983,16 @@ class GuardVisitor(ast.NodeVisitor):
         self.tries -= 1
 
     def visit_If(self, node):
-        self.tests.append(ast.dump(node.test).lower())
-        self.generic_visit(node)
+        test = ast.dump(node.test).lower()
+        # "if os.fork():" calls fork, it does not guard it: the test guards its own calls only when it asks
+        # about the platform, as in "if hasattr(os, 'getuid') and os.getuid() == 0".
+        self.tests.append(test if PLATFORM_GUARD_RE.search(test) else "")
+        self.visit(node.test)
+        self.tests.pop()
+        self.tests.append(test)
+        for child in ast.iter_child_nodes(node):
+            if child is not node.test:
+                self.visit(child)
         self.tests.pop()
 
     visit_IfExp = visit_If
@@ -2089,6 +2220,8 @@ def check_licence(skill, sources, report):
                     continue
                 for name in install_targets(span):
                     wanted.append((doc, i + 1, name, "package"))
+                for match in PIPED_INSTALL_RE.finditer(span):
+                    wanted.append((doc, i + 1, match.group(1) or match.group(2), "installer from"))
     if not wanted:
         return
     if not sources.present:
@@ -2133,6 +2266,16 @@ def check_install(skill, report, probes):
                        "a run writes __pycache__ beside the file it loads by path, "
                        "inside the installed skill folder when that file ships with the skill",
                        remediation="set sys.dont_write_bytecode = True before the file is loaded")
+    # install.py copies a repo file only when a Markdown file names it as ${CLAUDE_SKILL_DIR}/<path>. A
+    # command that runs scripts/x.py under its plain name works in the repo and not in the installed copy.
+    copied = {ref for _doc, _line, ref in skill.refs}
+    for doc, line_no, ref in skill.plain_runs:
+        in_skill = os.path.isfile(os.path.join(skill.dir, *ref.split("/")))
+        if ref not in copied and not in_skill:
+            report.add(cid, "FAIL", doc.rel, line_no,
+                       "the doc runs %s without ${CLAUDE_SKILL_DIR}/, so install.py does not copy it" % ref,
+                       doc.lines[line_no - 1],
+                       "name the file as ${CLAUDE_SKILL_DIR}/%s so the installed skill has it" % ref)
     installer = os.path.join(skill.repo, "install.py")
     if probes is None:
         report.skip(cid, "not run: install proof (--no-run)")
@@ -2409,6 +2552,11 @@ def forbidden_listing():
         lines.append("| %s | %s | %s |" % (rid, label, words))
     lines += [
         "",
+        "R02 is one worked example (150,000 to 2,000 tokens in one workflow). Quote it as that, never as a saving to expect:",
+        "SBC-03 also fails a sentence that holds the figure, or that token pair, with words such as \"expect\",",
+        "\"you will save\", \"guarantees\", \"typical\" or \"plan for\", unless the sentence denies them (\"do not expect\").",
+        "Only the sentence that holds the figure is read.",
+        "",
         "## Source types (SBC-04)",
         "",
         "A token, cost or benchmark figure names one of these on its own line: independent, provider",
@@ -2444,6 +2592,10 @@ def self_test():
          any(hit[2] for hit in restricted_hits("Input dominates ~100:1 (Manus, independent).")))
     case("restricted figure with its words",
          not any(hit[2] for hit in restricted_hits("Manus reports about 100:1 input to output (vendor claim).")))
+    case("one worked example quoted as a saving to expect",
+         expected_saving("Expect 98.7% fewer tokens (vendor claim, one worked example).") == "Expect")
+    case("one worked example, told not to expect it",
+         expected_saving("One example fell 98.7% (vendor claim, one example); do not expect that figure.") is None)
     case("unlabelled token figure", figure_kind("This saves 40% of tokens.") == "token")
     case("threshold is not a claim", figure_kind("Send 5% of traffic to the canary.") is None)
     case("label counts", has_source_type("40% fewer tokens (provider self-eval)"))

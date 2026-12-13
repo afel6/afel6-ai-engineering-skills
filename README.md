@@ -77,7 +77,7 @@ On a terminal, the installer asks which agent you use and which skills you want,
 | `--dry-run` | show what would be copied, write nothing |
 | `--list` | print the skill names and exit |
 
-The agent folders are created with their parents. A `--target` folder is created only when its parent exists, so a typo cannot make a new tree.
+The agent folders are created with their parents. A `--target` folder is created only when its parent exists, so a typo cannot make a new tree. A target inside one of this repo's own source folders (a skill folder, `scripts/`, `examples/` or `servers/`) is refused with exit 2, because the next install would copy it along with the skill. `--dry-run` checks the target the way a real run does and exits 1 for a folder it could not use. Off a terminal it also names a skill that is already installed and would be left as it is, and exits 1 for it, as the real run does; with `--force` it says the skill would be replaced.
 
 **Scripts, CI and Git Bash.** When stdin is not a terminal (a script, CI, an agent running the command), the installer cannot ask, so pass `--skills`; without it, it exits 2 and writes nothing. Git Bash's default window (mintty) is not a terminal to Python either, so pass `--skills` there too, or run the installer from PowerShell or cmd. Off a terminal, a skill that is already installed is left as it is unless you pass `--force`; the run names it and exits 1.
 
@@ -227,7 +227,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 1640 tests when 0.27.1 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 2614 tests when 0.27.2 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux

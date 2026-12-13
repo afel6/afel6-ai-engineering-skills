@@ -53,12 +53,28 @@ cost is not a saving. Prices are per 1,000 tokens; the default prices are the sk
 worked-example rates (1 unit per 1k input, 3 per 1k output, cached
 input free, cache write 1.25 per 1k — the short-lived write premium),
 and the output always states which prices were used —
-never quote a cost without its prices. A long-lived cache needs its
+never quote a cost without its prices. --prices and --prices-file take
+a JSON object with any of six keys: input_per_1k, output_per_1k,
+cached_input_per_1k, cache_write_per_1k, local_input_per_1k,
+local_output_per_1k. A key left out keeps its default. Any other key,
+a negative price, or a value that is not a number is refused with
+exit 2 ("bad prices: ..."), so a misspelt key is never ignored. A long-lived cache needs its
 own write price passed in: 2 per 1k for Anthropic's 1-hour cache,
 2.5 per 1k for OpenAI's 12-hour cache, at the default input rate of 1.
 
-Exit code 0 means no failing check; 1 means at least one check failed.
-With --strict, any warning also fails the run. Standard library only.
+Exit code 0 means no failing check; 1 means at least one check failed
+(a log with no rows, a row that could not be verified, and a log that
+cannot be read all fail: a run that checked nothing, or only part of a
+log, is not a pass). 2 means the input could not be used: no log at
+that path, bad prices, or --before without --after. 3 means the script
+itself crashed. With --strict, any warning also fails the run.
+Standard library only.
+
+A model is priced at the local rate when a whole part of its name is
+local, localhost, localai or ollama, or it matches --free-models. A
+name that only contains those letters inside a longer word
+("acme-localization-v2") is a hosted model. The report lists the
+models it priced at the local rate.
 
 Checks:
     COST-01  FAIL  a row's stated cost does not match the recomputation;
@@ -71,15 +87,20 @@ Checks:
                    is not supported by the data; or either log failed
                    verification, so no savings verdict is issued at all;
                    or either log has unverifiable rows, so coverage is
-                   incomplete and the verdict is withheld;
+                   incomplete and the verdict is withheld; or either
+                   log has no rows;
                    WARN when a saving exists but no step's inputs changed,
                    so it cannot be attributed
     COST-05  WARN  a row cannot be verified (missing fields, negative
                    tokens, cached tokens above input tokens, invalid
                    'completed' value, a token or cost value that is not
-                   a finite number, a row that is not an object) — in a single-log audit the row
-                   is skipped and reported; in a savings comparison
-                   the skipped row blocks the verdict (see COST-04)
+                   a finite number, a row that is not an object) — the
+                   row is skipped and reported;
+             FAIL  a single-log audit skipped at least one row
+                   ("incomplete coverage: N of M rows"), a log has no
+                   rows at all, or a log cannot be read; in a savings
+                   comparison a skipped row blocks the verdict
+                   (see COST-04)
     COST-06  FAIL  a claimed caching saving whose write surcharge
                    exceeds its read saving — caching lost money, so
                    the saving cannot be attributed to caching;
@@ -97,6 +118,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 
 DEFAULT_PRICES = {"input_per_1k": 1.0, "output_per_1k": 3.0, "cached_input_per_1k": 0.0,
@@ -136,14 +158,38 @@ SELF_TEST = {
 NOT_FINITE_VALUE = "token or cost value is not a finite number"
 
 
+def unique_keys(pairs):
+    """object_pairs_hook for json: refuse the same key twice in one object.
+
+    A JSON reader keeps the last of two equal keys without a word, so a
+    file could state a failing value first and a passing value second
+    and be judged on the second alone.
+    """
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in one JSON object: the file states it twice, keep one")
+        obj[key] = value
+    return obj
+
+
 def price_number(key, value):
-    """The price as a finite float, or ValueError naming its key."""
+    """The price as a finite float of zero or more, or ValueError naming its key.
+
+    A key outside DEFAULT_PRICES is refused: a misspelt key
+    (input_per_1K) would otherwise be dropped and the default price
+    used in its place without a word.
+    """
+    if key not in DEFAULT_PRICES:
+        raise ValueError(f"unknown price key {key!r}; the price keys are " + ", ".join(DEFAULT_PRICES))
     try:
-        number = float(value)
+        number = math.nan if isinstance(value, bool) else float(value)
     except (TypeError, ValueError, OverflowError):
         number = math.nan
     if not math.isfinite(number):
         raise ValueError(f"{key} must be a number")
+    if number < 0:
+        raise ValueError(f"{key} must not be negative, got {value!r}")
     return number
 
 
@@ -151,12 +197,18 @@ def load_prices(args):
     prices = dict(DEFAULT_PRICES)
     if args.prices_file:
         with open(args.prices_file, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
+            try:
+                data = json.load(f, object_pairs_hook=unique_keys)
+            except RecursionError:
+                raise ValueError("prices file is nested too deeply to read")
         if not isinstance(data, dict):
             raise ValueError("prices file must hold a JSON object")
         prices.update({k: price_number(k, v) for k, v in data.items()})
     if args.prices:
-        data = json.loads(args.prices)
+        try:
+            data = json.loads(args.prices, object_pairs_hook=unique_keys)
+        except RecursionError:
+            raise ValueError("--prices is nested too deeply to read")
         if not isinstance(data, dict):
             raise ValueError("--prices must be a JSON object")
         prices.update({k: price_number(k, v) for k, v in data.items()})
@@ -175,9 +227,11 @@ def load_log(path):
     """Return (rows, error). Accepts a JSON list or {"rows": [...]}."""
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
+            data = json.load(f, object_pairs_hook=unique_keys)
     except (OSError, ValueError) as e:
         return None, f"cannot read {path}: {e}"
+    except RecursionError:
+        return None, f"cannot read {path}: the JSON is nested too deeply"
     if isinstance(data, dict) and isinstance(data.get("rows"), list):
         return data["rows"], None
     if isinstance(data, list):
@@ -185,11 +239,34 @@ def load_log(path):
     return None, f"{path} is not a list of rows or {{\"rows\": [...]}}"
 
 
+LOCAL_NAME_PARTS = {"local", "localhost", "localai", "ollama"}
+
+
 def is_free_model(model, free_models):
+    """True when the model is priced at the local rate.
+
+    A model counts as local when one whole part of its name (the runs of
+    letters between digits and punctuation) is local, localhost, localai
+    or ollama: "ollama/llama3.3", "llama3:local", "LOCAL_gpu-1". A name
+    that only contains those letters inside a longer word
+    ("acme-localization-v2", "glocal-large") is a hosted model and is
+    priced as one. Fragments given with --free-models still match
+    anywhere in the name, because the user chose them.
+    """
     low = str(model or "").lower()
-    if "local" in low or "ollama" in low:
+    if LOCAL_NAME_PARTS.intersection(re.findall(r"[a-z]+", low)):
         return True
     return any(frag.lower() in low for frag in free_models)
+
+
+def local_rate_models(rows, free_models):
+    """The model names in these rows that are priced at the local rate."""
+    names = set()
+    for row in rows or []:
+        if isinstance(row, dict) and isinstance(row.get("model"), str) \
+                and is_free_model(row["model"], free_models):
+            names.add(row["model"])
+    return sorted(names)
 
 
 def recompute(row, prices, free_models):
@@ -321,6 +398,23 @@ def close_enough(expected, stated, cost_decimals=None):
 def total_mismatch(expected_total, stated_total):
     """True when the stated log total is more than 0.5% from the recomputed one."""
     return abs(expected_total - stated_total) > max(1e-6, abs(expected_total) * REL_TOLERANCE)
+
+
+def total_finding(source, stated_total, recomputed_total, checked, cost_decimals=None):
+    """The COST-01 finding for a log whose stated total drifts from the recomputed one."""
+    pct = (stated_total - recomputed_total) / recomputed_total * 100 if recomputed_total else 0.0
+    if cost_decimals is not None:
+        fix = (f"rounding each cost to {cost_decimals} decimals moved the total by more than 0.5 percent: "
+               "log each cost with more decimals (or unrounded), or fix the prices")
+    else:
+        fix = "log each cost unrounded, or fix the prices; rows inside the per-row tolerance can still drift the total"
+    return {
+        "id": "COST-01", "severity": "FAIL", "file": source, "line": 0,
+        "message": f"log total: stated costs sum to {stated_total:.6g} but the rows recompute to {recomputed_total:.6g} "
+                   f"({pct:+.2f}%, allowed 0.5%)",
+        "evidence": f"{checked} rows checked",
+        "remediation": fix,
+    }
 
 
 def fmt_cost(value):
@@ -504,7 +598,8 @@ def aggregate(rows, prices, free_models):
     }
 
 
-def savings_check(before_rows, after_rows, prices, free_models, method, before_path, after_path):
+def savings_check(before_rows, after_rows, prices, free_models, method, before_path, after_path,
+                  cost_decimals=None):
     """Compare a before/after pair. Returns (findings, summary).
 
     Before any verdict, BOTH logs are verified row by row: every row's
@@ -543,8 +638,16 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     skipped_total = 0
     skipped_detail = []
     for rows, path in ((before_rows, before_path), (after_rows, after_path)):
-        f, _, _, _, skipped = check_rows(rows, path, prices, free_models, False)
+        f, by_task, _, checked, skipped = check_rows(rows, path, prices, free_models, False, cost_decimals)
         verify_findings.extend(f)
+        # The same total rule as a single-log audit: rows that each sit
+        # inside their own tolerance (half a unit of the last decimal
+        # with --cost-decimals) must still add up to within 0.5 percent.
+        if checked and not skipped and not f:
+            stated_total = sum(v["cost"] for v in by_task.values())
+            recomputed = aggregate(rows, prices, free_models)
+            if recomputed is not None and total_mismatch(recomputed["cost"], stated_total):
+                verify_findings.append(total_finding(path, stated_total, recomputed["cost"], checked, cost_decimals))
         skipped_total += skipped
         if skipped:
             skipped_detail.append(f"{skipped} in {os.path.basename(path)}")
@@ -568,11 +671,13 @@ def savings_check(before_rows, after_rows, prices, free_models, method, before_p
     before = aggregate(before_rows, prices, free_models)
     after = aggregate(after_rows, prices, free_models)
     if before is None or after is None:
+        empty = [os.path.basename(p) for rows, p in ((before_rows, before_path), (after_rows, after_path)) if not rows]
         findings.append({
-            "id": "COST-04", "severity": "WARN", "file": after_path, "line": 0,
-            "message": "cannot compare before/after: one log has no verifiable rows",
-            "evidence": "",
-            "remediation": "fix the logs so every row has task, model, input_tokens, output_tokens and cost",
+            "id": "COST-04", "severity": "FAIL", "file": after_path, "line": 0,
+            "message": "no savings verdict: a log has no rows, so there is nothing to compare"
+                       + (f" ({', '.join(empty)})" if empty else ""),
+            "evidence": f"before {len(before_rows)} rows, after {len(after_rows)} rows",
+            "remediation": "give two logs that each hold at least one row with task, model, input_tokens, output_tokens and cost",
         })
         return findings, None
     if before["completed"] == 0 or after["completed"] == 0:
@@ -845,9 +950,27 @@ def main(argv=None):
                 "remediation": "fix the log file so it holds a JSON list of rows",
             })
             continue
+        if not rows:
+            # Fail closed: a log with no rows verified nothing.
+            findings.append({
+                "id": "COST-05", "severity": "FAIL", "file": source, "line": 0,
+                "message": "the log has no rows: nothing was checked",
+                "evidence": "",
+                "remediation": "point the check at the log that holds the invocations (a JSON list of rows, or {\"rows\": [...]})",
+            })
+            continue
         all_rows.extend(rows)
         f, t, m, c, s = check_rows(rows, source, prices, free_models, args.verbose, args.cost_decimals)
         findings.extend(f)
+        if s:
+            # Fail closed: totals over part of a log are not an audit of it.
+            findings.append({
+                "id": "COST-05", "severity": "FAIL", "file": source, "line": 0,
+                "message": f"incomplete coverage: {s} of {len(rows)} rows could not be verified, "
+                           "so the totals below cover only the rest",
+                "evidence": "each skipped row is listed as a COST-05 warning above",
+                "remediation": "fix the skipped rows (task, model, input_tokens, output_tokens, cost as plain numbers) and re-run",
+            })
         checked += c
         skipped += s
         for k, v in t.items():
@@ -870,14 +993,16 @@ def main(argv=None):
                 })
 
     savings = None
+    compared_rows = []
     if args.before and args.after:
         before_rows, err1 = load_log(args.before)
         after_rows, err2 = load_log(args.after)
         if err1 or err2:
             print(err1 or err2, file=sys.stderr)
             return 2
+        compared_rows = before_rows + after_rows
         f, savings = savings_check(before_rows, after_rows, prices, free_models,
-                                   args.method, args.before, args.after)
+                                   args.method, args.before, args.after, args.cost_decimals)
         findings.extend(f)
 
     # Totals for the single-log scan, so the cost-per-success figure
@@ -922,16 +1047,11 @@ def main(argv=None):
     row_failed = any(f["id"] == "COST-01" for f in findings)
     if totals is not None and not (args.before and args.after) and not row_failed \
             and total_mismatch(recomputed_total, total_cost):
-        findings.append({
-            "id": "COST-01", "severity": "FAIL",
-            "file": sources[0] if sources else ".", "line": 0,
-            "message": f"log total: stated costs sum to {total_cost:.6g} but the rows recompute to {recomputed_total:.6g} "
-                       f"({(total_cost - recomputed_total) / recomputed_total * 100 if recomputed_total else 0.0:+.2f}%, allowed 0.5%)",
-            "evidence": f"{checked} rows checked",
-            "remediation": "log each cost unrounded, or fix the prices; rows inside the per-row tolerance can still drift the total",
-        })
+        findings.append(total_finding(sources[0] if sources else ".", total_cost, recomputed_total,
+                                      checked, args.cost_decimals))
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
+    local_models = local_rate_models(all_rows + compared_rows, free_models)
     top_drivers = sorted(by_task.items(), key=lambda kv: kv[1]["cost"], reverse=True)[:5]
 
     if args.json:
@@ -951,6 +1071,7 @@ def main(argv=None):
             "cache_net": totals["cache_net"] if totals else 0.0,
             "by_task": by_task,
             "by_model": by_model,
+            "local_rate_models": local_models,
             "top_drivers": [{"task": k, **v} for k, v in top_drivers],
             "savings": savings,
             "failed": failed,
@@ -972,6 +1093,11 @@ def main(argv=None):
             print(f"        {f['evidence'][:160]}")
         if f["remediation"]:
             print(f"        fix: {f['remediation']}")
+    if local_models:
+        shown = ", ".join(local_models[:8]) + (f" and {len(local_models) - 8} more" if len(local_models) > 8 else "")
+        print(f"\nPriced at the local rate ({local_rate_text(prices)}): {shown}")
+        print("  A model is treated as local when a whole part of its name is local, localhost,")
+        print("  localai or ollama, or it matches --free-models. Check that each one really is.")
     if top_drivers:
         print("\nTop cost drivers (by task):")
         for task, agg in top_drivers:

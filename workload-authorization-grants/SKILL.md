@@ -40,7 +40,7 @@ Read this as the owner of the authorization server in front of an MCP server. So
    2. Signature: verify with that issuer's key named by `kid`; `alg` must equal the key's `alg` (currently ES256). Never accept `none` or an HMAC algorithm.
    3. Type: the `typ` header is `oauth-wag+jwt`.
    4. Audience: `aud` is exactly your server's issuer, as a string or the only item of an array.
-   5. Time: now is between `nbf` and `exp`; if you check `iat`, allow a few seconds of clock skew.
+   5. Time: now is between `nbf` and `exp`, with the clock skew you allow on `exp` (see the limits below); if you check `iat`, allow a few seconds of clock skew.
    6. Resource: `resource` names an MCP server this customer may use.
    7. Your identifier: if you use `aud_tenant`, refuse a grant without it, and check that the account belongs to the `iss` customer.
    8. Caller: apply the customer's policy, narrowed by `workspace` or `agent_id`. Identify the agent by (`iss`, `sub`). Never use `nickname` to authorize.
@@ -79,7 +79,7 @@ Read references/claude-tag.md when you build either Tag flow: claims, audiences,
 ## Verify before you trust it
 
 - Discovery: fetch your `/.well-known/oauth-authorization-server` and confirm `grant_types_supported` holds the jwt-bearer URN; for the WAG profile, `authorization_grant_profiles_supported` holds `urn:ietf:params:oauth:grant-profile:wag`.
-- Negative grants: post malformed grants and assert a 400 or 401 for each: `alg` `none`, `alg` HS256, `typ` other than `oauth-wag+jwt`, a wrong `aud`, a missing `aud_tenant` where you require one, an `exp` past your skew, a replayed `jti`, and a validly signed Claude Tag token carrying another organization's `tenant` or subject prefix. Do not send the replay case to a Tag gateway: a repeated `jti` is legitimate there.
+- Negative grants: post one bad grant for each of the ten checks and assert a 400 or 401 for each: an `iss` you never registered, `alg` `none`, `alg` HS256, `typ` other than `oauth-wag+jwt`, a wrong `aud`, an `nbf` in the future, an `exp` past your skew, a `resource` this customer may not use, a missing `aud_tenant` where you require one, a `workspace` or `agent_id` outside the customer's policy, a scope the customer may not have, a replayed `jti`, and a validly signed Claude Tag token carrying another organization's `tenant` or subject prefix. Do not send the replay case to a Tag gateway: a repeated `jti` is legitimate there.
 - No refresh token: exchange a valid grant and assert the response holds `access_token` and `expires_in` and no `refresh_token`.
 - Control subject (Tag gateway only): present the console's Control subject token and assert a 2xx on the connection check and a denial on every tool or data request.
 - End to end: the `agent.mcp_tool_result` test above, run after any change to the credential or the server.

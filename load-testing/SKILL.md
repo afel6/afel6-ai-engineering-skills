@@ -87,9 +87,9 @@ Tools: k6 (JavaScript, thresholds as code), Locust (Python user classes) and JMe
 ## The executable standard: loadtest-check.py
 
 - Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-- The checker validates a load-test result file, in the flat JSON format or the k6 summary format, against the thresholds declared in that same file. A k6 summary needs extra trend stats and an added `thresholds` object; references/loadtest-check.md gives both formats. Run it with `python "${CLAUDE_SKILL_DIR}/scripts/loadtest-check.py" results.json`, add `--json` for machine-readable output, and add `--strict` to make warnings fail the run too.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-- It fails the run on zero recorded requests, a missing p99, missing declared thresholds, or an error rate or p99 above the declared maximum, and it warns on a missing p99.9 or duration. Read references/loadtest-check.md when you need each rule and what the checker does not judge.
+- The checker validates a load-test result file, in the flat JSON format or the k6 summary format, against the thresholds declared in that same file. A k6 summary needs extra trend stats and an added `thresholds` object; references/loadtest-check.md gives both formats. Run it with `python "${CLAUDE_SKILL_DIR}/scripts/loadtest-check.py" results.json`, add `--json` for machine-readable output, and add `--strict` to make warnings fail the run too. `--self-test` checks the script against the skill's own worked figures and needs no result file.
+- Exit code 0 means no failing check. 1 means a check failed, which includes a result file that cannot be read. 2 means no result file was given or the path does not exist. Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- It fails the run on zero recorded requests, a missing p99, missing declared thresholds, or an error rate or p99 above the declared maximum. It also fails on figures that cannot be true, such as more errors than requests or a p99 below the p50, and it warns on a missing p99.9 or duration. Read references/loadtest-check.md when you need each rule and what the checker does not judge.
 - A passing run means only that the implemented checks passed. The skill's limits section still applies in full.
 
 ## Worked checks and failure modes

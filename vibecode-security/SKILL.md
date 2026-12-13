@@ -78,10 +78,12 @@ Run it only on staging, with test accounts you created. Never run it against pro
 
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
-- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app>` checks the greppable items (localStorage tokens, public-prefix secrets, raw SQL, `Math.random` tokens, `alg: none`, source maps, exposed `.git`, hardcoded secrets, 0.0.0.0 binds) and exits non-zero on a failure.
+- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app>` checks the greppable items (localStorage tokens, public-prefix secrets, raw SQL, `Math.random` tokens, `alg: none`, source maps, exposed `.git`, hardcoded secrets, 0.0.0.0 binds, CORS open to every origin with credentials, `dangerouslySetInnerHTML` fed with a non-constant value, debug mode left enabled, a fast password hash such as MD5 or SHA-1, a session cookie without HttpOnly or Secure) and exits 1 on a failure.
+- Seven checks are warnings, not failures, and a run with only warnings exits 0 (the report says so in one line): VIB-05 JWT `alg: none`, VIB-06 view without `security_invoker`, VIB-09 and VIB-12 hardcoded secret, VIB-10 0.0.0.0 bind, VIB-14 raw HTML, VIB-15 debug mode. A live key in code is therefore exit 0 without `--strict`. Before a launch run with `--strict` and fix, waive or ignore each one in writing.
 - Exit code 2 means the scan gives no verdict, with or without `--strict`: the path holds no readable source file, or the scan could not read part of it. In the second case it still prints its findings for the files it read, then one line on stderr naming the paths. Exit code 3 means the script itself crashed. Treat either result as not checked and report the error text.
-- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --strict` also fails on warnings. Do not ship on a partial scan.
+- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --strict` also fails on warnings (exit 1). Do not ship on a partial scan.
 - `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --no-evidence` omits excerpts. Use it when you share output.
+- `python "${CLAUDE_SKILL_DIR}/scripts/audit-vibecode.py" <path-to-app> --json` prints the same findings as JSON, for a CI step or another tool to read.
 - To waive a reviewed finding, pass `--waivers <file>`. Use `${CLAUDE_SKILL_DIR}/scripts/waivers.example.json` as the starter template: each waiver needs a reason, an owner and an expiry date.
 - The script finds a secret; it does not rotate it. See Before you build for what to do next.
 - Read references/audit-script.md when a scan reports coverage gaps or you need the limits of a check.

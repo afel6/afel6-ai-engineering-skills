@@ -50,6 +50,11 @@ Also never named in a skill (SBC-11): the repo `PrimeIntellect-ai/prime-agent`, 
 | R18 | Selective reads 43,445 against 340 | the measured pair with "independent" |
 | R19 | Ponytail and RTK cost figures | JetBrains as the source |
 
+R02 is one worked example (150,000 to 2,000 tokens in one workflow). Quote it as that, never as a saving to expect:
+SBC-03 also fails a sentence that holds the figure, or that token pair, with words such as "expect",
+"you will save", "guarantees", "typical" or "plan for", unless the sentence denies them ("do not expect").
+Only the sentence that holds the figure is read.
+
 ## Source types (SBC-04)
 
 A token, cost or benchmark figure names one of these on its own line: independent, provider

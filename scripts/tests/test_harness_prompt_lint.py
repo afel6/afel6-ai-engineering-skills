@@ -69,7 +69,11 @@ class PromptLintTest(unittest.TestCase):
     def test_good_files_pass(self):
         code, out = run_cli({"checks.md": GOOD_CHECKS, "progress.md": GOOD_PROGRESS})
         self.assertEqual(code, 0, out)
-        self.assertIn("all checks passed", out)
+        # The table holds a fail and an unresolved row, so the line says
+        # the format is OK and counts the rows; it no longer says "all
+        # checks passed" (max test, gD).
+        self.assertIn("format OK", out)
+        self.assertIn("1 pass, 1 fail, 1 unresolved", out)
 
     def test_missing_checks_table_header_fails_hpl01(self):
         bad = "# Checks\n\nNo table here, just prose.\n"

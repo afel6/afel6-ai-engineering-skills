@@ -17,16 +17,26 @@ committed numbers recompute from the committed rows. It is not a live run:
 it calls no model, no retriever and no database.
 
 Exit codes: 0 all claims pass, 1 a claim failed (including a claim that
-cannot be recomputed because a cell is empty or not a number) or the
-claims list is empty (zero claims is no evidence), 2 bad input
-(a file that is missing or unreadable, or a claims file that is not a JSON
-list of objects with "name" and "expected"). Input errors print one
+cannot be recomputed because a cell is empty or not a number, or whose
+tolerance is not a finite number of zero or more; true and false are
+not numbers) or the claims list
+is empty (zero claims is no evidence), 2 bad input (a file that is
+missing or unreadable, holds NUL bytes, a per-row file whose header
+names one column twice, or a claims file that is not a JSON list of
+objects with "name" and "expected"). Input errors print one
 "ERROR: ..." line on stderr.
+
+Each result line shows the tolerance that was used. The script cannot
+tell a fair tolerance from a wide one: 1.0 on a rate passes any claim,
+so read the tolerance beside the result. Files are read as UTF-8; a
+leading byte-order mark (Excel's "CSV UTF-8") is accepted.
 """
 
 import argparse
 import csv
+import io
 import json
+import math
 import sys
 
 EXIT_PASS, EXIT_CLAIM_FAILED, EXIT_BAD_INPUT = 0, 1, 2
@@ -39,8 +49,14 @@ class InputError(Exception):
 
 def read_text_file(path: str, reader):
     try:
-        with open(path, encoding="utf-8", newline="") as f:
-            return reader(f)
+        # utf-8-sig: Excel's "CSV UTF-8" starts with a byte-order mark,
+        # which would otherwise become part of the first column name.
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            text = f.read()
+        if "\x00" in text:
+            raise InputError(f"cannot read {path}: it holds NUL bytes, so it is "
+                             "not a text file (UTF-16 or a binary export?)")
+        return reader(io.StringIO(text, newline=""))
     except FileNotFoundError:
         raise InputError(f"file not found: {path}") from None
     except UnicodeDecodeError:
@@ -61,8 +77,21 @@ def read_inputs(claims_path: str, rows_path: str):
     if not ok:
         raise InputError(f"{claims_path} must be a JSON list of objects "
                          'with a string "name" and an "expected"')
-    rows = read_text_file(rows_path, lambda f: list(csv.DictReader(f)))
+    rows = read_text_file(rows_path, lambda f: read_rows(f, rows_path))
     return claims, rows
+
+
+def read_rows(handle, path):
+    """The CSV rows as dicts. A header that names one column twice is
+    refused: csv.DictReader keeps the last of the two without a word,
+    so a claim would be checked against whichever column came last."""
+    reader = csv.DictReader(handle)
+    names = [name for name in (reader.fieldnames or []) if name is not None]
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        raise InputError(f"{path}: the header names the column '{twice[0]}' more than once; "
+                         "name each column once so a claim points at one column")
+    return list(reader)
 
 
 def column_values(name: str, rows: list):
@@ -87,6 +116,13 @@ def check_claim(claim: dict, rows: list):
         tolerance = float(claim.get("tolerance", DEFAULT_TOLERANCE))
     except (TypeError, ValueError, OverflowError):
         return False, f"FAIL: {name}: expected and tolerance must be numbers"
+    if isinstance(claim["expected"], bool) or not math.isfinite(expected):
+        return False, f"FAIL: {name}: expected must be a finite number"
+    if isinstance(claim.get("tolerance"), bool) or not math.isfinite(tolerance) or tolerance < 0:
+        # Infinity would pass any claim, and NaN or a negative number
+        # could pass none: neither is a tolerance. true is not a number
+        # either: read as 1.0 it would pass any rate.
+        return False, f"FAIL: {name}: tolerance must be a finite number, zero or more"
     if rows and name not in rows[0]:
         return False, f"FAIL: {name}: column missing from per-row file"
     values, reason = column_values(name, rows)
@@ -96,7 +132,7 @@ def check_claim(claim: dict, rows: list):
     passed = abs(actual - expected) <= tolerance
     status = "PASS" if passed else "FAIL"
     return passed, (f"{status}: {name}: expected {expected}, recomputed "
-                    f"{actual:.4f} from {len(rows)} rows")
+                    f"{actual:.4f} from {len(rows)} rows, tolerance {tolerance}")
 
 
 def main() -> int:

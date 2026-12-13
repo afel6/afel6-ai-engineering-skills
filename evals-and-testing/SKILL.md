@@ -26,7 +26,7 @@ Replace testing by feel with repeatable measurement: a change is a win only when
 
 - Run old and new with the same inputs, prompts and data. Change one thing at a time and name it in the run record.
 - Never judge a change by reading a few answers. Record before and after rates with the run date and commit, and keep the losing version in the record.
-- Give every case an id. The comparison must cover every row of both runs and the golden set. A missing, empty or invalid id, or a duplicate id, must fail loudly and never drop a case.
+- Give every case an id. The comparison must cover every row of both runs and the golden set. A missing, empty or invalid id (an id of spaces only counts as empty), or a duplicate id, must fail loudly and never drop a case.
 - Run the comparison:
 
 ```
@@ -34,6 +34,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/eval-check.py" <dir> [--baseline FILE] [--ca
 ```
 
   `<dir>` holds `baseline.jsonl` and `candidate.jsonl` (and optionally `golden.jsonl`), one row per case: `{"id": "q-001", "correct": true}`. Run `--help` for the rest. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+- Exit code 0 means no check failed and 1 means one did. Exit code 2 means the run could not start: the folder or a run file is missing. Files are read as UTF-8, with or without a byte-order mark. `--self-test` recomputes the worked example's figures.
 - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - Re-run the full set after every fix. Confirm the fix helped the failing cases without hurting the others.
 
@@ -53,7 +54,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/eval-check.py" <dir> [--baseline FILE] [--ca
 - Example: numeric match 0.925 vs 0.875 on 80 questions, b of 6 and c of 2, exact McNemar p = 0.289: not a win. Citation score 0.900 vs 0.825 on 120 questions, b of 14 and c of 5, p = 0.064: not a win either.
 - p above 0.05 means "not enough evidence", never "no difference". A significant exact result stands at any discordant count (b = 7, c = 0 gives p = 0.015625). With fewer than 6 discordant pairs the test cannot reach p < 0.05, so a non-significant result there says nothing either way.
 - A non-significant result backed by fewer than 10 discordant pairs may be a power failure: grow the set and re-run.
-- Report the confidence interval for the difference beside the p value. Plan the sample size before the test. Correct for multiple comparisons when you test several metrics.
+- Report the confidence interval for the difference beside the p value. The two can disagree near the edge: the citation example gives p = 0.064 beside [+0.002, +0.151]. The verdict follows the exact p. Plan the sample size before the test. Correct for multiple comparisons when you test several metrics.
 - A small set is weak evidence when the effect is small: a 5-point gain needs far more cases than a 28-point gain. Repeat the run when the result decides a release or a public claim.
 - State what a number does not prove in the same sentence as the number.
 

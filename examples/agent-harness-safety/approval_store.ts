@@ -30,6 +30,9 @@
  * Run the demo with: node approval_store.ts
  */
 
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 export interface ApprovalRecord {
   actor: string;
   target: string;
@@ -81,8 +84,24 @@ export class ApprovalStore {
   }
 }
 
+/**
+ * True when this file is the script node was started with. The script
+ * path is turned into a file URL before the comparison: a URL encodes
+ * spaces and non-ASCII letters and has its own form on Windows, so
+ * comparing it with the path as text fails from such a folder.
+ */
+function isMainModule(): boolean {
+  const script = process.argv[1];
+  if (script === undefined) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(script)).href;
+  } catch {
+    return false;
+  }
+}
+
 // Demo: run with `node approval_store.ts` and expect three lines.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule()) {
   const store = new ApprovalStore();
   const id = store.issue("agent-1", "order-123", "refund", 50);
   console.log("first use:", store.consume(id, "agent-1", "order-123", "refund", 50));

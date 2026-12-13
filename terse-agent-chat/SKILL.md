@@ -9,7 +9,7 @@ Cut avoidable context bloat during work without losing decisions, blockers, file
 
 ## 1. Working mode (default)
 
-- **Chat-only terseness:** zero preamble, zero recap, result + blocker only. Use short structured bullets (`decision:`, `number:`, `path:`, `blocker:`, `next:`). Never compress, paraphrase, or abbreviate code, diffs, commands, or exact error strings. JetBrains reports `8.5%` fewer output tokens for forced Caveman (independent paired A/B, 86 tasks run, 82 clean pairs; a ceiling, not typical) with no detectable quality loss (`p = 0.82`); never claim more than `~8.5%` for chat terseness.
+- **Chat-only terseness:** zero preamble, zero recap, result + blocker only. Use short structured bullets (`decision:`, `number:`, `path:`, `blocker:`, `next:`, `result:`, `error:`). Never compress, paraphrase, or abbreviate code, diffs, commands, or exact error strings. JetBrains reports `8.5%` fewer output tokens for forced Caveman (independent paired A/B, 86 tasks run, 82 clean pairs; a ceiling, not typical) with no detectable quality loss (`p = 0.82`); never claim more than `~8.5%` for chat terseness.
 - **Targeted reads only:** use grep, line ranges, `find`/targeted element lookups, and slices of saved files. Never dump full snapshots or full files, and never re-read an unchanged file already in context. Independent measurement: a large-page snapshot cost `43,445` tokens vs `340` with `find` on the same page (both MCP and CLI).
 - **Minimal diffs only:** emit surgical unified diffs or `str_replace` patches; never reprint unchanged lines or whole files. Aider's own 89-task Python refactoring benchmark (Dec 2023, vendor self-eval): unified diffs raised GPT-4 Turbo `20%` → `61%` and cut lazy elision comments `12` → `4` (June GPT-4: `26%` → `59%`).
 - **Offload bulky outputs to disk:** write logs, pages, and large tool outputs to a file and cite the path or URL in chat instead of pasting them; re-read only the slice needed (Manus filesystem-as-context pattern, qualitative production guidance).
@@ -47,4 +47,18 @@ python "${CLAUDE_SKILL_DIR}/scripts/terse-chat-check.py" --measure <before.txt> 
 python "${CLAUDE_SKILL_DIR}/scripts/terse-chat-check.py" --self-test
 ```
 
-Rules (`TAC-01`–`TAC-06`): `TAC-01` bulleted working turns without filler/prose (lines inside a fenced code block and a Python traceback are verbatim and not judged, so fence diffs, commands, and other stack traces); `TAC-02` required decisions/blockers/numbers preserved verbatim; `TAC-03` exact verified numbers (no rounding); `TAC-04` monotonic, intact working-turn IDs; `TAC-05` an explainer in any mode is opt-in (`deliverable_requested: true`) and in end mode complete (diagram, walkthrough, specialist detail); `TAC-06` measured before/after line and word counts match recomputation. Fails closed with one clean line on stderr and exit `2`.
+The record is one JSON file; every field, every rule and what is left out is in `references/record-format.md`. Rules (`TAC-01`–`TAC-09`):
+
+- `TAC-01` working turns are labelled bullets, at most `40` words and `3` sentences each, with no filler from the script's closed lists. Fenced blocks, unfenced unified diffs, Python tracebacks, `at`-frame stack traces, inline code, quoted text and paths are verbatim and never judged; fence any other stack-trace format.
+- `TAC-02` required decisions, blockers and numbers (optionally errors, paths, tests) appear verbatim.
+- `TAC-03` verified numbers appear exactly, not rounded and not after `~`/`about`/`roughly` (`0.874` beside `0.9`, or `212.7 ms` beside `213 ms`, is a warning: `--strict` fails it); a percentage beside a saving or gain word names its source type or how it was measured.
+- `TAC-04` turn ids are `T<number>`, increasing with no gap; earlier turns are not deleted or overwritten when `previous_turns` is given.
+- `TAC-05` an explainer in any mode needs `deliverable_requested: true`, there is one only, and it holds a fenced diagram, a walkthrough, and sections for architecture, models/tools with a pinned version, data and numbers.
+- `TAC-06` before/after line and word counts are whole numbers and match recomputation.
+- `TAC-07` (when `handoff` is given) the four typed fields only, files named as paths, no decision repeated from `previous_handoff`.
+- `TAC-08` (when `reads` is given) every read is targeted and no unchanged file is read twice.
+- `TAC-09` no verbatim block or sub-agent return over `50` lines, no more than `2` passing-test lines, no diff that reprints unchanged lines (more than `6` in a row).
+
+The rest is not checked by the script, needs a human: paraphrased code, commands or errors that are not listed in `required_items`; numbers that are not listed in `verified_numbers`; filler outside the closed lists; the chat-terseness ceiling of section 1; the five-word note boundary and user-prompt compression; cache hygiene (section 3); harness or provider figures reported as skill savings (section 5); and whether the record itself is complete. Optional parts the record leaves out are named on the OK line as not checked.
+
+Exit `0` no failing check, `1` a check failed (`--strict` also fails on warnings), `2` bad input or internal error: fails closed with one clean line on stderr.

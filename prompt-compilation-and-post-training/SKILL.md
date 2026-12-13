@@ -21,7 +21,7 @@ Read references/evidence.md when you need the published figures behind a rung; q
 ## Rung 0 and 1: the self-grading edit loop
 
 1. Write three disjoint sets before touching the harness and freeze them: an editing set (the only set the editor reads failures from), a candidate-selection set (every edit and the unchanged harness are scored here), and a final-evaluation set (nobody reads it until the end).
-2. Before round one, write down: the grading rule per question; the patience limit (default 2 flat rounds in a row); the rerun size and promotion threshold (default when you have no better basis: re-run the selection set 3 times and promote only when the challenger's lowest score beats the incumbent's highest); and a spending ceiling for the whole loop in tokens or money, counting editor calls and every scoring run.
+2. Before round one, write down: the grading rule per question; the target score on the selection set; the patience limit (default 2 flat rounds in a row); the rerun size and promotion threshold (default when you have no better basis: re-run the selection set 3 times and promote only when the challenger's lowest score beats the incumbent's highest); and a spending ceiling for the whole loop in tokens or money, counting editor calls and every scoring run.
 3. Each round: run the frozen model on the editing set and collect failures; the editor (a small model or dspy.GEPA) proposes edits from those failures only; score each edit and the unchanged harness on the selection set; a tie or a gain inside the rerun spread keeps the incumbent.
 4. Before a winning edit becomes the live harness, a person reads its diff, a sample of its outputs and its scores, and approves it; an edit nobody approved stays a candidate.
 5. Check the spending ceiling before each round; if the next round would pass it, stop, whatever the score.
@@ -50,6 +50,6 @@ Read references/loop.md when you set up the loop: when it fits and when it does 
 ## Worked check: prove the rung earned its place
 
 - Run the hand-written baseline and the new rung on the same untouched final-evaluation set, identical questions, and report both scores with the set size.
-- Each climb (LoRA, GRPO) must beat the rung below on the same final set, or it was not earned.
+- Each climb (LoRA, GRPO) must beat the rung below on the same final set, or it was not earned. A final set that has already decided one climb is a selection set from then on: build a fresh one before the next climb.
 - Keep a run record: both scores, set size, model names, compiled prompt or adapter version, date. A claim without one is a story.
 - This skill ships with no script: whether a behaviour can be written as words, a verifier is deterministic or a high scorer is good takes human reading of outputs.

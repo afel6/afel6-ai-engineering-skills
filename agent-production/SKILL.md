@@ -34,19 +34,19 @@ Read references/worked-example.md when you want one project's measured budgets a
 - Require a human approval step before every risky action, with no path around it.
 - Show the approver the target, the inputs and the expected effect. Record the approval with the request.
 - Default to refusing when the approval is missing, expired or unclear.
-- Let the agent draft the action and hand it to a human. Never let it execute the draft itself.
+- Let the agent draft the action and hand it to a human. Never let it execute the draft itself: after approval, harness code runs the approved draft unchanged.
 - Test the gate by trying to reach the action without approval. Confirm the attempt is refused and logged.
 - Enforcement (deny hooks, approval binding, audit log) belongs to agent-harness-safety.
 
 ## Trace every bad answer to one stage
 
-- Emit one span per stage (model call, tool call, retrieval, approval, handoff) using the OpenTelemetry GenAI semantic conventions, so a bad answer can be traced to one stage.
+- Emit one span per stage (model call, tool call, retrieval, approval, handoff), so a bad answer can be traced to one stage. Model, tool and retrieval spans use the OpenTelemetry GenAI semantic conventions; those define no approval or handoff span, so name these two in your own namespace.
 - otel-genai-tracing owns the attribute names and the span layout.
 - Redact by default. Record ids, step states, tool targets and outcomes, never full question text, passage text, tool inputs or full answers. Redact secrets and personal data always. Allow content only with a recorded opt-in for one debug session.
 - Check one trace: if any span holds full question or passage text outside an opted-in session, the redaction is broken.
 - Classify every failure into one stage before fixing anything: retrieval miss, ranking error, tool error, generation error, approval bypass or missing source.
 - Fix the stage that failed. Do not tune generation to cover a retrieval miss or a tool error.
-- Keep a short list of the worst recent failures with their queries.
+- Keep a short list of the worst recent failures by trace id and failed stage. Take the question text from an authorised source (a golden-set case, or the user again), never from the trace.
 - Re-run the golden test set after every fix. Confirm the failing stage improved and the others did not get worse.
 - Track failure counts by stage over time. Work on the stage with the most failures first.
 - For RAG failure diagnosis, follow the rag-quality skill.

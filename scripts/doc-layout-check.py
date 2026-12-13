@@ -43,11 +43,22 @@ Coordinates are points in a page coordinate system where y grows
 downwards, as in most PDF extractors. Blocks are read in file order
 as the reading order: the order the blocks appear in the "blocks"
 list is the order the parser claims the text reads in. A block's
-"type" is one of text, table, figure, caption, header or footer.
-"column" is optional: when blocks carry a column number, the reading
-order must finish one column before starting the next. "confidence"
-is optional: when present it is the OCR confidence for that block,
-between 0 and 1.
+"type" is one of text, table, figure, caption, header or footer; a
+block with no type is read as text, and any other type fails as
+DOC-06, because a type this script does not know would skip the
+overlap check without saying so. "id" is optional: a block without
+one is named by its position ("block 3"), and boxes are kept by
+position, so blocks without ids or with a repeated id are each
+checked on their own box. "column" is optional: when blocks carry a
+column number, the reading order must finish one column before
+starting the next. A block with no column that spans at least two of
+the columns read so far and lies below all of their blocks (a
+full-width heading, table or figure) ends a band, and the columns
+may start again under it. "confidence" is optional: when present it
+is the OCR confidence for that block, a number between 0 and 1;
+anything else (97 on a 0-100 scale, -1, a string) fails as DOC-06.
+A table needs a usable box of its own (DOC-03). A page number listed
+more than once is a warning (DOC-06).
 
 Thresholds are pre-registered in this script and overridable on the
 command line: blocks overlap when the overlap covers more than 10%
@@ -61,8 +72,11 @@ Exit code 0 means no failing check; 1 means at least one check failed
 (overlapping blocks, interleaved columns, a broken table, or a figure
 with no caption). With --strict, warnings also fail the run. Exit code
 2 means the input could not be used: no such file, no single .json
-file in the folder, or a file that is not UTF-8 text; the run prints
-one line saying so. Standard library only.
+file in the folder, a file that is not UTF-8 text, or an option
+outside its range (--min-confidence 0 to 1, --caption-distance zero
+or more); the run prints one line saying so. A leading UTF-8 byte-order mark is accepted. A
+block, table or cell that is not a JSON object is a finding, never a
+crash. Standard library only.
 
 A check never passes on zero items: a document with no pages, or a
 page with no blocks, fails the gate, because there is nothing to
@@ -127,6 +141,24 @@ def finding(check_id, severity, message, evidence="", remediation="",
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+BLOCK_TYPES = ("text", "table", "figure", "caption", "header", "footer")
+
+
+def _text(item):
+    """An item's text as a string: "" when it is missing, null or not
+    a string, so a message can always quote it."""
+    value = item.get("text") if isinstance(item, dict) else None
+    return value if isinstance(value, str) else ""
+
+
+def _label(block, index):
+    """How a message names a block: its id when it has one, else its
+    position in the page's blocks list ("block 3")."""
+    if isinstance(block, dict) and block.get("id") is not None:
+        return repr(block["id"])
+    return f"block {index + 1}"
 
 
 def _bbox(block):
@@ -203,6 +235,7 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
     n_figures = 0
     n_low_confidence = 0
     n_no_confidence = 0
+    page_counts = {}
 
     for page in pages:
         if not isinstance(page, dict):
@@ -226,43 +259,81 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
             ))
             continue
         n_blocks += len(blocks)
+        if isinstance(page_no, (int, str)) and not isinstance(page_no, bool):
+            page_counts[page_no] = page_counts.get(page_no, 0) + 1
 
-        # DOC-06 first: every block needs a usable box, or no later
-        # check can trust its geometry.
-        boxes = {}
-        for block in blocks:
+        # DOC-06 first: every block must be an object of a known type
+        # with a usable box, or no later check can trust its geometry.
+        # Boxes are kept by position in the list, never by id: blocks
+        # without ids, or two blocks sharing one id, each keep their
+        # own box.
+        placed = []  # (index, block, box) for every usable block
+        for index, block in enumerate(blocks):
+            if not isinstance(block, dict):
+                findings.append(finding(
+                    "DOC-06", "FAIL",
+                    f"block {index + 1} on page {page_no} is not a JSON object",
+                    f"block: {block!r}"[:200],
+                    "Write every block as an object with text, x0, y0, "
+                    "x1, y1 and type.",
+                ))
+                continue
+            block_id = block.get("id")
+            if block_id is not None and (
+                    isinstance(block_id, bool)
+                    or not isinstance(block_id, (str, int, float))):
+                findings.append(finding(
+                    "DOC-06", "FAIL",
+                    f"block {index + 1} on page {page_no} has an id that "
+                    "is not a string or a number",
+                    f"id: {block_id!r}"[:200],
+                    "Write the block id as a string or a number, or "
+                    "leave it out.",
+                ))
+            block_type = block.get("type", "text")
+            if not isinstance(block_type, str) or block_type not in BLOCK_TYPES:
+                findings.append(finding(
+                    "DOC-06", "FAIL",
+                    f"block {_label(block, index)} on page {page_no} has "
+                    f"an unknown block type {block_type!r}",
+                    "known types: " + ", ".join(BLOCK_TYPES),
+                    "Map the parser's type to one of the known types "
+                    "(a paragraph, title or list item is text). A type "
+                    "this script does not know would skip the overlap "
+                    "check without saying so.",
+                ))
             box = _bbox(block)
             if box is None:
                 findings.append(finding(
                     "DOC-06", "FAIL",
-                    f"block {block.get('id', '?')!r} on page {page_no} "
+                    f"block {_label(block, index)} on page {page_no} "
                     "has no usable bounding box",
                     f"block: {block!r}"[:200],
                     "Give every block x0, y0, x1, y1 with x1 > x0 "
                     "and y1 > y0, then re-run.",
                 ))
             else:
-                boxes[block.get("id")] = box
+                placed.append((index, block, box))
 
         text_boxes = [
-            (b, boxes[b.get("id")]) for b in blocks
-            if b.get("type", "text") == "text" and b.get("id") in boxes
+            (index, b, box) for index, b, box in placed
+            if b.get("type", "text") == "text"
         ]
 
         # DOC-01: two text blocks printed on top of each other mean
         # the layout parse failed — text on text is never a real
         # layout.
-        for i, (b1, box1) in enumerate(text_boxes):
-            for b2, box2 in text_boxes[i + 1:]:
+        for i, (index1, b1, box1) in enumerate(text_boxes):
+            for index2, b2, box2 in text_boxes[i + 1:]:
                 share = _overlap_fraction(box1, box2)
                 if share > OVERLAP_FRACTION:
                     findings.append(finding(
                         "DOC-01", "FAIL",
-                        f"text blocks {b1.get('id')!r} and "
-                        f"{b2.get('id')!r} on page {page_no} overlap "
+                        f"text blocks {_label(b1, index1)} and "
+                        f"{_label(b2, index2)} on page {page_no} overlap "
                         f"by {share:.0%} of the smaller block",
-                        f"{b1.get('text', '')[:80]!r} over "
-                        f"{b2.get('text', '')[:80]!r}",
+                        f"{_text(b1)[:80]!r} over "
+                        f"{_text(b2)[:80]!r}",
                         "Fix the layout parse for this page: two "
                         "text blocks cannot occupy the same area. "
                         "Re-run the parser or drop the page.",
@@ -272,14 +343,30 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
         # column number, the reading order must finish one column
         # before starting the next: a column that reappears after
         # another column intervened means the columns were
-        # interleaved into one flow.
-        columns = [
-            b.get("column") for b in blocks
-            if isinstance(b.get("column"), int)
-        ]
+        # interleaved into one flow. One layout is not interleaving:
+        # a block with no column that spans at least two of the
+        # columns read so far and lies below all of their blocks (a
+        # full-width heading, table or figure) ends a band, and the
+        # columns start again under it.
+        def _column(b):
+            col = b.get("column") if isinstance(b, dict) else None
+            return col if isinstance(col, int) and not isinstance(col, bool) else None
+
+        columns = [_column(b) for b in blocks if _column(b) is not None]
         if columns:
             seen = []
-            for col in columns:
+            band = []  # (column, box) of the column blocks in this band
+            for index, block, box in placed:
+                col = _column(block)
+                if col is None:
+                    under = {
+                        c for c, cbox in band
+                        if min(box[2], cbox[2]) > max(box[0], cbox[0])
+                    }
+                    if len(under) >= 2 and all(box[1] >= cbox[3] - 1 for _c, cbox in band):
+                        seen, band = [], []
+                    continue
+                band.append((col, box))
                 if col not in seen:
                     seen.append(col)
                 elif seen[-1] != col:
@@ -301,8 +388,26 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
         # outside the table box. A merged cell counts its full span:
         # a header with col_span 2 counts as two columns in its row,
         # and a cell with row_span 2 counts in the row below it too.
-        for table in page.get("tables") or []:
+        tables = page.get("tables")
+        if tables is not None and not isinstance(tables, list):
+            findings.append(finding(
+                "DOC-03", "FAIL",
+                f"'tables' on page {page_no} is not a list",
+                f"tables: {tables!r}"[:200],
+                "Write the page's tables as a list of table objects.",
+            ))
+            tables = []
+        for table in tables or []:
             n_tables += 1
+            if not isinstance(table, dict):
+                findings.append(finding(
+                    "DOC-03", "FAIL",
+                    f"a table on page {page_no} is not a JSON object",
+                    f"table: {table!r}"[:200],
+                    "Write every table as an object with id, a box "
+                    "and a cells list.",
+                ))
+                continue
             cells = table.get("cells")
             if not isinstance(cells, list) or not cells:
                 findings.append(finding(
@@ -315,6 +420,16 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                 ))
                 continue
             table_box = _bbox(table)
+            if table_box is None:
+                findings.append(finding(
+                    "DOC-03", "FAIL",
+                    f"table {table.get('id', '?')!r} on page {page_no} "
+                    "has no usable bounding box, so no cell can be "
+                    "checked against the table's edges",
+                    "",
+                    "Give the table x0, y0, x1, y1 with x1 > x0 and "
+                    "y1 > y0, then re-run.",
+                ))
             cell_boxes = []
             widths = {}
             for cell in cells:
@@ -338,15 +453,18 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                 else:
                     # A cell with no usable row still counts, in its
                     # own group, so a missing row cannot hide a
-                    # ragged table by vanishing from the count.
-                    widths[row] = widths.get(row, 0) + col_span
+                    # ragged table by vanishing from the count. The
+                    # group is named by the value's text, so a row
+                    # written as a list or an object still counts.
+                    group = f"no usable row: {row!r}"
+                    widths[group] = widths.get(group, 0) + col_span
                 if table_box is not None:
                     if (box[0] < table_box[0] or box[1] < table_box[1]
                             or box[2] > table_box[2]
                             or box[3] > table_box[3]):
                         findings.append(finding(
                             "DOC-03", "FAIL",
-                            f"cell {cell.get('text', '')[:40]!r} in table "
+                            f"cell {_text(cell)[:40]!r} in table "
                             f"{table.get('id', '?')!r} on page {page_no} "
                             "extends outside the table box",
                             "",
@@ -359,8 +477,8 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
                     if _overlap_fraction(box1, box2) > OVERLAP_FRACTION:
                         findings.append(finding(
                             "DOC-03", "FAIL",
-                            f"cells {c1.get('text', '')[:30]!r} and "
-                            f"{c2.get('text', '')[:30]!r} in table "
+                            f"cells {_text(c1)[:30]!r} and "
+                            f"{_text(c2)[:30]!r} in table "
                             f"{table.get('id', '?')!r} on page {page_no} "
                             "overlap",
                             "",
@@ -388,12 +506,20 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
         # caption linked by caption_id passes whatever its text
         # says, because the link is explicit and the text pattern is
         # only a fallback for unlinked captions.
-        captions = page.get("captions") or []
+        for name in ("captions", "figures"):
+            if page.get(name) is not None and not isinstance(page[name], list):
+                findings.append(finding(
+                    "DOC-06", "FAIL",
+                    f"'{name}' on page {page_no} is not a list",
+                    f"{name}: {page[name]!r}"[:200],
+                    f"Write the page's {name} as a list of objects.",
+                ))
+        captions = page.get("captions") if isinstance(page.get("captions"), list) else []
         caption_boxes = [
             (c, _bbox(c)) for c in captions
             if isinstance(c, dict) and _bbox(c) is not None
         ]
-        figures = page.get("figures") or []
+        figures = page.get("figures") if isinstance(page.get("figures"), list) else []
         n_figures += len(figures)
         figure_boxes = [_bbox(f) for f in figures]
         linked = [False] * len(figures)
@@ -458,21 +584,48 @@ def validate(doc, caption_distance=DEFAULT_CAPTION_DISTANCE,
         # DOC-05: OCR confidence. Blocks below the floor are listed;
         # blocks with no confidence at all are listed separately,
         # because a missing confidence is not a passing confidence.
-        for block in blocks:
+        for index, block in enumerate(blocks):
+            if not isinstance(block, dict):
+                continue
             confidence = block.get("confidence")
             if confidence is None:
                 n_no_confidence += 1
-            elif _is_number(confidence) and confidence < min_confidence:
+            elif not _is_number(confidence) or not 0 <= confidence <= 1:
+                # 97 (a 0-100 scale), -1 (Tesseract's "not a word"
+                # rows), "0.97" and true are not confidences. Read as
+                # numbers, 97 would pass any floor and hide a block
+                # nobody should trust.
+                findings.append(finding(
+                    "DOC-06", "FAIL",
+                    f"block {_label(block, index)} on page {page_no} has "
+                    f"OCR confidence {confidence!r}, which is not a number "
+                    "between 0 and 1",
+                    "",
+                    "Write confidence as a number between 0 and 1 "
+                    "(divide a 0-100 score by 100), or leave it out "
+                    "when the parser gives none.",
+                ))
+            elif confidence < min_confidence:
                 n_low_confidence += 1
                 findings.append(finding(
                     "DOC-05", "WARN",
-                    f"block {block.get('id', '?')!r} on page {page_no} "
+                    f"block {_label(block, index)} on page {page_no} "
                     f"has OCR confidence {confidence:.2f}, below the "
                     f"pre-registered floor {min_confidence:.2f}",
-                    f"text: {block.get('text', '')[:120]!r}",
+                    f"text: {_text(block)[:120]!r}",
                     "Re-run OCR on this block, or have a human read "
                     "it: low-confidence text is where OCR errors hide.",
                 ))
+
+    for page_no, count in page_counts.items():
+        if count > 1:
+            findings.append(finding(
+                "DOC-06", "WARN",
+                f"page {page_no} is listed {count} times",
+                "",
+                "A page parsed twice puts its text in the index twice. "
+                "Keep one copy, or give each page its own number.",
+            ))
 
     if n_no_confidence:
         findings.append(finding(
@@ -639,6 +792,33 @@ def print_text(findings, scanned, unreadable):
     print("that the implemented checks passed.")
 
 
+def _confidence_floor(text):
+    """argparse type for --min-confidence: a number between 0 and 1.
+    NaN would silence every warning and 80 (for 0.80) would warn on
+    every block."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not (0.0 <= value <= 1.0):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a number between 0 and 1 (write 0.80, not 80)")
+    return value
+
+
+def _distance(text):
+    """argparse type for --caption-distance: a finite number of points,
+    zero or more. Infinity would link any caption to any figure."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a finite number of points, zero or more")
+    return value
+
+
 def main(argv=None):
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
@@ -650,8 +830,8 @@ def main(argv=None):
         description="Check a parsed document's layout against the document-ingestion-and-ocr skill."
     )
     parser.add_argument("path", nargs="?", default=".", help="JSON layout file, or a directory containing one .json file (default: current directory)")
-    parser.add_argument("--min-confidence", type=float, default=DEFAULT_MIN_CONFIDENCE, help="pre-registered OCR confidence floor (default 0.80)")
-    parser.add_argument("--caption-distance", type=float, default=DEFAULT_CAPTION_DISTANCE, help="pre-registered maximum gap in points between a figure and its caption (default 40)")
+    parser.add_argument("--min-confidence", type=_confidence_floor, default=DEFAULT_MIN_CONFIDENCE, help="pre-registered OCR confidence floor (default 0.80)")
+    parser.add_argument("--caption-distance", type=_distance, default=DEFAULT_CAPTION_DISTANCE, help="pre-registered maximum gap in points between a figure and its caption (default 40)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
     parser.add_argument("--self-test", action="store_true", help="check one clean and one broken synthetic layout")
@@ -679,12 +859,13 @@ def main(argv=None):
         return 2
 
     try:
-        with open(layout_path, "r", encoding="utf-8") as f:
+        # utf-8-sig: a leading byte-order mark is not part of the JSON.
+        with open(layout_path, "r", encoding="utf-8-sig") as f:
             doc = json.load(f)
     except UnicodeDecodeError:
         print(f"doc-layout-check: {layout_path} is not UTF-8 text; save it as UTF-8 JSON and re-run", file=sys.stderr)
         return 2
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, RecursionError) as exc:
         doc = None
         findings = [finding(
             "DOC-06", "FAIL",

@@ -45,7 +45,15 @@ Checks:
     AIR-03  PASS  outbound call to a local host (localhost, private IP,
                   or a bare service name) — listed, not a problem
     AIR-04  FAIL  hardcoded key in code that could leave the machine
-                  with the app's outbound calls
+                  with the app's outbound calls: a key-named name with
+                  a quoted value, the same name as a quoted string
+                  ("api_key": "...", 'x-api-key': '...'; the value must
+                  then be 16+ characters with a letter and a digit), or
+                  a key written into the environment in code
+                  (os.environ["X_API_KEY"] = "..."). The stand-in a
+                  local server accepts (not-needed, lm-studio,
+                  sk-no-key-required and the like, as the whole value)
+                  is not a key.
     AIR-05  FAIL  hosted call on the default path: no explicit opt-in
                   flag wraps the call. For Python files the check
                   parses the file (ast module) and requires the call
@@ -68,10 +76,16 @@ Checks:
                   helper function passes only when every call site of
                   that helper sits inside such an if, in the same file
                   or another file in the scanned tree. A named constant
-                  holding a hosted URL is not a call site: the
-                  definition is never flagged, and the call sites that
-                  use the constant are checked instead, with the
-                  constant's URL resolved at each site. Other files,
+                  holding a hosted URL is not a call site: the call
+                  sites that use the constant are checked instead, with
+                  the constant's URL resolved at each site. A
+                  definition that no call in its file resolved is
+                  reported on its own line (AIR-01 or AIR-02) when the
+                  tree uses it through a name the scanner cannot
+                  follow: a local variable, an attribute, or a
+                  module-level constant another file names together
+                  with its module. One nothing names again is not
+                  reported. Other files,
                   and Python files that cannot be parsed, keep the old
                   check: an opt-in word anywhere in the file. WARN,
                   in addition to any AIR-05 failure above, when hosted
@@ -84,7 +98,10 @@ Checks:
                   across packages are not tracked; only module-level
                   string constants are resolved — a URL built inside a
                   function, by concatenation, or by formatting is
-                  reported as a dynamic URL. A urlopen() call resolves
+                  reported as a dynamic URL (BASE + "/chat" resolves
+                  when BASE is such a constant; a host that is a
+                  placeholder, as in f"https://{host}/v1", is dynamic
+                  and never a local service name). A urlopen() call resolves
                   only through a variable built by a direct
                   urllib.request.Request(...) call with a literal or
                   module-level-constant URL; a variable holding a plain
@@ -93,6 +110,41 @@ Checks:
                   cannot tokenize falls back to line-by-line reading,
                   where a call split over lines, and a word inside a
                   string, are read as before.
+
+What is read, and what is left out:
+    Comments are not code: a URL in a # comment (Python, shell, YAML,
+    TOML, INI, .env), a ; line (INI), a // or /* */ comment
+    (JavaScript, TypeScript, Go, Rust) or a Python docstring names no
+    call and is not reported. A # is a comment only at the start of a
+    line or after a space, outside quotes; a // right after a colon is
+    part of a URL. A URL in an ordinary string literal (help text, a
+    log message) is still reported: put one ignore comment per
+    finding id on that line (see below).
+    Hosted clients that name no URL are reported with their SDK's
+    default host: OpenAI, Anthropic, Mistral, Groq, Cohere, Google
+    Generative AI, AWS Bedrock (boto3.client("bedrock-runtime"),
+    BedrockRuntimeClient, ChatBedrock), Vertex AI, the Hugging Face
+    InferenceClient and hub downloads, Replicate, Pinecone, and in
+    JavaScript and TypeScript a provider imported from
+    @ai-sdk/<provider> and then called. A client built with an explicit
+    base URL or endpoint is judged by that URL instead.
+    A named URL constant is checked at its call sites in Python and in
+    JavaScript or TypeScript only. In any other file (a .toml, .ini,
+    .cfg or .env value, a shell variable, a Go or Rust constant) the
+    line holding the URL is reported, because no call site there
+    resolves the name. In a .sh or .bash file a call such as
+    curl "$OLLAMA_URL/api/tags" is read with the variable's URL when
+    the file sets that variable once to a plain URL and every variable
+    on the line is one of those; any other variable ($1, a name set
+    twice, read or looped over) leaves the call a dynamic URL.
+    Vendored folders (node_modules, .git, .venv, venv, __pycache__,
+    .tox, .pytest_cache, coverage) are not entered, and a link under
+    one of those names (except .git) is left out the same way. A
+    virtualenv under any other name - a real pyvenv.cfg file beside a
+    real bin or Scripts folder - is left out with its links and named
+    in the report ("Skipped N virtualenv folder(s)", and
+    skipped_virtualenvs in the JSON). A link that leaves the scanned
+    folder anywhere else still gives exit code 2.
 
 A finding is a signal to look, not a verdict. A call the script cannot
 classify — a dynamic URL, a host built from variables — is reported as a
@@ -142,6 +194,7 @@ try:
     from js_statements import (
         function_frames,
         guarded_lines,
+        js_string_spans,
         normalize_js_statements,
         source_lines,
         strip_js_strings,
@@ -195,6 +248,11 @@ HOSTED_EXACT = {
     "api.nvidia.com",
     "api.nvcf.nvidia.com",
     "api.runpod.ai",
+    "api.x.ai",
+    "api.voyageai.com",
+    "api.pinecone.io",
+    "api.cerebras.ai",
+    "api.ai21.com",
 }
 # Any subdomain of these is also a hosted-model/API host.
 HOSTED_SUFFIXES = (
@@ -214,6 +272,11 @@ HOSTED_SUFFIXES = (
     "elevenlabs.io",
     "nvidia.com",
     "openai.azure.com",
+    "x.ai",
+    "voyageai.com",
+    "pinecone.io",
+    "cerebras.ai",
+    "ai21.com",
 )
 
 # Words that mark an explicit opt-in to a hosted fallback, per the skill:
@@ -267,8 +330,62 @@ SDK_DEFAULT_HOSTS = (
     (re.compile(r"\b(?:Async)?Groq\s*\(|\bChatGroq\s*\("), "api.groq.com"),
     (re.compile(r"\bMistral(?:Client)?\s*\(|\bChatMistralAI\s*\("), "api.mistral.ai"),
     (re.compile(r"\bcohere\s*\.\s*(?:Async)?Client(?:V2)?\s*\(|\bChatCohere\s*\("), "api.cohere.com"),
+    (re.compile(r"\bBedrock(?:Agent)?(?:Runtime)?Client\s*\(|\bChatBedrock(?:Converse)?\s*\(|\bBedrockChat\s*\("
+                r"|\bBedrockEmbeddings\s*\(|\bBedrockLLM\s*\("), "bedrock-runtime.amazonaws.com"),
+    (re.compile(r"\bGoogleGenerativeAI\s*\("), "generativelanguage.googleapis.com"),
+    (re.compile(r"\bvertexai\s*\.\s*init\s*\(|\bChatVertexAI\s*\(|\bVertexAI(?:Embeddings)?\s*\("),
+     "aiplatform.googleapis.com"),
+    (re.compile(r"\b(?:Async)?InferenceClient\s*\(|\bHuggingFaceEndpoint\s*\("), "api-inference.huggingface.co"),
+    (re.compile(r"\bsnapshot_download\s*\(|\bhf_hub_download\s*\("), "huggingface.co"),
+    (re.compile(r"\breplicate\s*\.\s*(?:run|stream|async_run)\s*\("), "api.replicate.com"),
+    (re.compile(r"\bPinecone(?:GRPC)?\s*\("), "api.pinecone.io"),
 )
-_SDK_BASE_URL_RE = re.compile(r"\b(?:base_url|baseURL|azure_endpoint|endpoint|api_base|openai_api_base)\b")
+_SDK_BASE_URL_RE = re.compile(
+    r"\b(?:base_url|baseURL|azure_endpoint|endpoint|endpoint_url|api_base|openai_api_base)\b")
+# boto3 names its service in a string: boto3.client("bedrock-runtime"), session.client(service_name="bedrock").
+# The call is matched in code (strings blanked) and the service name in the statement's text.
+_BOTO_CLIENT_RE = re.compile(r"\b(?:client|resource)\s*\(")
+_BOTO_BEDROCK_RE = re.compile(r"""\b(?:client|resource)\s*\(\s*(?:service_name\s*=\s*)?['"]bedrock[a-z-]*['"]""")
+# The AI SDK (Vercel): a provider imported from @ai-sdk/<provider> and called is a hosted client of that provider.
+AI_SDK_HOSTS = {
+    "openai": "api.openai.com", "anthropic": "api.anthropic.com", "google": "generativelanguage.googleapis.com",
+    "google-vertex": "aiplatform.googleapis.com", "mistral": "api.mistral.ai", "groq": "api.groq.com",
+    "cohere": "api.cohere.com", "xai": "api.x.ai", "amazon-bedrock": "bedrock-runtime.amazonaws.com",
+    "azure": "openai.azure.com", "deepseek": "api.deepseek.com", "togetherai": "api.together.xyz",
+    "fireworks": "api.fireworks.ai", "perplexity": "api.perplexity.ai", "cerebras": "api.cerebras.ai",
+}
+_AI_SDK_IMPORT_RE = re.compile(
+    r"""\bimport\s*(type\s*)?\{([^}]*)\}\s*from\s*['"]@ai-sdk/([a-z0-9-]+)['"]"""
+    r"""|\b(?:const|let|var)\s*()\{([^}]*)\}\s*=\s*require\s*\(\s*['"]@ai-sdk/([a-z0-9-]+)['"]\s*\)""")
+
+
+def _ai_sdk_names(text):
+    """{local name: host} for the providers a JavaScript or TypeScript file imports from @ai-sdk/<provider>."""
+    names = {}
+    for m in _AI_SDK_IMPORT_RE.finditer(text):
+        type_only, body, provider = (m.group(1), m.group(2), m.group(3)) if m.group(3) else (
+            m.group(4), m.group(5), m.group(6))
+        host = AI_SDK_HOSTS.get(provider)
+        if host is None or type_only:
+            continue
+        for part in body.split(","):
+            part = part.strip()
+            if not part or part.startswith("type "):
+                continue
+            local = re.split(r"\s+as\s+|\s*:\s*", part)[-1].strip()
+            if re.fullmatch(r"[A-Za-z_$][\w$]*", local):
+                names[local] = host
+    return names
+
+
+def _named_sdk_host(code_text, unit_text, ai_sdk_names):
+    """Host of a hosted client the constructor table cannot name: a boto3 Bedrock client, or an AI SDK provider."""
+    if _BOTO_CLIENT_RE.search(code_text) and _BOTO_BEDROCK_RE.search(unit_text):
+        return "bedrock-runtime.amazonaws.com"
+    for name, host in ai_sdk_names.items():
+        if re.search(r"(?<![\w$.])" + re.escape(name) + r"\s*\(", code_text):
+            return host
+    return None
 # A method call on a client built elsewhere (client.chat.completions.create).
 # Reported only in a file with no SDK constructor of its own, where the
 # constructor finding cannot stand in for it.
@@ -289,6 +406,17 @@ URL_RE = re.compile(r"https?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
 WSS_RE = re.compile(r"wss?://([A-Za-z0-9._\[\]:-]+)", re.IGNORECASE)
 HTTP_CONN_RE = re.compile(r"HTTPS?Connection\s*\(\s*['\"]([^'\"]+)['\"]")
 FIRST_STRING_RE = re.compile(r"""['"]([^'"]+)['"]""")
+_HOSTNAME_RE = re.compile(r"[A-Za-z0-9._\[\]:-]+\Z")
+_STRING_CLEANER_RE = re.compile(
+    r"\.\s*(?:[rl]?strip|removesuffix|removeprefix|trim|trimEnd|trimStart|replace|replaceAll|trim_end_matches|TrimSuffix|TrimRight)"
+    r"\s*\(\s*\Z")
+
+# Files a package manager writes: one URL per package, nearly all on one registry host.
+LOCK_FILE_NAMES = frozenset((
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "deno.lock",
+    "poetry.lock", "pipfile.lock", "uv.lock", "pdm.lock", "cargo.lock", "composer.lock", "gemfile.lock",
+    "go.sum", "flake.lock",
+))
 
 CHECKS = {
     "AIR-01": ("FAIL", "outbound call to a hosted-model/API host"),
@@ -443,6 +571,7 @@ def _python_view(text):
     for line in raw_lines:
         starts.append(starts[-1] + len(line))
     blanked = list(text)
+    uncommented = list(text)
     for tok in tokens:
         if tok.type not in (tokenize.STRING, tokenize.COMMENT):
             continue
@@ -452,30 +581,45 @@ def _python_view(text):
         for i in range(start, end):
             if blanked[i] != "\n":
                 blanked[i] = " "
+                if tok.type == tokenize.COMMENT:
+                    uncommented[i] = " "
     stripped = source_lines("".join(blanked))
     stripped += [""] * (len(lines) - len(stripped))
+    # The unit text keeps its strings (a URL is read from them) but not its comments: a URL in a comment
+    # names no call.
+    lines = source_lines("".join(uncommented))
+    lines += [""] * (len(stripped) - len(lines))
     # Logical lines: a NEWLINE token ends one; NL tokens (blank
     # lines, lines inside brackets, comment-only lines) do not.
     units = []
     cur_start = None
     cur_end = None
+    # A statement made of string literals alone is a docstring (or a stray string): it runs nothing, so it
+    # is no unit, and a URL quoted in it is not a call site.
+    only_strings = True
     for tok in tokens:
         if tok.type in (tokenize.NL, tokenize.COMMENT, tokenize.ENDMARKER):
             continue
         if tok.type == tokenize.NEWLINE:
-            if cur_start is not None:
+            if cur_start is not None and not only_strings:
                 units.append((
                     cur_start,
                     "\n".join(lines[cur_start - 1:tok.start[0]]),
                     cur_start,
                     tok.start[0],
                 ))
-                cur_start = None
+            cur_start = None
+            only_strings = True
+            continue
+        if tok.type in (tokenize.INDENT, tokenize.DEDENT):
             continue
         if cur_start is None:
             cur_start = tok.start[0]
+        if tok.type != tokenize.STRING or "f" in tok.string[:3].split(tok.string[-1])[0].lower():
+            # Before Python 3.12 an f-string is one STRING token, and its {...} parts are code.
+            only_strings = False
         cur_end = tok.end[0]
-    if cur_start is not None:
+    if cur_start is not None and not only_strings:
         # No trailing newline: the last statement is still a unit.
         units.append((
             cur_start,
@@ -484,6 +628,126 @@ def _python_view(text):
             cur_end,
         ))
     return units, stripped
+
+
+def _js_without_comments(text):
+    """JavaScript or TypeScript text with its comments blanked and everything else kept. Positions are kept.
+
+    strip_js_strings blanks strings, comments and regex bodies alike. Only a blanked run that starts with
+    // or /* is a comment, and only that is blanked here: strings are put back (a URL is read from them),
+    and so is a run that starts any other way (a regex body, or a division the lexer took for one), so a
+    doubt is settled toward reading more. A // right after a colon is the middle of a URL (JSX text such
+    as <p>see https://host</p>), not a comment.
+    """
+    code = strip_js_strings(text)
+    keep = bytearray(len(text))
+    for start, end in js_string_spans(text):
+        for i in range(start, min(end, len(text))):
+            keep[i] = 1
+    out = []
+    in_run = False
+    comment = False
+    for i, ch in enumerate(text):
+        if keep[i]:
+            in_run = False
+            out.append(ch)
+        elif code[i] != ch:
+            starts_comment = text.startswith(("//", "/*"), i) and not (i and text[i - 1] == ":")
+            if not in_run or (not comment and starts_comment):
+                in_run = True
+                comment = starts_comment
+            out.append(" " if comment else ch)
+        elif ch.isspace():
+            out.append(ch)
+        else:
+            in_run = False
+            out.append(ch)
+    return "".join(out)
+
+
+HASH_COMMENT_EXTS = (".sh", ".bash", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".py")
+SLASH_COMMENT_EXTS = (".go", ".rs")
+
+
+def _strip_hash_comment(line, semicolon=False):
+    """A line without its # comment (shell, YAML, TOML, INI, .env, and Python the tokenizer cannot read).
+
+    A # starts a comment at the start of the line or after whitespace, outside quotes. A line whose quotes
+    do not close is left whole, so the scan errs toward reading more, not less. With semicolon, a line that
+    starts with ; is a comment too (INI).
+    """
+    if semicolon and line.lstrip().startswith(";"):
+        return ""
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+        i += 1
+    return line
+
+
+def _strip_slash_comments(lines):
+    """Go or Rust lines without // and /* */ comments.
+
+    Read with care for what could hide a call: a // right after a colon is a URL, not a comment; a // or
+    /* inside a "..." or `...` string on the same line is text; and a /* opens a comment that runs over
+    lines only when it starts its line, otherwise only when it closes on the same line.
+    """
+    out = []
+    in_block = False
+    for line in lines:
+        res = []
+        i = 0
+        quote = None
+        while i < len(line):
+            ch = line[i]
+            if in_block:
+                if line.startswith("*/", i):
+                    in_block = False
+                    res.append("  ")
+                    i += 2
+                else:
+                    res.append(" ")
+                    i += 1
+                continue
+            if quote:
+                res.append(ch)
+                if ch == "\\" and quote == '"' and i + 1 < len(line):
+                    res.append(line[i + 1])
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch in "\"`":
+                quote = ch
+            elif line.startswith("//", i) and (i == 0 or line[i - 1] != ":"):
+                break
+            elif line.startswith("/*", i):
+                close = line.find("*/", i + 2)
+                if close != -1:
+                    res.append(" " * (close + 2 - i))
+                    i = close + 2
+                    continue
+                if not line[:i].strip():
+                    in_block = True
+                    res.append("  ")
+                    i += 2
+                    continue
+            res.append(ch)
+            i += 1
+        out.append("".join(res))
+    return out
 
 
 def _call_units(path, text):
@@ -502,13 +766,18 @@ def _call_units(path, text):
     if path.endswith(tuple(JS_TS_EXTS)):
         units = []
         for stmt in normalize_js_statements(text):
-            units.append((stmt.start_line, stmt.text, stmt.first_line, stmt.end_line))
+            units.append((stmt.start_line, _js_without_comments(stmt.text), stmt.first_line, stmt.end_line))
         return units, True, None
     if path.endswith(".py"):
         units, stripped = _python_view(text)
         if units is not None:
             return units, False, stripped
     lines = source_lines(text)
+    name = os.path.basename(path).lower()
+    if name.endswith(SLASH_COMMENT_EXTS):
+        lines = _strip_slash_comments(lines)
+    elif name.endswith(HASH_COMMENT_EXTS) or is_env_file(name):
+        lines = [_strip_hash_comment(line, semicolon=name.endswith((".ini", ".cfg"))) for line in lines]
     return [(i, line, i, i) for i, line in enumerate(lines, 1)], False, None
 
 
@@ -535,6 +804,10 @@ def _innermost(ranges, line):
         if start <= line <= end and (best is None or start > best[0]):
             best = (start, end, name)
     return best[2] if best else None
+
+
+# A whole word followed by "(": every plain function name a statement calls.
+_CALLED_WORD_RE = re.compile(r"(\w+)\s*\(")
 
 
 def _index_helpers(files_text, hosted_sites):
@@ -576,16 +849,17 @@ def _index_helpers(files_text, hosted_sites):
                     (rel, frame.start_line, frame.end_line)
                 )
 
+    # Per file, the (start, end, name) of every function in it, built once. Building it again for
+    # each hosted call and each file made a 4 MB tree with many functions take minutes.
+    ranges_by_file = {}
+    for name, defs in defs_by_name.items():
+        for drel, start, end in defs:
+            ranges_by_file.setdefault(drel, []).append((start, end, name))
+
     helpers = {}
     internal = set()
     for rel, line_no, host in hosted_sites:
-        ranges = [
-            (start, end, name)
-            for name, defs in defs_by_name.items()
-            for (drel, start, end) in defs
-            if drel == rel
-        ]
-        enclosing = _innermost(ranges, line_no)
+        enclosing = _innermost(ranges_by_file.get(rel, []), line_no)
         if enclosing is None:
             continue
         helpers.setdefault(enclosing, {"defs": [], "hosted": []})
@@ -596,18 +870,19 @@ def _index_helpers(files_text, hosted_sites):
             helpers[name]["defs"] = defs
 
     call_sites = []
+    # A name made of word characters is called where it stands as a whole word before "(": one pass
+    # over a statement finds every such word. A name with another character (a $) keeps its own search.
+    plain_names = {name for name in defs_by_name if re.fullmatch(r"\w+", name)}
+    other_names = [name for name in defs_by_name if name not in plain_names]
+    name_order = {name: n for n, name in enumerate(defs_by_name)}
     for rel, text in files_text.items():
-        file_ranges = [
-            (start, end, name)
-            for name, defs in defs_by_name.items()
-            for (drel, start, end) in defs
-            if drel == rel
-        ]
+        file_ranges = ranges_by_file.get(rel, [])
         if rel.endswith(".py"):
             try:
                 tree = ast.parse(text)
             except SyntaxError:
                 continue
+            enclosing_at = {}
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
                     continue
@@ -619,32 +894,31 @@ def _index_helpers(files_text, hosted_sites):
                     callee = func.attr
                 if callee is None or callee not in defs_by_name:
                     continue
+                if node.lineno not in enclosing_at:
+                    enclosing_at[node.lineno] = _innermost(file_ranges, node.lineno)
                 call_sites.append((
                     callee, rel, node.lineno,
-                    _innermost(file_ranges, node.lineno),
+                    enclosing_at[node.lineno],
                     node.lineno, node.end_lineno or node.lineno,
                 ))
         elif rel.endswith(tuple(JS_TS_EXTS)):
             stmts = normalize_js_statements(text)
             frames = function_frames(stmts)
+            frame_ranges = [(f.start_line, f.end_line, f.name) for f in frames]
+            defined_at = {(f.name, f.start_line) for f in frames}
             for stmt in stmts:
                 code = strip_js_strings(stmt.text)
-                for name in defs_by_name:
-                    if not re.search(r"\b" + re.escape(name) + r"\s*\(", code):
-                        continue
+                called = plain_names.intersection(_CALLED_WORD_RE.findall(code))
+                called.update(name for name in other_names
+                              if re.search(r"\b" + re.escape(name) + r"\s*\(", code))
+                for name in sorted(called, key=name_order.__getitem__):
                     # The statement that defines the helper is not a
                     # call site of it.
-                    if any(
-                        f.name == name and f.start_line == stmt.start_line
-                        for f in frames
-                    ):
+                    if (name, stmt.start_line) in defined_at:
                         continue
                     call_sites.append((
                         name, rel, stmt.start_line,
-                        _innermost(
-                            [(f.start_line, f.end_line, f.name) for f in frames],
-                            stmt.start_line,
-                        ),
+                        _innermost(frame_ranges, stmt.start_line),
                         stmt.first_line, stmt.end_line,
                     ))
     return helpers, call_sites, internal, set(defs_by_name)
@@ -788,7 +1062,11 @@ def read_text(path):
     and named as unreadable, never skipped in silence. A NUL character
     marks UTF-16 without a BOM, which decodes as UTF-8 but is not text."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        # utf-8-sig drops a leading byte order mark (Windows editors and
+        # PowerShell write one). Left in, the mark made the Python parse
+        # fail, so the file fell back to the file-wide opt-in check and
+        # its URL constants stopped resolving.
+        with open(path, "r", encoding="utf-8-sig") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError):
         return None
@@ -805,9 +1083,30 @@ def _readable(path):
         return False
 
 
-def _walk(root, traversal_errors):
+def _is_virtualenv(path):
+    """True for a Python virtualenv under any name: a real pyvenv.cfg file beside a real bin or Scripts folder.
+
+    python -m venv env and virtualenv write exactly that. Both marks are needed, and neither may be a link, so
+    a folder with only a pyvenv.cfg, or only a bin, is still scanned.
+    """
+    marker = os.path.join(path, "pyvenv.cfg")
+    if os.path.islink(marker) or not os.path.isfile(marker):
+        return False
+    return any(os.path.isdir(os.path.join(path, name)) and not os.path.islink(os.path.join(path, name))
+               for name in ("bin", "Scripts"))
+
+
+def _walk(root, traversal_errors, skipped_venvs=None):
     """os.walk that records the paths it could not traverse — and
     removes them from the walk's own inputs before yielding.
+
+    Two kinds of folder are left out without counting as a gap. A link
+    named like a vendored folder the scan never enters (node_modules,
+    .venv, venv and the rest of NEVER_ENTERED_DIRS) is dropped like
+    the folder itself. A virtualenv under any other name (env/, a
+    folder with pyvenv.cfg beside bin or Scripts) is installed
+    packages, not this project's source: it is left out with its
+    links, and its path is added to skipped_venvs so the run names it.
 
     traversal_errors is a dict rel-path -> reason, shared across the
     walks of one run so a path is recorded once. Two gaps are recorded:
@@ -836,6 +1135,15 @@ def _walk(root, traversal_errors):
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
         flagged_dirs = set()
         flagged_files = set()
+        for entry in list(dirnames):
+            full = os.path.join(dirpath, entry)
+            if os.path.islink(full):
+                if entry in NEVER_ENTERED_DIRS:
+                    dirnames.remove(entry)
+            elif entry not in SKIP_DIRS and _is_virtualenv(full):
+                dirnames.remove(entry)
+                if skipped_venvs is not None:
+                    skipped_venvs.add(_report_path(full, root))
         for entry in list(dirnames) + list(filenames):
             full = os.path.join(dirpath, entry)
             if os.path.islink(full):
@@ -861,8 +1169,8 @@ def _walk(root, traversal_errors):
         yield dirpath, dirnames, filenames
 
 
-def walk_files(root, traversal_errors):
-    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
+def walk_files(root, traversal_errors, skipped_venvs=None):
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors, skipped_venvs):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for name in filenames:
             if name.startswith("airgap-check") or name.startswith("test_airgap_check"):
@@ -877,6 +1185,9 @@ def walk_files(root, traversal_errors):
 BUILD_DIRS = {"dist", "build", "out", "target", "vendor", ".next"}
 # Extensions checked for readability under build output dirs.
 BUILD_EXTS = CODE_EXTS | CONFIG_EXTS | {".css", ".map"}
+# Vendored folders no walk of this script ever enters. A link under one of these names is dropped like the
+# folder itself, so a node_modules that is a link into a package store is not a coverage gap.
+NEVER_ENTERED_DIRS = SKIP_DIRS - BUILD_DIRS - {".git"}
 
 
 def count_unreadable_build_artifacts(root, traversal_errors):
@@ -962,9 +1273,20 @@ def extract_host(line):
     if m:
         target = m.group(1)
         if target.startswith("/") and not target.startswith("//"):
+            # A path is same-origin only when nothing comes before it. `BASE + "/chat"` and
+            # `BASE.rstrip("/") + "/chat"` are URLs built from a name: the call is dynamic, and it
+            # resolves at this site when BASE is a module-level URL constant.
+            before = line[:m.start()].rstrip()
+            if before.endswith("+") or _STRING_CLEANER_RE.search(before):
+                return "", "dynamic"
             return "", "relative"
         if target.startswith("http"):
-            return host_of(target.split("/")[2]) if len(target.split("/")) > 2 else "", "literal"
+            parts = target.split("/")
+            host = parts[2] if len(parts) > 2 else ""
+            # "https://" + host, f"https://{host}/v1", "https://%s/v1" % host: the host is filled in at
+            # run time. A placeholder is not a bare service name, and an empty host is not "no call".
+            if host and _HOSTNAME_RE.match(host):
+                return host_of(host), "literal"
     return "", "dynamic"
 
 
@@ -996,7 +1318,7 @@ def _module_constants_py(text):
 
 
 _JS_CONST_RE = re.compile(
-    r"""^\s*(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(["'])(.*?)\2""",
+    r"""^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(["'])(.*?)\2""",
     re.DOTALL,
 )
 
@@ -1021,8 +1343,10 @@ def _module_constants_js(statements):
 # call would punish the exact fix AIR-02 advises. The value may be
 # parenthesised over lines, or the name annotated (URL: str = ...).
 _URL_ASSIGN_RE = re.compile(
-    r"""^\s*(?:(?:const|let|var)\s+)?[A-Za-z_$][A-Za-z0-9_$.]*\s*(?::[^=\n]*)?=\s*\(?\s*['"]https?://"""
+    r"""^\s*(?:(?:export\s+)?(?:const|let|var)\s+)?([A-Za-z_$][A-Za-z0-9_$.]*)\s*(?::[^=\n]*)?=\s*\(?\s*['"]https?://"""
 )
+# Request(NAME, ...): a request object built from a named constant; urlopen(req) reports it.
+_REQUEST_FROM_NAME_RE = re.compile(r"\bRequest\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _resolve_constant_host(code_text, constants):
@@ -1039,6 +1363,59 @@ def _resolve_constant_host(code_text, constants):
             if m:
                 return host_of(m.group(1))
     return ""
+
+
+_SH_URL_ASSIGN_RE = re.compile(
+    r"""^\s*(?:export\s+|readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)="""
+    r"""(?:"(https?://[^"$`\\]*)"|'(https?://[^']*)'|(https?://[^\s"'$`;|&<>()]*))\s*;?\s*$""")
+_SH_VAR_RE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!-])")
+
+
+def _shell_constants(lines):
+    """{name: URL} for shell variables set once, to a plain URL, in a .sh or .bash file.
+
+    A variable counts only when the file gives it a value in exactly one place and nothing else can change
+    it: a second NAME= anywhere, a read NAME, a for NAME in loop, or a getopts NAME drops the name. A value
+    holding a $ or a backquote (a default from the environment, a command) is not a plain URL.
+    """
+    found = {}
+    text = "\n".join(lines)
+    for line in lines:
+        m = _SH_URL_ASSIGN_RE.match(line)
+        if m:
+            found.setdefault(m.group(1), []).append(m.group(2) or m.group(3) or m.group(4))
+    constants = {}
+    for name, values in found.items():
+        if len(values) != 1:
+            continue
+        if len(re.findall(r"(?<![A-Za-z0-9_])" + name + r"\+?=", text)) != 1:
+            continue
+        if re.search(r"\b(?:read|for|select|getopts|unset|local|declare|typeset)\b[^\n]*(?<![A-Za-z0-9_$])"
+                     + name + r"(?![A-Za-z0-9_=])", text):
+            continue
+        constants[name] = values[0]
+    return constants
+
+
+def _resolve_shell_host(unit_text, constants):
+    """Host of a shell call whose every $variable is a URL constant of the file, or "".
+
+    Every variable on the line must resolve; one unknown ($1, a name set elsewhere) leaves the call dynamic.
+    When the line names several hosts, one that is not local wins, so a local variable cannot hide another.
+    """
+    names = _SH_VAR_RE.findall(unit_text)
+    if not names or any(name not in constants for name in names):
+        return ""
+    hosts = []
+    for name in names:
+        m = URL_RE.search(constants[name])
+        if not m:
+            return ""
+        hosts.append(host_of(m.group(1)))
+    for host in hosts:
+        if not is_local_host(host):
+            return host
+    return hosts[0]
 
 
 def _is_request_call(func):
@@ -1131,6 +1508,48 @@ def _urlopen_request_arg(code_text):
     return None
 
 
+_KEY_NAME = r"(?:api[_-]?key|secret|password|passwd|pwd|private[_-]?key)"
+_KEY_VALUE = r"[A-Za-z0-9_\-./+=]"
+# name = "value" or name: "value" (the first form this check had).
+_KEY_ASSIGN_RE = re.compile(_KEY_NAME + r"\s*[:=]\s*['\"](" + _KEY_VALUE + r"{8,})['\"]", re.IGNORECASE)
+# "name": "value", 'x-api-key': '...', cfg["api_key"] = "...": the name is itself a quoted string. Interface
+# text sits under such names too (a form label under the name password), so this form asks for a key-shaped value.
+_KEY_QUOTED_NAME_RE = re.compile(
+    _KEY_NAME + r"['\"]\s*\]?\s*[:=]\s*['\"](" + _KEY_VALUE + r"{16,})['\"]", re.IGNORECASE)
+# A key written into the environment in code: os.environ["X_API_KEY"] = "...", os.environ.setdefault(...),
+# os.putenv(...), process.env["X_API_KEY"] = "...", process.env.X_API_KEY = "...".
+_KEY_ENV_WRITE_RE = re.compile(
+    r"(?:os\.environ\s*\[\s*|os\.environ\.setdefault\s*\(\s*|os\.putenv\s*\(\s*|process\.env\s*\[\s*)"
+    r"['\"][A-Za-z0-9_]*" + _KEY_NAME + r"[A-Za-z0-9_]*['\"]\s*(?:\]\s*=|,)\s*['\"](" + _KEY_VALUE + r"{8,})['\"]"
+    r"|process\.env\.[A-Za-z0-9_]*" + _KEY_NAME + r"[A-Za-z0-9_]*\s*=\s*['\"](" + _KEY_VALUE + r"{8,})['\"]",
+    re.IGNORECASE,
+)
+# What a client passes to a local OpenAI-compatible server that takes any key. The whole value must be one
+# of these: a longer value that only starts with one is still reported.
+_LOCAL_STAND_IN_KEYS = frozenset((
+    "not-needed", "not_needed", "notneeded", "not-required", "not_required", "not-used", "no-key", "no_key",
+    "no-key-required", "sk-no-key-required", "no-api-key", "lm-studio", "lmstudio", "local-key", "localhost",
+    "dummy-key", "dummy_key", "dummykey", "fake-key", "fake_key", "token-abc123",
+))
+
+
+def _key_values(line):
+    """Values on the line that sit where a hardcoded key would. The quoted-name form asks for a letter and
+    a digit in the value; a value read from the environment never matches (no quote follows the = or :)."""
+    low = line.lower()
+    env_read = any(p in low for p in ("process.env", "os.environ", "os.getenv", "getenv(", "environ["))
+    values = []
+    for m in _KEY_ENV_WRITE_RE.finditer(line):
+        values.append(m.group(1) or m.group(2))
+    if not env_read:
+        values += [m.group(1) for m in _KEY_ASSIGN_RE.finditer(line)]
+        for m in _KEY_QUOTED_NAME_RE.finditer(line):
+            value = m.group(1)
+            if re.search(r"[A-Za-z]", value) and re.search(r"[0-9]", value):
+                values.append(value)
+    return values
+
+
 def check_keys(path, text):
     """AIR-04: hardcoded key-like values in code (not in .env files,
     where keys belong, and not in tests)."""
@@ -1139,22 +1558,68 @@ def check_keys(path, text):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
-    pattern = re.compile(
-        r"(api[_-]?key|secret|password|passwd|pwd|private[_-]?key)\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{8,}['\"]",
-        re.IGNORECASE,
-    )
     placeholders = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "AIR-04"):
             continue
-        if pattern.search(line):
-            low = line.lower()
-            if any(p in low for p in ("process.env", "os.environ", "os.getenv", "getenv(", "environ[")):
-                continue
-            if any(p in low for p in placeholders):
-                continue
-            findings.append((i, "hardcoded key in code — it can leave the machine with the app's outbound calls; move it to a server-side environment variable", redact_evidence(line.strip())))
+        values = [v for v in _key_values(line) if v.lower() not in _LOCAL_STAND_IN_KEYS]
+        if not values:
+            continue
+        if any(p in line.lower() for p in placeholders):
+            continue
+        findings.append((i, "hardcoded key in code — it can leave the machine with the app's outbound calls; move it to a server-side environment variable", redact_evidence(line.strip())))
     return findings
+
+
+def _external_host_findings(rel, line_no, first_line, end_line, host, lines, evidence, allow_hosts):
+    """The AIR-01 or AIR-02 finding for a host that is not local, or none when an ignore comment covers it."""
+    span = range(first_line, end_line + 1)
+    if is_hosted_host(host):
+        if host in allow_hosts:
+            return [{
+                "id": "AIR-01", "severity": "PASS", "file": rel, "line": line_no,
+                "message": f"outbound call to hosted host {host} — allowed with --allow-host",
+                "evidence": evidence,
+                "remediation": "",
+            }]
+        if any(ignored(lines[n - 1], "AIR-01") for n in span):
+            return []
+        return [{
+            "id": "AIR-01", "severity": "FAIL", "file": rel, "line": line_no,
+            "message": f"outbound call to hosted-model/API host {host} — the question, the snippets or the key leaves the machine",
+            "evidence": evidence,
+            "remediation": f"remove the call, point it at the local runtime, or pass --allow-host {host} only if the call is intended",
+        }]
+    if any(ignored(lines[n - 1], "AIR-02") for n in span):
+        return []
+    return [{
+        "id": "AIR-02", "severity": "WARN", "file": rel, "line": line_no,
+        "message": f"outbound call to external host {host}",
+        "evidence": evidence,
+        "remediation": "confirm the host is an intended service; if it is a model API, add it to the hosted list or allow it explicitly",
+    }]
+
+
+def _definition_is_used(rel, name, indented, code_of, files_text):
+    """True when the tree uses a URL definition that no call site resolved.
+
+    In its own file: the name appears again in code (requests.post(url), httpx.Client(base_url=API),
+    self.base). In another file, for a module-level name: that file holds both the name and the
+    defining module's name (from app.config import OPENAI_URL, config.OPENAI_URL, './config'). A
+    definition nothing names again is dead code, not a call.
+    """
+    leaf = name.split(".")[-1]
+    word = re.compile(r"(?<![A-Za-z0-9_$])" + re.escape(leaf) + r"(?![A-Za-z0-9_$])")
+    if len(word.findall(code_of.get(rel, ""))) >= 2:
+        return True
+    if indented or "." in name:
+        return False
+    parts = rel.replace("\\", "/").split("/")
+    stem = parts[-1].rsplit(".", 1)[0]
+    if stem in ("__init__", "index") and len(parts) > 1:
+        stem = parts[-2]
+    module = re.compile(r"(?<![A-Za-z0-9_$])" + re.escape(stem) + r"(?![A-Za-z0-9_$])")
+    return any(other != rel and word.search(text) and module.search(text) for other, text in files_text.items())
 
 
 def scan(root, allow_hosts):
@@ -1168,13 +1633,16 @@ def scan(root, allow_hosts):
     traversal_errors = {}
     local_runtime = False
     hosted_sites = []  # (rel path, line no, host) for AIR-05
+    open_definitions = []  # (rel path, line no, unit text, first line, end line): URL definitions no call resolved
+    code_of = {}  # rel path -> the file's code with string literals blanked, where the scanner can do that
     files_text = {}
     # Per file, the set of guarded lines from the structural check
     # (Python AST, or joined statements for JavaScript and TypeScript),
     # or None when the file has no structural check. See _site_guarded.
     file_guards = {}
 
-    for path in walk_files(root, traversal_errors):
+    skipped_venvs = set()
+    for path in walk_files(root, traversal_errors, skipped_venvs):
         text = read_text(path)
         if text is None:
             unreadable_paths.add(_report_path(path, root))
@@ -1192,19 +1660,36 @@ def scan(root, allow_hosts):
         file_has_sdk_client = _sdk_default_host(
             strip_js_strings(text) if is_js else "\n".join(stripped_lines) if stripped_lines is not None else text
         ) is not None
+        ai_sdk_names = {}
+        # A named URL constant is checked at its call sites only where the scanner can resolve it there: in
+        # Python it parsed and in JavaScript or TypeScript. In any other file (a config file, a shell script,
+        # Go, Rust) the definition is the only place the URL shows, so it is reported there.
+        resolves_constants = False
         if rel.endswith(".py"):
             file_guards[rel] = guarded_lines_for_python(text)
             constants = _module_constants_py(text)
             request_vars = _request_variables_py(text, constants)
+            resolves_constants = stripped_lines is not None
         elif is_js:
             stmts = normalize_js_statements(text)
             file_guards[rel] = guarded_lines(stmts, OPT_IN_RE)
             constants = _module_constants_js(stmts)
             request_vars = {}
+            ai_sdk_names = _ai_sdk_names(text)
+            resolves_constants = True
         else:
             constants = {}
             request_vars = {}
+        shell_constants = (_shell_constants([u[1] for u in units])
+                           if rel.lower().endswith((".sh", ".bash")) else {})
 
+        # A line that only defines a URL (NAME = "https://...") is left to its call sites, which carry
+        # the finding with the constant's host. A definition no call site in this file resolved is kept
+        # for a second look after the whole tree is read: see _definition_is_used.
+        used_names = set(_REQUEST_FROM_NAME_RE.findall("\n".join(stripped_lines))) if stripped_lines is not None else set()
+        lock_file = os.path.basename(rel).lower() in LOCK_FILE_NAMES
+        lock_hosts = {}
+        file_definitions = []
         for line_no, unit_text, first_line, end_line in units:
             # Call patterns match code, not words inside a string:
             # a string that mentions fetch( is not a call, and a
@@ -1218,12 +1703,13 @@ def scan(root, allow_hosts):
             else:
                 code_text = unit_text
             is_call = any(p.search(code_text) for p in CALL_PATTERNS)
-            sdk_host = _sdk_default_host(code_text)
+            sdk_host = _sdk_default_host(code_text) or _named_sdk_host(code_text, unit_text, ai_sdk_names)
             if sdk_host:
                 is_call = True
             elif not is_call and SDK_METHOD_RE.search(code_text) and not file_has_sdk_client:
                 is_call = True
-            if not is_call and _URL_ASSIGN_RE.match(unit_text):
+            if not is_call and resolves_constants and _URL_ASSIGN_RE.match(unit_text):
+                file_definitions.append((line_no, unit_text, first_line, end_line))
                 continue  # a named URL constant definition, not a call site
             has_url = bool(URL_RE.search(unit_text) or WSS_RE.search(unit_text))
             if not is_call and not has_url:
@@ -1235,9 +1721,11 @@ def scan(root, allow_hosts):
                 # site with the real host, and is no longer "dynamic".
                 # A urlopen(req) call resolves through a Request
                 # variable built from such a constant.
-                resolved = _resolve_constant_host(code_text, constants)
+                resolved = (_resolve_constant_host(code_text, constants)
+                            or (shell_constants and _resolve_shell_host(unit_text, shell_constants)))
                 if resolved:
                     host, kind = resolved, "literal"
+                    used_names.update(name for name in re.findall(r"[A-Za-z_$][A-Za-z0-9_$]*", code_text) if name in constants)
                 else:
                     req_name = _urlopen_request_arg(code_text)
                     if req_name is not None and req_name in request_vars:
@@ -1270,28 +1758,24 @@ def scan(root, allow_hosts):
                 continue
             if is_hosted_host(host):
                 hosted_sites.append((rel, line_no, host))
-                if host in allow_hosts:
-                    findings.append({
-                        "id": "AIR-01", "severity": "PASS", "file": rel, "line": line_no,
-                        "message": f"outbound call to hosted host {host} — allowed with --allow-host",
-                        "evidence": evidence,
-                        "remediation": "",
-                    })
-                elif not any(ignored(lines[n - 1], "AIR-01") for n in range(first_line, end_line + 1)):
-                    findings.append({
-                        "id": "AIR-01", "severity": "FAIL", "file": rel, "line": line_no,
-                        "message": f"outbound call to hosted-model/API host {host} — the question, the snippets or the key leaves the machine",
-                        "evidence": evidence,
-                        "remediation": f"remove the call, point it at the local runtime, or pass --allow-host {host} only if the call is intended",
-                    })
-                continue
-            if not any(ignored(lines[n - 1], "AIR-02") for n in range(first_line, end_line + 1)):
-                findings.append({
-                    "id": "AIR-02", "severity": "WARN", "file": rel, "line": line_no,
-                    "message": f"outbound call to external host {host}",
-                    "evidence": evidence,
-                    "remediation": "confirm the host is an intended service; if it is a model API, add it to the hosted list or allow it explicitly",
-                })
+            new_findings = _external_host_findings(rel, line_no, first_line, end_line, host, lines, evidence, allow_hosts)
+            if lock_file and new_findings:
+                # A lock file names its registry once per package. One finding per host, with the count.
+                first = lock_hosts.setdefault((new_findings[0]["id"], new_findings[0]["severity"], host), new_findings[0])
+                first["lock_lines"] = first.get("lock_lines", 0) + 1
+                if first is not new_findings[0]:
+                    continue
+            findings.extend(new_findings)
+
+        for finding in lock_hosts.values():
+            count = finding.pop("lock_lines")
+            if count > 1:
+                finding["message"] += (f"; it is on {count} lines of this lock file: a package URL here is fetched at "
+                                       "install time, so install from a local mirror or an offline cache")
+        code_of[rel] = (strip_js_strings(text) if is_js
+                        else "\n".join(stripped_lines) if stripped_lines is not None else text)
+        open_definitions.extend((rel,) + d for d in file_definitions
+                                if _URL_ASSIGN_RE.match(d[1]).group(1) not in used_names)
 
         for line_no, msg, snippet in check_keys(rel, text):
             findings.append({
@@ -1299,6 +1783,26 @@ def scan(root, allow_hosts):
                 "message": msg, "evidence": redact_evidence(snippet),
                 "remediation": "move the key to a server-side environment variable and rotate it",
             })
+
+    # URL definitions no call site resolved. One the tree uses through a name the scanner cannot follow
+    # (a local variable, an attribute, a constant imported from another file) is reported on its own
+    # line; one nothing uses stays a definition and not a call.
+    for rel, line_no, unit_text, first_line, end_line in open_definitions:
+        m = URL_RE.search(unit_text)
+        host = host_of(m.group(1)) if m else ""
+        if not host or is_local_host(host):
+            continue
+        indented = unit_text[:1] in (" ", "\t")
+        name = _URL_ASSIGN_RE.match(unit_text).group(1)
+        if not _definition_is_used(rel, name, indented, code_of, files_text):
+            continue
+        lines = source_lines(files_text[rel])
+        evidence = redact_evidence(lines[line_no - 1].strip())[:160]
+        # The opt-in wrap (AIR-05) is checked where a call could sit. A module-level definition is
+        # not such a place: its call is in a function or in another file.
+        if is_hosted_host(host) and indented:
+            hosted_sites.append((rel, line_no, host))
+        findings.extend(_external_host_findings(rel, line_no, first_line, end_line, host, lines, evidence, allow_hosts))
 
     # AIR-05: the hosted fallback must be off by default. A hosted call
     # is on the default path unless an explicit opt-in wraps it. A
@@ -1392,7 +1896,8 @@ def scan(root, allow_hosts):
     unreadable_paths.update(traversal_errors)
     unreadable = len(unreadable_paths)
 
-    stats = {"scanned_files": scanned, "unreadable_files": unreadable, "unreadable_paths": sorted(unreadable_paths), "allowlist": sorted(allow_hosts)}
+    stats = {"scanned_files": scanned, "unreadable_files": unreadable, "unreadable_paths": sorted(unreadable_paths),
+             "allowlist": sorted(allow_hosts), "skipped_virtualenvs": sorted(skipped_venvs)}
     return findings, stats
 
 
@@ -1456,6 +1961,7 @@ def main(argv=None):
             "scanned_files": stats["scanned_files"],
             "unreadable_files": stats["unreadable_files"],
             "unreadable_paths": stats["unreadable_paths"],
+            "skipped_virtualenvs": stats["skipped_virtualenvs"],
             "allowlist": stats["allowlist"],
             "failed": failed,
             "warnings": warned,
@@ -1481,6 +1987,10 @@ def main(argv=None):
     if not findings:
         print("No outbound call sites found.")
     print(f"\nScanned {stats['scanned_files']} files ({stats['unreadable_files']} path(s) could not be read).")
+    if stats["skipped_virtualenvs"]:
+        shown = stats["skipped_virtualenvs"]
+        print(f"Skipped {len(shown)} virtualenv folder(s): " + ", ".join(shown[:5]) + (" ..." if len(shown) > 5 else "")
+              + " (installed packages, not this project's source).")
     print(f"{failed} failed, {warned} warnings.")
     if stats["unreadable_files"]:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")

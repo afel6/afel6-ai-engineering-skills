@@ -55,7 +55,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/recursive-improvement-check.py" path/to/run.
 python "${CLAUDE_SKILL_DIR}/scripts/recursive-improvement-check.py" --self-test
 ```
 
-The checker enforces `RIL-01` through `RIL-06` (frozen disjoint scoring splits, allowlisted deterministic patches, reversible staging with base snapshot hashes, winner-only promotion on the same selection set, no grader-verdict leakage plus budget ceiling, and untouched holdout evaluation). It exits `0` on pass, `1` on a failing check, and `2` with one clean error line on bad input.
+The checker enforces `RIL-01` through `RIL-06` (frozen disjoint scoring splits, allowlisted deterministic patches, reversible staging with base snapshot hashes, winner-only promotion on the same selection set, no grader-verdict leakage plus budget ceiling, and untouched holdout evaluation). It exits `0` on pass, `1` on a failing check, and `2` with one clean error line on bad input (a record that is not UTF-8 JSON, or a key written twice in one object).
 
 Read `references/run-schema.md` for the `run.json` format, the full `RIL-01`–`RIL-06` rule table, and what a passing check does not prove.
 

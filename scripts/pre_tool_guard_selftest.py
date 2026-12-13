@@ -126,6 +126,10 @@ SELF_TEST_CASES = [
     ('PRE-S90', _pre('Bash', {'command': 'docker run --rm postgres dropdb -h db prod'}), 'deny', 'sql-destructive-cli'),
     ('PRE-S91', _pre('Bash', {'command': 'docker run --rm -v "$PWD":/app node npm test'}), 'allow', 'allowed'),
     ('PRE-S92', _pre('Bash', {'command': 'docker compose down --remove-orphans'}), 'allow', 'allowed'),
+    ('PRE-S93', _pre('Bash', {'command': 'npx prisma migrate reset --force'}), 'deny', 'data-destructive-cli'),
+    ('PRE-S94', _pre('Bash', {'command': 'redis-cli -h cache FLUSHALL'}), 'deny', 'data-destructive-cli'),
+    ('PRE-S95', _pre('Bash', {'command': 'git checkout ./'}), 'deny', 'git-discard-tree'),
+    ('PRE-S96', _pre('Bash', {'command': 'alembic downgrade -1'}), 'allow', 'allowed'),
 ]
 
 

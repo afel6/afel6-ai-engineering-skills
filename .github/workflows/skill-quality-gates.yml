@@ -9,15 +9,18 @@ jobs:
   skill-gates:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - uses: actions/setup-node@v4
+      # setup-node switched package-manager caching on by default from v5.
+      # This repo has no package.json, so it stays off, as it was under v4.
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Repo unit tests and structure checks
         run: python -m unittest discover -s scripts/tests -v

@@ -495,9 +495,11 @@ def _segment_checks(words, positions, wrapped, dialects, allowed_hosts, depth, c
 #   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 #   DEALINGS IN THE SOFTWARE.
 SQL_CLIENTS = frozenset(("psql", "mysql", "mariadb", "sqlite3", "mongosh", "mongo", "sqlcmd"))
-# DROP and TRUNCATE in SQL, and a MongoDB shell's .dropDatabase() and .drop() (db.users.drop()).
+# DROP and TRUNCATE in SQL, a MongoDB shell's .dropDatabase() and .drop() (db.users.drop()), and its deletes with an
+# empty filter, which remove every document (db.users.deleteMany({}), db.users.remove({})).
 SQL_DROP_RE = re.compile(r"\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(?:TABLE\s+)?\w)"
-                         r"|\.\s*drop(?:Database)?\s*\(", re.IGNORECASE)
+                         r"|\.\s*drop(?:Database)?\s*\(|\.\s*(?:deleteMany|remove)\s*\(\s*\{\s*\}\s*\)",
+                         re.IGNORECASE)
 # The start of a DELETE statement, and the SQL comments a WHERE does not count in.
 SQL_DELETE_RE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
 SQL_COMMENT_RE = re.compile(r"/\*.*?(?:\*/|$)|--[^\r\n]*", re.DOTALL)
@@ -522,6 +524,8 @@ KUBECTL_VOLUME_KINDS = frozenset(("pvc", "pv", "persistentvolumeclaim", "persist
 KUBECTL_VALUE_OPTIONS = frozenset(("-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s",
                                    "--server", "--as"))
 KUBECTL_NAMESPACE_KINDS = frozenset(("namespace", "namespaces", "ns"))
+# OpenShift's oc takes the kubectl rules; a project is its name for a namespace.
+OC_PROJECT_KINDS = frozenset(("project", "projects"))
 # aws options that take the next word and may stand before the service or the verb (aws --profile prod s3 rm).
 AWS_VALUE_OPTIONS = frozenset(("--profile", "--region", "--endpoint-url", "--output", "--query", "--color",
                                "--ca-bundle", "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format"))
@@ -535,11 +539,16 @@ ZERO_SIZE_RE = re.compile(r"<?0+[a-z]*", re.IGNORECASE)
 DESTRUCTIVE_REASONS = {
     "git-force-push": "force-pushing or deleting a remote ref rewrites remote history and is blocked by the pre-tool guard",
     "git-reset-hard": "git reset --hard discards uncommitted work and is blocked by the pre-tool guard",
-    "git-discard-tree": "discarding work (git checkout/restore ., git stash clear, git branch -D on a protected "
-                        "branch) is blocked by the pre-tool guard",
-    "sql-destructive-cli": "destructive SQL (DROP, TRUNCATE, DELETE with no WHERE, dropdb) through a database CLI is "
-                           "blocked by the pre-tool guard",
-    "infra-destructive": "a destructive infrastructure command (terraform destroy, kubectl delete of a namespace, all, "
+    "git-discard-tree": "discarding work (git checkout/restore of the whole tree, git checkout -f, git switch -f or "
+                        "--discard-changes, git stash clear, git branch -D on a protected branch) is blocked by the "
+                        "pre-tool guard",
+    "sql-destructive-cli": "destructive SQL (DROP, TRUNCATE, DELETE with no WHERE, dropdb, a MongoDB delete with an "
+                           "empty filter) through a database CLI is blocked by the pre-tool guard",
+    "data-destructive-cli": "a command that drops, resets or flushes a database or a cache, or deletes a cloud "
+                            "resource (alembic downgrade base, prisma migrate reset, rails db:drop, manage.py flush, "
+                            "redis-cli FLUSHALL, a gcloud, az or aws delete and the like) is blocked by the pre-tool "
+                            "guard",
+    "infra-destructive": "a destructive infrastructure command (terraform destroy, kubectl or oc delete of a namespace, all, "
                          "a manifest or a persistent volume (claim), docker system prune -a or --volumes, removing "
                          "container volumes (docker compose down -v, docker volume rm or prune, docker rm -v), helm "
                          "uninstall, aws s3 rm --recursive, npm unpublish) is blocked by the pre-tool guard",
@@ -568,6 +577,15 @@ def _operands(args, value_options=()):
     return out
 
 
+def _is_tree_pathspec(word):
+    """True when a git pathspec names the whole tree: a dot under any spelling (., ./, .//, .\\ in PowerShell), the
+    repository root (:/, :(top)), or a glob that matches every path (*, **, :/*), with or without quotes."""
+    spec = word.strip("'\"").replace("\\", "/")
+    while spec.startswith("./"):
+        spec = spec[2:]
+    return spec.rstrip("/") in ("", ".", ":", ":(top)", "*", "**", ":/*", ":(top)*")
+
+
 def _git_destructive(args):
     start = _shell()._git_command(args)
     verb, rest = "".join(args[start:start + 1]), args[start + 1:]
@@ -582,10 +600,13 @@ def _git_destructive(args):
             return "git-force-push"
     if verb == "reset" and "--hard" in rest:
         return "git-reset-hard"
-    if verb == "checkout" and "." in plain:
+    whole_tree = any(_is_tree_pathspec(word) for word in plain)
+    if verb == "checkout" and (whole_tree or "f" in short or "--force" in rest):
         return "git-discard-tree"
-    if verb == "restore" and "." in plain and (
+    if verb == "restore" and whole_tree and (
             "--worktree" in rest or "W" in short or not ("--staged" in rest or "S" in short)):
+        return "git-discard-tree"
+    if verb == "switch" and ("f" in short or "--force" in rest or "--discard-changes" in rest):
         return "git-discard-tree"
     if verb == "stash" and plain[:1] == ["clear"]:
         return "git-discard-tree"
@@ -601,11 +622,12 @@ def _infra_destructive(name, args):
     if name in ("terraform", "tofu"):
         plain = _operands(lowered)
         return plain[:1] == ["destroy"] or (plain[:1] == ["apply"] and bool({"-destroy", "--destroy"} & set(lowered)))
-    if name == "kubectl":
+    if name in ("kubectl", "oc"):
         plain = _operands(lowered, KUBECTL_VALUE_OPTIONS)
         kind = "".join(plain[1:2])  # the resource type, also in type/name form (ns/prod)
+        namespaces = KUBECTL_NAMESPACE_KINDS | (OC_PROJECT_KINDS if name == "oc" else frozenset())
         return plain[:1] == ["delete"] and (
-            kind == "all" or kind.split("/")[0] in KUBECTL_NAMESPACE_KINDS | KUBECTL_VOLUME_KINDS or bool(
+            kind == "all" or kind.split("/")[0] in namespaces | KUBECTL_VOLUME_KINDS or bool(
                 {"--all", "--all-namespaces", "-f", "--filename", "-k", "--kustomize"} & set(lowered))
             or "A" in _short_flags(args) or any(word.startswith(("--filename=", "-f=")) for word in lowered))
     if name in CONTAINER_CLIS or name in COMPOSE_CLIS:
@@ -727,6 +749,163 @@ def _carried_sql(args, cut, nested=True):
     return False
 
 
+# Rule data-destructive-cli: project tools and cloud CLIs whose command drops, resets or flushes a database or a cache,
+# or deletes a cloud resource. Each tool is read by its own name, also behind the runners below.
+# Runners that start a project tool: the tool is their first word that is neither an option nor one of these verbs.
+TOOL_RUNNERS = frozenset(("npx", "pnpm", "yarn", "bunx", "bun", "npm", "bundle", "poetry", "uv", "pipenv", "pdm",
+                          "hatch", "rye"))
+RUNNER_VERBS = frozenset(("exec", "run", "dlx", "x", "--"))
+PYTHON_RE = re.compile(r"py(?:thon)?[\d.]*")
+RAILS_TASKS = ("db:drop", "db:purge", "db:reset", "db:migrate:reset", "db:truncate_all")
+ARTISAN_COMMANDS = frozenset(("migrate:fresh", "migrate:reset", "migrate:refresh", "db:wipe"))
+CACHE_CLIS = frozenset(("redis-cli", "valkey-cli", "keydb-cli"))
+CACHE_FLUSHES = frozenset(("flushall", "flushdb"))
+# gcloud and az command groups whose delete removes data or the machines that hold it.
+GCLOUD_GROUPS = frozenset(("sql", "projects", "compute", "container", "storage", "firestore", "spanner", "bigtable",
+                           "redis", "secrets"))
+AZ_GROUPS = frozenset(("group", "sql", "storage", "vm", "cosmosdb", "postgres", "mysql", "mariadb", "keyvault", "aks",
+                       "redis"))
+# aws service -> the verbs (or their prefixes) that delete a data store, a machine, a stack or a secret.
+AWS_DELETES = {
+    "rds": ("delete-db-instance", "delete-db-cluster", "delete-db-snapshot", "delete-global-cluster"),
+    "docdb": ("delete-db-instance", "delete-db-cluster"), "neptune": ("delete-db-instance", "delete-db-cluster"),
+    "dynamodb": ("delete-table", "delete-backup"), "redshift": ("delete-cluster",),
+    "elasticache": ("delete-cache-cluster", "delete-replication-group", "delete-serverless-cache"),
+    "memorydb": ("delete-cluster",), "opensearch": ("delete-domain",), "efs": ("delete-file-system",),
+    "ec2": ("terminate-instances", "delete-volume", "delete-snapshot"), "eks": ("delete-cluster",),
+    "cloudformation": ("delete-stack",), "s3api": ("delete-bucket", "delete-objects"),
+    "secretsmanager": ("delete-secret",), "kms": ("schedule-key-deletion",),
+    "backup": ("delete-backup-vault", "delete-recovery-point"), "ecr": ("delete-repository",),
+    "lambda": ("delete-function",), "sqs": ("delete-queue",),
+}
+DATA_TOOLS = frozenset((
+    "alembic", "prisma", "rails", "rake", "manage.py", "django-admin", "artisan", "dotnet", "supabase", "heroku",
+    "sequelize", "sequelize-cli", "drizzle-kit", "knex", "gcloud", "gsutil", "az", "aws", "doctl", "gh", "firebase",
+    "fly", "flyctl")) | CACHE_CLIS
+MAX_RUNNER_DEPTH = 4
+
+
+# Options of a cloud or platform CLI that take their value as the next word and may stand before the command:
+# gcloud --project shop sql instances delete db. Read without them, the value ("shop") would pass for the command.
+GLOBAL_VALUE_OPTIONS = {
+    "gcloud": frozenset(("--project", "--account", "--configuration", "--format", "--verbosity", "--billing-project",
+                         "--impersonate-service-account", "--flags-file", "--access-token-file", "--trace-token")),
+    "az": frozenset(("--subscription", "--output", "-o", "--query")),
+    "doctl": frozenset(("--context", "--access-token", "-t", "--config", "-c", "--output", "-o", "--api-url", "-u")),
+    "firebase": frozenset(("--project", "-p", "--account", "--token")),
+    "supabase": frozenset(("--workdir", "--profile", "--dns-resolver", "--network-id")),
+    "heroku": frozenset(("--app", "-a", "--remote", "-r")),
+}
+GLOBAL_VALUE_OPTIONS["fly"] = GLOBAL_VALUE_OPTIONS["flyctl"] = frozenset(("--app", "-a", "--config", "-c",
+                                                                          "--access-token", "-t"))
+
+
+def _tool_destructive(name, args):
+    """True when the tool name, with its arguments (lowercased), drops, resets or flushes data or deletes a cloud
+    resource. The words are read as the tool's own operands and options, never as text. A tool in
+    GLOBAL_VALUE_OPTIONS is read twice, with and without the values of those options as operands, and either
+    reading blocks: the second reading only adds blocks."""
+    options = GLOBAL_VALUE_OPTIONS.get(name, ())
+    return _tool_destructive_read(name, args, ()) or (bool(options) and _tool_destructive_read(name, args, options))
+
+
+def _tool_destructive_read(name, args, value_options):
+    """_tool_destructive for one reading: the words after an option in value_options are not operands."""
+    plain, flags = _operands(args, value_options), _short_flags(args)
+    if name == "alembic":
+        return _operands(args, ("-c", "--config", "-n", "--name", "-x"))[:2] == ["downgrade", "base"]
+    if name == "prisma":
+        return plain[:2] == ["migrate", "reset"] or (plain[:2] == ["db", "push"] and "--force-reset" in args)
+    if name in ("rails", "rake"):
+        return any(word == task or word.startswith(task + ":") for word in plain for task in RAILS_TASKS)
+    if name in ("manage.py", "django-admin"):
+        return plain[:1] in (["flush"], ["reset_db"])
+    if name == "artisan":
+        return "".join(plain[:1]) in ARTISAN_COMMANDS
+    if name == "dotnet":
+        return plain[:3] == ["ef", "database", "drop"]
+    if name == "supabase":
+        return plain[:2] == ["db", "reset"]
+    if name == "heroku":
+        return "".join(plain[:1]) in ("pg:reset", "apps:destroy")
+    if name in ("sequelize", "sequelize-cli"):
+        return "".join(plain[:1]) in ("db:drop", "db:migrate:undo:all")
+    if name == "drizzle-kit":
+        return plain[:1] == ["drop"]
+    if name == "knex":
+        return plain[:1] == ["migrate:rollback"] and "--all" in args
+    if name in CACHE_CLIS:
+        return bool(CACHE_FLUSHES & set(args))
+    if name == "gcloud":
+        recursive = "r" in flags or "--recursive" in args
+        return plain[:1] != [] and plain[0] in GCLOUD_GROUPS and (
+            "delete" in plain[1:4] or (plain[:2] == ["storage", "rm"] and recursive))
+    if name == "gsutil":
+        return "rb" in plain[:1] or ("rm" in plain[:1] and ("r" in flags or "R" in {ch for w in args if w[:1] == "-"
+                                                                                  and w[:2] != "--" for ch in w[1:]}))
+    if name == "az":
+        return plain[:1] != [] and plain[0] in AZ_GROUPS and (
+            ("delete" in plain[1:4] and plain[:2] != ["storage", "blob"]) or "delete-batch" in plain[1:4]
+            or plain[:2] == ["keyvault", "purge"])
+    if name == "aws":
+        plain = _operands(args, AWS_VALUE_OPTIONS)
+        return len(plain) > 1 and plain[1].startswith(AWS_DELETES.get(plain[0], ("\0",)))
+    if name == "doctl":
+        return plain[:1] != [] and plain[0] in ("databases", "kubernetes", "volume", "compute") and (
+            "delete" in plain[1:4])
+    if name == "gh":
+        return plain[:2] == ["repo", "delete"]
+    if name == "firebase":
+        return plain[:1] == ["database:remove"] or (plain[:1] == ["firestore:delete"] and (
+            "--all-collections" in args or "--recursive" in args or "r" in flags))
+    if name in ("fly", "flyctl"):
+        return plain[:1] != [] and plain[0] in ("apps", "volumes", "postgres") and "destroy" in plain[1:3]
+    return False
+
+
+# Windows wraps npx, gcloud, az and the tools under node_modules/.bin in a .cmd, .bat or .ps1 shim.
+_SHIM_SUFFIX_RE = re.compile(r"\.(?:cmd|bat|ps1)$")
+
+
+def _data_destructive(name, args, depth=0):
+    """True when a command word (name, with the words after it) runs one of the DATA_TOOLS destructively: by its own
+    name, behind a project runner (npx prisma ..., bundle exec rake ..., poetry run python manage.py ...), behind
+    python -m or as a python script (python manage.py flush), behind php (php artisan ...), or after the exec or run
+    of a container CLI (docker exec cache redis-cli FLUSHALL), unless a text program stands before it there."""
+    if depth > MAX_RUNNER_DEPTH:
+        return False
+    name = _SHIM_SUFFIX_RE.sub("", name)  # npx.cmd, gcloud.ps1 and prisma.cmd run npx, gcloud and prisma
+    lowered = [word.lower() for word in args]
+    if name in CACHE_CLIS or name == "gsutil":
+        if _tool_destructive(name, lowered if name in CACHE_CLIS else list(args)):
+            return True
+    elif name in DATA_TOOLS and _tool_destructive(name, lowered):
+        return True
+    rest = None
+    if name in TOOL_RUNNERS:
+        rest = next((args[i:] for i, word in enumerate(args)
+                     if not word.startswith("-") and word.lower() not in RUNNER_VERBS), None)
+    elif PYTHON_RE.fullmatch(name):
+        if args[:1] == ["-m"]:
+            rest = args[1:]
+        else:
+            rest = next((args[i:] for i, word in enumerate(args) if not word.startswith("-")), None)
+            rest = rest if rest and rest[0].lower().endswith(".py") else None
+    elif name == "php":
+        rest = next((args[i:] for i, word in enumerate(args) if not word.startswith("-")), None)
+    elif name in SQL_CARRIERS:
+        for verb in CARRIER_VERBS:
+            if verb not in args:
+                continue
+            for i, word in enumerate(args[args.index(verb) + 1:], args.index(verb) + 1):
+                if _name(word) in TEXT_COMMANDS:
+                    break
+                if _SHIM_SUFFIX_RE.sub("", _name(word)) in DATA_TOOLS and _data_destructive(
+                        _name(word), args[i + 1:], depth + 1):
+                    return True
+    return bool(rest) and _data_destructive(_name(rest[0]), rest[1:], depth + 1)
+
+
 def _check_gstack_destructive(words, positions, cut=False):
     """Judge each word of a segment that runs as a command against the destructive-command rules. cut: the segment is
     one a separator inside a quote cut short (shell.cut_segments)."""
@@ -742,6 +921,8 @@ def _check_gstack_destructive(words, positions, cut=False):
             rule = "sql-destructive-cli"
         elif _infra_destructive(name, args):
             rule = "infra-destructive"
+        elif _data_destructive(name, args):
+            rule = "data-destructive-cli"
         elif _disk_destructive(name, args):
             rule = "disk-destructive"
         elif name == "truncate" and _truncates_data_file(args):

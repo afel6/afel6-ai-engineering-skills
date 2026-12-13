@@ -1,6 +1,6 @@
 ---
 name: executable-decision-graphs
-description: "Use when a tool-calling harness calls a slow model after each tool step only to pick the next routine action: Executable Decision Graphs (literal arguments, receipt guards), Guarded Decision Reuse, Certified Callback Substitution, whole-task Substitution Paradox accounting. Not for static engineer-authored workflows (deterministic-agent-harness) or prompt-cache cost (token-economics-and-caching)."
+description: "Use when a tool-calling harness calls a slow model after each tool step only to pick the next routine action: Executable Decision Graphs (literal arguments, receipt guards), Guarded Decision Reuse, Certified Callback Substitution, whole-task Substitution Paradox accounting. Not for engineer-written workflows or state machines (agent-production) or prompt-cache cost (token-economics-and-caching)."
 ---
 
 # Executable Decision Graphs
@@ -33,9 +33,9 @@ Source: the HarnessMM (HarnessMinusMinus) paper by Yuhua Jiang (Tsinghua Univers
 
 1. Measure the baseline first on a fixed task set: tokens per task, model calls per task and success, every task counted.
 2. When the actor emits a tool call, let it attach the graph. Accept a node only if every argument is a literal and its guard reads a receipt the harness will observe, such as an exit code. Reject a node whose guard would need the model to interpret output.
-3. Dispatch by the eligibility rule: run a single eligible node; ask the typed selector to pick or abstain when several are eligible; call the model when none is.
+3. Dispatch by the eligibility rule: run a single eligible node; ask the typed selector to pick or abstain when several are eligible; call the model when none is or the selector abstains. Dispatch each node at most once: a node that has run, passed or failed, is never eligible again.
 4. Run every substituted action through the same tool interface the model would have used, and write its certificate before the next step.
-5. Fail closed. A false guard, a missing receipt, a failed command or an open argument returns control to the model. Never fill a gap with a guess.
+5. Fail closed. A false guard, a missing receipt, a failed command, an open argument or a selector that abstains returns control to the model. Never fill a gap with a guess.
 6. Improve the rules offline only. Search, validate on logged trajectories, then merge; a rule never edits itself during a live run.
 
 ## Count the whole task: the Substitution Paradox
@@ -65,14 +65,14 @@ Read references/evidence.md for every figure, its table, its split and the revie
 
 ## Verify before you keep a rule
 
-- Smoke test the reference: run the two examples above and confirm certificates print and control returns to the model at the plan's end.
+- Smoke test the reference: run `guarded_reuse.mjs` and confirm a certificate prints for each substitution and control returns to the model at the plan's end; run `harness_boundaries.py` and confirm it finishes with no provider or benchmark call.
 - Branch test: in pi, run a compile-then-test sequence that passes (exit 0) and one that fails (exit 1). Step 2 must run by substitution on exit 0 and fall back to the model on exit 1.
 - Certificate audit: every omitted callback has one certificate with all six fields; `exact_args` equals the node's literal arguments; `tool_receipt` matches the logged receipt; no `bypassed_callback_id` repeats.
 - Ledger check: on your own harness, the full-task totals, with authorship, selection, fallback and compaction, sit below the baseline's on the same tasks, success holds on the paired comparison, and the offline RSI cost is reported beside them.
 
 ## Where this skill stops
 
-- Static workflows and state machines an engineer writes belong to deterministic-agent-harness; here the model writes the graph at run time, with literal arguments and receipt guards.
+- Static workflows and state machines an engineer writes belong to agent-production (the explicit state machine) and agent-frameworks (workflow, graph or plain code); here the model writes the graph at run time, with literal arguments and receipt guards.
 - Pricing, prompt-cache stability, budgets and routing belong to token-economics-and-caching; this skill omits whole callbacks and accounts for that.
 - Running a long task under a plan, checks and a handoff belongs to harness-prompt; the offline self-grading edit loop to prompt-compilation-and-post-training (rungs 0 and 1); cutting scaffolding a newer model no longer needs to unhobbling-agent-harnesses.
 

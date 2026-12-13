@@ -5,6 +5,11 @@
   question, answer, facts, and an optional split of train or held_out.
   Use at least 100 questions and at least 20 held out. Leave split out and
   the script below holds out every fifth item instead, deterministically.
+- Write split as exactly train or held_out. Any other value ("test",
+  "heldout") stops the run with its line number. A file with no held_out
+  question scores nothing, so the script prints one line and exits 1. An
+  empty question or answer, or one question listed with two different
+  answers, stops the run the same way.
 - A question may list facts from two documents instead of one flat list:
   use a documents field, one entry per document, each with a doc name and
   its facts. The corpus is still every fact in the file, and the script
@@ -75,9 +80,12 @@
   credit for "10 g", because the conversion is defined. A number with
   no unit matches only a number with no recognised unit: "10" fails
   against "the dose is 10 mg". An unknown word after a number is
-  prose, not a unit — "10 patients" still matches "10". The scorer
-  does not understand numbers written as words ("ten"), compound
-  units ("mg/dL"), or units outside the list.
+  prose, not a unit — "10 patients" still matches "10". A compound
+  unit ("mg/dL", "km/h", "mg/day") is its own unit: "10 mg/dL" does
+  not earn credit for "10 mg", so write the expected answer with the
+  compound unit when the fact carries one. The scorer does not
+  understand numbers written as words ("ten") or units outside the
+  list, and it does not convert compound units.
 - Write the expected answer with its unit when the fact carries one.
   If the fact says "the dose is 10 mg", the expected answer must be
   "10 mg", not "10" — a bare expected answer cannot match a number
@@ -90,6 +98,11 @@
   the match in the same clause, at most two words away. A negation
   after the match or further before it does not count, so "Cardionex
   has no known interaction with warfarin" still matches "Cardionex".
+  One form after the match does count, a denial of the answer itself:
+  "10 mg is not the dose" fails for "10 mg" and "Tripoli isn't the
+  capital" fails for "Tripoli". Pass the question to answer_matches
+  when you have it: under a question that holds a negation ("Which
+  planet is not a gas giant?"), "Mars is not a gas giant" is the answer.
   It is a word-distance heuristic, not a scope analysis; the script
   docstring lists its limits under "Limits of the negation rule".
 - Keep every document association when the same fact appears in two

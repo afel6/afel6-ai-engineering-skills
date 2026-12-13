@@ -30,7 +30,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/skill-build-check.py" --self-test
 2. Write the skill folder: `SKILL.md` with closed frontmatter, and `skill.yaml` with the same name and description (at most 400 characters).
 3. Write the checker with the standard library only: exit 0, 1 and 2, `--json`, `--self-test`, one clean line on bad input, every text file opened with an encoding.
 4. Name every bundled file in Markdown as `${CLAUDE_SKILL_DIR}/<path>`, so the installer copies it.
-5. Add each source to `SOURCES.md` with "Cited in" and a status that says what was opened and what was not. Never invent a link.
+5. Add each source to `SOURCES.md` with "Cited in" and a status that says what was opened and what was not. An entry is one top-level `- ` bullet with its further lines indented; the checker reads the link, the licence and "Cited in" from that one bullet. Never invent a link.
 6. Update the pinned counts and lists, the `CHANGELOG.md` entry and `VERSION` in the same change.
 7. Run this checker, the whole suite and the install proof. Report what did not run.
 
@@ -38,17 +38,17 @@ python "${CLAUDE_SKILL_DIR}/scripts/skill-build-check.py" --self-test
 
 | Failure mode | Check | It passes when |
 | --- | --- | --- |
-| Claim without provenance | SBC-05 | each arXiv id and quoted figure has a `SOURCES.md` entry that names the skill |
-| Token figure without a source type | SBC-03, SBC-04 | the source type is on the same line as the figure |
+| Claim without provenance | SBC-05 | every arXiv id in the skill's files is in `SOURCES.md`, and every figure from the restricted list that names a source has a `SOURCES.md` entry that names the skill. An arXiv id whose entry does not name the skill is a warning, never a failure, and so is a "stays under N tokens" claim that characters divided by 4 does not bear out. No other figure, paper or link is looked up |
+| Token figure without a source type | SBC-03, SBC-04 | a restricted figure has its required words, the one-worked-example figure (R02) is not quoted as a saving to expect in the sentence that holds it, and a percentage, multiple, ratio, token-count pair or token-count saving that the line states as a result has its source type on the same line |
 | Forbidden figure | SBC-02 | no contradicted or unverified figure from the owner's list appears in any text file the skill ships or names |
-| Checker crashes on non-ASCII | SBC-08 | no traceback, crash exit or Unicode error on non-ASCII names and bytes |
-| Gate that cannot fail | SBC-07 | the checker exits non-zero on a missing path, an empty file, an empty folder and unreadable bytes |
-| Fix without a regression test | SBC-10 | every changed script has a changed test that names it, and a changelog entry |
-| Docs drifting from code | SBC-06, SBC-12 | every path, option and check id in the docs exists, also in the installed copy |
+| Checker crashes on non-ASCII | SBC-08 | no traceback, crash exit or Unicode error on non-ASCII names and bytes, and every `open()` and `read_text()` names an encoding |
+| Gate that cannot fail | SBC-07 | the script exits non-zero on a missing path, an empty file, an empty folder and unreadable bytes, and its `--self-test` passes. A script with no `--self-test`, or with no test that asserts a failing exit, is a warning |
+| Fix without a regression test | SBC-10 | some test file in the repo's test folder names each script the skill runs. The regression rule runs only with `--base`: every changed script in the repo's script folder then needs a changed test file that names it, and `CHANGELOG.md` must have changed. Without `--base` that part is reported as not run. What a test asserts is not read |
+| Docs drifting from code | SBC-06, SBC-12 | SBC-06: every `${CLAUDE_SKILL_DIR}/` path exists, every option named beside the script in a code span or fence is one the script's parser has, every check id of a family the script uses exists (one id or a range), and `--help` names only files that exist; an option the docs never name is a warning. SBC-12: `install.py` installs the skill alone, the installed copy holds every named file and runs `--help`, and no command runs a repo script by a path that lacks the `${CLAUDE_SKILL_DIR}/` prefix |
 | Windows-only breakage | SBC-08, SBC-09 | no unguarded Unix-only call, no hard-coded temp path, no child started as `python3` |
-| Licence or attribution gap | SBC-11 | every linked repo and installed package has an entry that states a licence |
+| Licence or attribution gap | SBC-11 | every repo link on GitHub, GitLab, Bitbucket or Codeberg, every package in an install command the checker knows and every installer piped from the web into a shell has an entry that states a licence |
 
-SBC-01 checks the folder structure and SBC-13 the token rules below. A source with no licence is never recommended, installed or copied from.
+SBC-01 checks the folder structure: closed frontmatter with text after it, a name equal to the folder name, a description of at most 400 characters that is the same in `skill.yaml`, the five `skill.yaml` keys `name`, `title`, `description`, `category` and `include_in_prompt`, each with a value (`include_in_prompt` is `true` or `false`), and closed code fences. SBC-13 looks for six wordings that break the token rules below (a whole log or a whole file put into the chat, every line of a log repeated, a whole repo read, the user's prompt shortened, a whole file where a diff would do) and for a `--self-test` that prints ten or more passing lines. Each SBC-13 finding is a warning, never a failure, so SBC-13 stops a run only under `--strict`; the other token rules are not checked. A source with no licence is never recommended, installed or copied from.
 
 ## 4. The evidence-type rule
 
@@ -80,4 +80,7 @@ SBC-01 checks the folder structure and SBC-13 the token rules below. A source wi
 - A text file over 2 MB, a file that is not UTF-8, a broken link, a special file and a folder that is a link fail as not read. The folders `.git`, `node_modules` and `__pycache__` are named as not read. A path that leaves the skill folder is never opened. At most 50 findings are listed for one check in one file.
 - It reads a command in a code span as a recommendation only when a word outside the span tells the reader to install or require it. A recommendation worded another way can pass.
 - It finds a licence statement in an entry; it does not read the licence at the source.
+- SBC-11 knows these install commands: pip, pipx, uv, npm, pnpm, yarn, cargo, brew, go, gem, apt, dnf, yum, conda, mamba, choco, winget, scoop, apk, npx, uvx, and docker pull. A repo on another host, and a package installed another way, pass unseen.
+- SBC-06 does not compare a default value or an exit code in the docs with the script, and an option named with no script beside it in the same code span is not looked up.
+- SBC-10 counts a test file that names the script; a file that names it and tests nothing passes. SBC-01 does not know which `category` values the repo uses.
 - Its Windows checks are static rules and a simulated console, and the static rules follow names: `open` under another name passes. Only a run on Windows proves a Windows fix.

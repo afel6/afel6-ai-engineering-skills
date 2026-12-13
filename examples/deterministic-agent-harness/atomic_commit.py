@@ -216,6 +216,10 @@ class AtomicStore:
         the state) must be a finite number >= 0. That default is a
         demo schema for a shop, not a general one: pass your own
         validator for your own schema, or validator=False for none.
+        The store keeps its own copy of the patches, so a change the
+        caller makes to its list after stage() returns is not
+        committed; a value JSON cannot hold (a set, NaN, infinity) is
+        refused with ValueError.
         Returns a session id. Raises VersionClaimError when the live
         state has moved past the base version, or ValueError when a
         patch or the resulting state is invalid.
@@ -228,6 +232,16 @@ class AtomicStore:
             if not isinstance(patches, list) or not all(
                     isinstance(p, dict) and isinstance(p.get("path"), str) for p in patches):
                 raise ValueError("patches must be a list of objects, each with a string path")
+            # Stage a private copy, made by a JSON round trip. The
+            # caller keeps its own list: a patch it adds or changes
+            # after this call is not part of the proposal, so approve()
+            # commits exactly what was validated here. The round trip
+            # also refuses, now and not after the human has approved, a
+            # value the store could not write as JSON (a set, NaN).
+            try:
+                patches = json.loads(json.dumps(patches, allow_nan=False))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("patches must hold JSON values only: %s" % (exc,)) from exc
             try:
                 new_state = self._apply(live["state"], patches)
             except (KeyError, IndexError, TypeError) as exc:

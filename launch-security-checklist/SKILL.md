@@ -89,11 +89,13 @@ A pass needs the denied write as well as the denied read. The database-design sk
 - An unticked item with no written waiver blocks the launch.
 - Record the reason, the risk accepted and the approver for every waiver, and keep it with the launch record.
 - Give every waiver an expiry date. An expired waiver blocks the launch until it is renewed with a new date or the item is fixed.
+- Write the real reason, risk and approver. A placeholder (`TBD`, `n/a`, `-`) is not a waiver, and a waiver that runs out before the launch date does not cover the launch: the gate check fails both.
 
 ## The launch-gate record
 
 Record the result as `launch-gate.json`: surfaces, one status per item, the two-tenant steps and the launch-night checks. Check it with `python "${CLAUDE_SKILL_DIR}/scripts/launch-gate-check.py" launch-gate.json` (options: `--json`, `--strict`). The launch is blocked until it passes. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
+- Exit code 0 means the gate passes, 1 that a check failed (with `--strict`, a warning too), 2 that the file could not be read or is not valid JSON.
 - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 
 Read references/launch-gate-schema.md when writing or fixing the record.

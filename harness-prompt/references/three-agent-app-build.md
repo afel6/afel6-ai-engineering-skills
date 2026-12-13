@@ -111,6 +111,13 @@ Keep a JSON record and check it before reporting a pass. All costs use one curre
 
 Check it with `python "${CLAUDE_SKILL_DIR}/scripts/harness-orchestrate.py" run.json`. Exit 0 means the record passes. It checks the record, not the work.
 
+What the record must hold, beyond the cap and the ceiling:
+
+- Each sprint has its own `id`, names `planner_spec`, `contract` and `generator_output` as text, and has a `status` of `passed` or `blocked`.
+- Every attempt, failed or passed, carries `evidence` as text. A blank string, `TBD`, `n/a` or `...` is not evidence.
+- A `blocked` sprint carries the `handoff` with all four fields filled, however few attempts it spent.
+- Exit 1 means a check failed. Exit 2 means the file could not be read: missing, not UTF-8 (a byte-order mark is fine), not JSON, or nested too deeply.
+
 ## Source
 
 November 2026 notes posted on X by Valentin, describing work by Anthropic's Labs team. Solo, a one-sentence prompt gave a broken game in 20 minutes for $9. The harness ran 6 hours for $200 and the game was playable. A secondary source reported this and it is not verified. Copy the method, not the numbers.

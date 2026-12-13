@@ -17,8 +17,15 @@ A question may instead list facts from two documents:
                    {"doc": "clinics", "facts": ["...", "..."]}],
      "split": "train" | "held_out"}
 
-"split" is optional. Items without it are split deterministically: every
-5th item (index 4, 9, 14, ...) is held out, the rest are train. Each
+"split" is optional and is "train" or "held_out"; any other value
+stops the run with its line number, because it would be read as train
+and never scored. Items without it are split deterministically: every
+5th item (index 4, 9, 14, ...) is held out, the rest are train. A run
+with no held-out question scores nothing: it prints one line and exits
+with code 1, never a report of "n/a" beside exit code 0. An empty
+question or answer, and the same question twice with two different
+answers, stop the run the same way. The file is read as UTF-8, with or
+without a byte-order mark. Each
 single-document question's answer must appear verbatim in one of its
 facts. Each multi-document question's answer must appear in NO single
 fact, only in the combination of facts from two documents — otherwise a
@@ -45,12 +52,21 @@ Limits of the negation rule. An answer counts as negated only when a
 negation word (not, no, never, neither, nor, cannot, n't, and the Arabic
 la, laysa, laysat, lastu, lam, lan, ghayr) stands BEFORE it in the same
 clause with at most two words between them and no "but" (Arabic bal) in
-between; clauses end at . ! ? ; : a line break and a comma. It is a
-word-distance heuristic, not a parse of the sentence, so it is wrong in
-both directions:
+between; clauses end at . ! ? ; : a line break and a comma. One form
+after the answer also counts, a denial of the answer itself: the
+answer, then is / was / are / were, then not or never (or isn't,
+wasn't, aren't, weren't), then the, a, an, it, that, this, what, one,
+correct, right, true or a possessive, or the end of the clause — "10 mg
+is not the dose", "Tripoli isn't the capital" (Arabic: the answer, then
+laysa or laysat, then a word with the definite article). It is skipped
+when the question itself holds a negation word, so "Mars is not a gas
+giant" carries the answer to "Which planet is not a gas giant?". It is
+a word-distance heuristic, not a parse of the sentence, so it is wrong
+in both directions:
 - Negations it does not see, so a wrong answer or a non-carrier fact is
-  accepted: a negation after the answer ("10 mg is not the dose",
-  "Tripoli is not the capital"); a negation more than two words before
+  accepted: any other negation after the answer ("10 mg is no longer
+  the dose", "Tripoli has never been the capital", "10 mg is not
+  enough"); a negation more than two words before
   it ("not the same as 10 mg", "did not prescribe the drug Cardionex");
   a negation in an earlier clause ("It is not true: the dose is
   10 mg" reads as stating 10 mg); negation without a listed word
@@ -61,9 +77,11 @@ both directions:
 - Negations it sees that do not negate the answer, so a right answer or
   an honest fact is refused: a negation word that is close before the
   answer but belongs to other words ("no later than 10 mg", "does not
-  exceed 10 mg", "no doubt Cardionex").
+  exceed 10 mg", "no doubt Cardionex"); a fact that says what the
+  answer is not, under a question with no negation word ("Cardionex is
+  not a blood thinner" as the only fact carrying "Cardionex").
 When an honest fact is refused, reword it so the negation word is not
-within two words before the answer.
+within two words before the answer and no "is not the" follows it.
 
 One scoring rule, three results, for BOTH systems. Every question,
 single- or multi-document, is scored on the same three results with
@@ -233,6 +251,25 @@ NEGATION_REACH = 2
 # A contrast word between the negation and the answer ends the
 # negation: "not Benghazi but Tripoli" states Tripoli. Arabic: bal.
 CONTRAST_WORDS = {"but", "\u0628\u0644"}
+# A denial straight after the answer: "10 mg is not the dose",
+# "Tripoli isn't the capital", "Cardionex was never the drug". The
+# answer, then a form of "to be", then not/never (or the n't form),
+# then one of the words below or the end of the clause. The last
+# word is what separates denying the answer from saying something
+# else about it: "Cardionex is not recommended with warfarin" still
+# states Cardionex. Arabic: the answer, then laysa or laysat, then a
+# word with the definite article (al-) or huwa / hiya.
+DENIAL_COPULAS = {"is", "was", "are", "were"}
+DENIAL_CONTRACTIONS = {"isn", "wasn", "aren", "weren"}
+DENIAL_NEGATIONS = {"not", "never"}
+DENIAL_NEXT_WORDS = {
+    "the", "a", "an", "it", "that", "this", "what", "one",
+    "correct", "right", "true", "our", "their", "its", "his", "her",
+    "my", "your",
+}
+ARABIC_DENIALS = {"\u0644\u064a\u0633", "\u0644\u064a\u0633\u062a"}
+ARABIC_DENIAL_NEXT = {"\u0647\u0648", "\u0647\u064a"}
+COMPOUND_UNIT_RE = re.compile(r"\s*/\s*([a-z]+)", re.IGNORECASE)
 # Numerals and separators written the Arabic or the European way,
 # rewritten to the one spelling the number patterns below read.
 _NUMERAL_TABLE = {0x066B: ".", 0x066C: ",", 0x066A: "%", 0x2019: "'"}
@@ -292,9 +329,23 @@ def _extract_numbers(text):
     for match in OUTPUT_NUMBER_RE.finditer(text):
         prefix, sign, digits, word = match.groups()
         unit = prefix or (word.lower() if word else None)
+        base_unit = None
+        end = match.end()
+        if word and not prefix:
+            # "10 mg/dL" and "40 km/h" carry a compound unit: a
+            # concentration is not a mass and a speed is not a length.
+            compound = COMPOUND_UNIT_RE.match(text, match.end())
+            if compound:
+                base_unit = unit
+                unit = f"{unit}/{compound.group(1).lower()}"
+                end = compound.end()
         found.append(
             {"value": float(digits.replace(",", "")), "sign": sign or None,
-             "unit": unit, "start": match.start(3)}
+             "unit": unit, "base_unit": base_unit, "start": match.start(3),
+             # Where the number ends, and where its trailing word ends:
+             # the word is the unit only when the caller knows it is.
+             "end_digits": match.end(3), "end": end,
+             "word_unit": bool(word and not prefix)}
         )
     return found
 
@@ -322,6 +373,9 @@ def _number_matches(found, expected):
     Then the unit. A bare expected number matches only a number
     carrying no recognised unit — an unknown word after the number
     is prose, not a unit, so "10 patients" still matches "10".
+    A compound unit ("mg/dL", "km/h", "mg/day") is its own unit: it
+    never matches its first part, so "10 mg/dL" is not "10 mg", and
+    a bare "10" does not match it either.
     A unit the scorer knows converts only inside its own dimension:
     "10000 mg" matches "10 g", "10 g" does not match "10 mg".
     "%" and "$" never convert and must match exactly. A unit the
@@ -338,7 +392,7 @@ def _number_matches(found, expected):
     expected_unit = expected["unit"]
     found_unit = found["unit"]
     if expected_unit is None:
-        if found_unit in KNOWN_UNITS:
+        if found_unit in KNOWN_UNITS or found.get("base_unit") in KNOWN_UNITS:
             return False
         return _numbers_equal(found["value"], expected["value"])
     if found_unit is None:
@@ -359,25 +413,62 @@ def _number_matches(found, expected):
     return _numbers_equal(found["value"], expected["value"])
 
 
-def _match_starts(text, expected_answer, expected):
-    """Offsets in text (already lower-case) where the match begins:
-    the first digit of a number matching the expected one (sign,
-    unit, and value — see _number_matches), or the first word of the
+def _match_spans(text, expected_answer, expected):
+    """(start, end) offsets in text (already lower-case) of each
+    match: from the first digit of a number matching the expected one
+    (sign, unit, and value — see _number_matches) to the end of the
+    number and its unit, or from the first to the last word of the
     expected answer where its words appear in order as whole words
     (substring rule)."""
     if expected is not None:
-        return [
-            n["start"] for n in _extract_numbers(text)
-            if _number_matches(n, expected)
-        ]
+        spans = []
+        for n in _extract_numbers(text):
+            if not _number_matches(n, expected):
+                continue
+            # The word after the number belongs to the match only when
+            # it is its unit; in "10 is not the dose" it is prose.
+            is_unit = n["word_unit"] and (
+                n["unit"] == expected["unit"] or n["unit"] in KNOWN_UNITS
+                or n["base_unit"] is not None)
+            spans.append((n["start"], n["end"] if is_unit else n["end_digits"]))
+        return spans
     wanted = word_tokens(expected_answer)
     tokens = list(TOKEN_RE.finditer(text))
     words = [t.group() for t in tokens]
     return [
-        tokens[i].start()
+        (tokens[i].start(), tokens[i + len(wanted) - 1].end())
         for i in range(len(words) - len(wanted) + 1)
         if wanted and words[i:i + len(wanted)] == wanted
     ]
+
+
+def _denied_after(text, end):
+    """True when the words straight after a match deny it as the
+    answer: "is not the", "was never a", "isn't the", or the end of
+    the clause after the negation ("Tripoli is not."); in Arabic,
+    laysa / laysat followed by a definite noun. See DENIAL_NEXT_WORDS
+    for why "is not recommended" is not a denial."""
+    words = [t.group() for t in TOKEN_RE.finditer(text, end)][:3]
+    if not words:
+        return False
+    if words[0] in ARABIC_DENIALS:
+        rest = words[1:]
+        return not rest or rest[0].startswith("\u0627\u0644") or rest[0] in ARABIC_DENIAL_NEXT
+    if len(words) < 2:
+        return False
+    if words[0] in DENIAL_COPULAS and words[1] in DENIAL_NEGATIONS:
+        rest = words[2:]
+    elif words[0] in DENIAL_CONTRACTIONS and words[1] == "t":
+        rest = words[2:]
+    else:
+        return False
+    return not rest or rest[0] in DENIAL_NEXT_WORDS
+
+
+def _has_negation(text):
+    """True when the text holds a negation word or an n't form."""
+    lowered = (text or "").lower()
+    return "n't" in lowered or bool(NEGATION_WORDS & set(TOKEN_RE.findall(lowered)))
 
 
 def _negated_at(text, start, words, check_contraction):
@@ -398,11 +489,13 @@ def _negated_at(text, start, words, check_contraction):
     return False
 
 
-def _is_negated(output, expected_answer, expected):
+def _is_negated(output, expected_answer, expected, check_denial=True):
     """True when the match is negated: every place the output states
     the answer has a negation word (see NEGATION_WORDS, or n't)
     before it in the same clause, at most NEGATION_REACH words away,
-    with no contrast word (but, bal) in between. "The dose is not
+    with no contrast word (but, bal) in between, or is denied
+    straight after it ("10 mg is not the dose", see _denied_after;
+    skipped when check_denial is False). "The dose is not
     10 mg", "did not prescribe Cardionex" and "never prescribed" are
     negated. A negation after the answer, or further before it, is
     about something else: "Cardionex has no known interaction with
@@ -425,12 +518,14 @@ def _is_negated(output, expected_answer, expected):
     hits = []
     for clause in CLAUSE_SPLIT_RE.split(output):
         text = clause.lower()
-        hits.extend((text, at) for at in _match_starts(text, expected_answer, expected))
+        hits.extend((text, span) for span in _match_spans(text, expected_answer, expected))
     if not hits:
         text = output.lower()
-        hits = [(text, at) for at in _match_starts(text, expected_answer, expected)]
+        hits = [(text, span) for span in _match_spans(text, expected_answer, expected)]
     return bool(hits) and all(
-        _negated_at(text, at, words, check_contraction) for text, at in hits
+        _negated_at(text, start, words, check_contraction)
+        or (check_denial and _denied_after(text, end))
+        for text, (start, end) in hits
     )
 
 
@@ -462,7 +557,7 @@ def jaccard(a, b):
     return len(a & b) / len(a | b)
 
 
-def answer_matches(output, expected_answer):
+def answer_matches(output, expected_answer, question=None):
     """The shared final-answer rule for BOTH systems in the comparison.
 
     Three tightenings on the old verbatim rule, applied identically to
@@ -492,9 +587,11 @@ def answer_matches(output, expected_answer):
       word for word, and a number with no unit matches only a
       number with no recognised unit: "10 g" does not match
       "10 mg", "10 mg" does not match "10 g", and "10" does not
-      match "10 mg". The scorer does not understand numbers
-      written as words ("ten"), compound units ("mg/dL"), or units
-      outside the list.
+      match "10 mg". A compound unit ("mg/dL", "km/h", "mg/day")
+      is its own unit and never matches its first part: "10 mg/dL"
+      does not match "10 mg". The scorer does not understand
+      numbers written as words ("ten"), does not convert compound
+      units, and does not know units outside the list.
     - A negated answer is not a match. When every place the output
       states the match has a negation word (not, no, never, n't, and
       the rest of NEGATION_WORDS) close before it in the same
@@ -503,8 +600,14 @@ def answer_matches(output, expected_answer):
       Cardionex" does not match "Cardionex". A negation that stands
       after the match, or more than NEGATION_REACH words before it,
       does not count: "Cardionex has no known interaction with
-      warfarin" matches "Cardionex". The check is a heuristic — see
-      _is_negated — not a scope analysis.
+      warfarin" matches "Cardionex". One negation after the match
+      does count: a denial of the answer itself, "10 mg is not the
+      dose" or "Tripoli isn't the capital" (see _denied_after). Pass
+      the question when you have it: when the question itself holds
+      a negation ("Which planet is not a gas giant?"), "Mars is not
+      a gas giant" states the answer, so the denial rule is skipped.
+      The check is a heuristic — see _is_negated — not a scope
+      analysis.
 
     Answer correctness and source coverage are separate numbers:
     this function says only whether the answer matches, never
@@ -527,7 +630,8 @@ def answer_matches(output, expected_answer):
         matched = f" {normalize(expected_answer)} " in f" {normalize(output)} "
     if not matched:
         return False
-    return not _is_negated(output, expected_answer, expected)
+    return not _is_negated(output, expected_answer, expected,
+                           check_denial=not _has_negation(question))
 
 
 def score_generated_answer(answer, item, docs_cited):
@@ -566,7 +670,7 @@ def score_generated_answer(answer, item, docs_cited):
     baseline's — n, both_docs_cited, coverage — so the two systems are
     compared on the same axes.
     """
-    answer_correct = answer_matches(answer, item["answer"])
+    answer_correct = answer_matches(answer, item["answer"], question=item.get("question"))
     supporting = {d["doc"] for d in item.get("documents") or []}
     if not supporting:
         source_covered = None
@@ -608,6 +712,13 @@ def _item_problem(obj):
     for field in ("question", "answer"):
         if not isinstance(obj[field], str):
             return f"{field!r} must be a string"
+    if not obj["question"].strip():
+        return "'question' is empty"
+    if not any(ch.isalnum() for ch in obj["answer"]):
+        return "'answer' is empty (it holds no letter or digit), so every output would match it or none would"
+    if obj.get("split") not in (None, "train", "held_out"):
+        return (f"'split' must be \"train\" or \"held_out\", got {obj['split']!r}; "
+                f"any other value would be read as train and never scored")
     if _unscorable(obj["answer"]):
         return _unscorable_reason(obj["answer"])
     if "documents" in obj:
@@ -655,7 +766,7 @@ def _answer_placement_problem(obj):
     is a fact the scorer credits, and a fact the scorer would credit
     cannot hide from the multi-document check behind a negation word
     that is about something else."""
-    carriers = [f for f in obj["facts"] if answer_matches(f, obj["answer"])]
+    carriers = [f for f in obj["facts"] if answer_matches(f, obj["answer"], question=obj["question"])]
     if is_multi_doc(obj):
         if carriers:
             return (
@@ -675,7 +786,9 @@ def _answer_placement_problem(obj):
 
 def _read_factset(path):
     items = []
-    with open(path, "r", encoding="utf-8") as f:
+    asked = {}  # question, spaces and case folded -> (line, answer)
+    # utf-8-sig: a leading byte-order mark is not part of line 1.
+    with open(path, "r", encoding="utf-8-sig") as f:
         for line_no, line in enumerate(f, 1):
             line = line.strip()
             if not line:
@@ -684,9 +797,18 @@ def _read_factset(path):
                 obj = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise SystemExit(f"{path}:{line_no}: invalid JSON: {exc}")
+            except RecursionError:
+                raise SystemExit(f"{path}:{line_no}: invalid JSON: nested too deeply to read")
             problem = _item_problem(obj)
             if problem:
                 raise SystemExit(f"{path}:{line_no}: {problem}")
+            key = " ".join(obj["question"].lower().split())
+            answer = " ".join(obj["answer"].lower().split())
+            if key in asked and asked[key][1] != answer:
+                raise SystemExit(
+                    f"{path}:{line_no}: same question as line {asked[key][0]} with a "
+                    f"different answer; one question has one expected answer")
+            asked.setdefault(key, (line_no, answer))
             if "documents" in obj:
                 obj["facts"] = [fact for d in obj["documents"] for fact in d["facts"]]
             problem = _answer_placement_problem(obj)
@@ -797,7 +919,7 @@ def run_baseline(items, top_k=3, held_out_every=5):
     results = []
     for item in held_out:
         top = retrieve(item["question"], corpus, top_k)
-        top1_ok = bool(top) and answer_matches(top[0][0], item["answer"])
+        top1_ok = bool(top) and answer_matches(top[0][0], item["answer"], question=item["question"])
         output = " ".join(text for text, _, _ in top)
         docs = []
         for _, _, doc_list in top:
@@ -808,11 +930,11 @@ def run_baseline(items, top_k=3, held_out_every=5):
         if multi:
             supporting = sorted({d["doc"] for d in item["documents"]})
             both_retrieved = set(supporting) <= set(docs)
-            topk_ok = both_retrieved and answer_matches(output, item["answer"])
+            topk_ok = both_retrieved and answer_matches(output, item["answer"], question=item["question"])
         else:
             supporting = []
             both_retrieved = None
-            topk_ok = answer_matches(output, item["answer"])
+            topk_ok = answer_matches(output, item["answer"], question=item["question"])
         # The one scoring rule, three results, identical in both arms:
         # answer correctness is the shared rule on the joined output;
         # source coverage is every supporting document named by
@@ -822,7 +944,7 @@ def run_baseline(items, top_k=3, held_out_every=5):
         # with a flat facts list); joint success is both together. A
         # correct answer missing one source scores (1, 0, 0) here and
         # in score_generated_answer alike.
-        answer_correct = answer_matches(output, item["answer"])
+        answer_correct = answer_matches(output, item["answer"], question=item["question"])
         named = {d["doc"] for d in item.get("documents") or []}
         if not named:
             source_covered = None
@@ -920,6 +1042,30 @@ def held_out_every_value(text):
     return value
 
 
+def top_k_value(text):
+    """argparse type for --top-k: a whole number of 1 or more. 0 would
+    score every question against nothing, and -1 would drop a fact."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number, got {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {value}")
+    return value
+
+
+def show_misses_value(text):
+    """argparse type for --show-misses: a whole number of 0 or more.
+    -1 would list every miss but the last one."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number, got {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {value}")
+    return value
+
+
 def main(argv=None):
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
@@ -931,13 +1077,20 @@ def main(argv=None):
         description="Run the keyword-retrieval baseline for the memory-vs-rag-research comparison."
     )
     parser.add_argument("facts", help="JSONL fact set: {question, answer, facts, split?}")
-    parser.add_argument("--top-k", type=int, default=3, help="how many retrieved facts count for top-k accuracy (default: 3)")
+    parser.add_argument("--top-k", type=top_k_value, default=3, help="how many retrieved facts count for top-k accuracy (default: 3)")
     parser.add_argument("--held-out-every", type=held_out_every_value, default=5, help="without an explicit split, every Nth item is held out (default: 5)")
-    parser.add_argument("--show-misses", type=int, default=5, help="how many missed questions to list (default: 5)")
+    parser.add_argument("--show-misses", type=show_misses_value, default=5, help="how many missed questions to list, 0 or more (default: 5)")
     parser.add_argument("--json", action="store_true", help="print the report as JSON instead of text (no --strict: this runner gives no pass/fail verdict)")
     args = parser.parse_args(argv)
 
     items = load_factset(args.facts)
+    if not split_items(items, args.held_out_every)[1]:
+        # A baseline measured on no question is not a baseline: fail
+        # closed instead of printing "n/a" beside exit code 0.
+        raise SystemExit(
+            f"{args.facts}: no held-out questions among {len(items)} items, so "
+            f"nothing was scored; mark questions with \"split\": \"held_out\", or "
+            f"leave split out and give at least {args.held_out_every} items")
     report = run_baseline(items, top_k=args.top_k, held_out_every=args.held_out_every)
 
     if args.json:

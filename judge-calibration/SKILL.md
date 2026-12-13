@@ -51,9 +51,10 @@ python "${CLAUDE_SKILL_DIR}/scripts/judge-eval.py" calibration.jsonl --out judge
 
 - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 
-Options: `--min-kappa`, `--max-flip-rate`, `--max-verbosity-win-rate`, `--max-self-enhancement-gap`, `--min-items`, `--strict`, `--json`, `--self-test`; run `--help` for details. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+Options: `--min-kappa`, `--max-flip-rate`, `--max-verbosity-win-rate`, `--max-self-enhancement-gap`, `--min-items`, `--strict`, `--json`, `--self-test`; run `--help` for details. A threshold outside the range its measure can take (rates 0 to 1, kappa -1 to 1, `--min-items` 1 or more) is refused with exit code 2. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
 - Each row is one JSON object: `id`, `human`, `judge`, and optionally `judge_swapped`, `a_words`, `b_words`, `judge_model`, `a_model`, `b_model`. The position, length and self-preference checks report "skipped" when those fields are missing; each skip is a warning, which fails the run only under `--strict`.
+- Every `id` counts once. A row that repeats an earlier id is a malformed row, so a split cannot be padded with copies; the ids 7 and "7" are the same item. A row that states a key twice (`judge` given two values, say) is malformed too, because a JSON reader would keep only the last value. Word counts must be finite numbers, zero or more. The file is read as UTF-8, with or without a byte-order mark.
 - It prints pass, fail or warning per check and exits non-zero when the judge is not calibrated. Without the script, compute the four measures above by hand on the same rows.
 - Keep the report file beside the scores it gates. It holds the item count, the four measures, the thresholds used and whether the judge was calibrated.
 - Trust no score from an uncalibrated judge: not as a headline, a gate or a tiebreaker.

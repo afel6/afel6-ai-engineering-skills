@@ -67,4 +67,12 @@ Scripted contrast and de-slop check (Needs Node.js, plus Playwright installed wh
 node "${CLAUDE_SKILL_DIR}/examples/real-world-testing/wcag-deslop-check.mjs" <page-url> [--json]
 ```
 
-It prints pass, fail or manual per check. Exit 0 = all automated checks passed, 1 = a check failed, 2 = page not loadable or Playwright missing. Exit 0 counts only when the per-check results were printed. No output at all means the check did not run: record it as not run, never as a pass. Save the output beside the run record.
+It prints pass, fail or manual per check.
+
+- Exit 0: every automated check passed.
+- Exit 1: a check failed, or part of the page was not checked. That covers text the script cannot judge (it sits on a picture, or its colour is in a notation the script does not read: it reads hex, rgb(), oklch(), oklab() and color(srgb ...)) and a page with more than 5,000 visible elements or text elements. Each such element is printed as manual with the reason. Check those by hand.
+- Exit 2: nothing was checked. The page did not load, the server answered with an HTTP error status (400 or above), the page showed no visible text (blank, or the app did not render), Playwright is missing, or the command line was wrong.
+
+Exit 0 counts only when the per-check results were printed. No output at all means the check did not run: record it as not run, never as a pass. Save the output beside the run record.
+
+The script was tested here with unit tests and a stand-in browser only, not with Chromium: run it on the two fixtures first (see references/ui-deslop.md) and expect exit 1 on the slop page and exit 0 on the clean one.

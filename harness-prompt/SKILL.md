@@ -55,7 +55,8 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
    - Use real signals. Confidence comes last.
    - checks.md has one row per requirement: step, requirement, verdict, evidence. Verdicts are pass, fail or unresolved. Missing evidence stays visible.
    - Check the saved version, not a draft.
-   - Lint the run: `python "${CLAUDE_SKILL_DIR}/scripts/harness-prompt-lint.py" <run-dir>`. It checks the checks.md header and verdict words, that pass rows carry evidence, the progress.md handoff sections, and that no fenced block runs over 50 lines. Exit 0 means both files pass. It reads files only and cannot prove the checks ran.
+   - Lint the run: `python "${CLAUDE_SKILL_DIR}/scripts/harness-prompt-lint.py" <run-dir>`. It checks the checks.md header, that the table has rows, the verdict words, that each row names a step and a requirement, that pass rows carry evidence, the progress.md handoff sections, and that no fenced block runs over 50 lines, at any indent. A table inside a code fence or an HTML comment is an example, not the checks table. Evidence with no letter and no digit (a dash, an emoji) is refused. Evidence made only of words such as "tests pass" or "looks good" is refused: name a path, a command, a number, a link or who did what. The script knows such words from a closed list, so vague evidence in other words passes it, and a person still reads the evidence column. Exit 0 means both files keep the format, and the last line counts the pass, fail and unresolved rows, so read the counts before you call the run done. Exit 1 means a check failed. Exit 2 means a file could not be read or is not UTF-8. It reads files only and cannot prove the checks ran.
+   - Add `--json` for machine output. Use `--checks <file> --progress <file>` when the two files are not in one folder.
    - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
    - Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 6. Feedback
@@ -97,7 +98,7 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 - Three fix attempts per issue the evaluator raises, and nine attempts per sprint in total, then a blocked handoff to a human. A run record with no issue labels is held to three attempts per sprint.
 - A whole-run spend ceiling is checked before each sprint and each call.
 - State up front that it needs git, a browser automation tool and a runnable app.
-- Check the run record before reporting a pass: `python "${CLAUDE_SKILL_DIR}/scripts/harness-orchestrate.py" run.json`. Exit 0 means the record passes. It checks the record, not the work.
+- Check the run record before reporting a pass: `python "${CLAUDE_SKILL_DIR}/scripts/harness-orchestrate.py" run.json`. Exit 0 means the record passes, exit 1 means a check failed, exit 2 means the record could not be read (a key written twice in one object counts). Every sprint needs an id, a sprint ends passed only on a passing last attempt, no sprint is recorded after a blocked one, and evidence that is a placeholder or an unfilled slot (`TBC`, `TODO: attach screenshot`, `{EVIDENCE}`) is refused. It checks the record, not the work.
 - Read references/three-agent-app-build.md when you run this variant: the full method, the quality bar and spend ceiling defaults, the run record and its prompt template.
 
 Read references/template.md when you need the copy-paste harness prompt.

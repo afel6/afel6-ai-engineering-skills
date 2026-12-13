@@ -24,7 +24,9 @@ class CodemodeBridgeTest(unittest.TestCase):
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
-            timeout=60,
+            # With srt installed the suite also runs its srt tests (14, 24, 112 to 114) and
+            # took about 50 s on the machine of the max test; 60 s left no room.
+            timeout=300,
         )
         self.assertEqual(
             proc.returncode,

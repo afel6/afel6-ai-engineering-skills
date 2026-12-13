@@ -32,8 +32,14 @@ accuracy difference.
 Exit code 0 means no failing check; 1 means at least one check failed
 (bad data, a significant regression, a candidate that regresses on
 cases and improves on none, or a candidate whose regressions
-outnumber its gains by at least 7 with at most one gain). With
---strict, warnings also fail the run. Standard library only.
+outnumber its gains by at least 7 with at most one gain, or the same
+file given as both runs). With --strict, warnings also fail the run.
+Exit code 2 means the run could not start: the folder, the baseline
+file or the candidate file is missing. Standard library only.
+
+Files are read as UTF-8; a leading byte-order mark is accepted. A file
+that is not UTF-8 text (UTF-16, a stray Latin-1 byte) is an EVAL-03
+failure that names the file, and it is counted as "could not be read".
 
 Statistics, kept honest and simple:
 - Exact McNemar test on the discordant pairs: b = baseline wrong,
@@ -44,7 +50,10 @@ Statistics, kept honest and simple:
   and no continuity correction. A balanced case (b = 1, c = 1) gives
   p = 1.0, not the 0.48 the approximation returns. chi2 =
   (b - c)^2 / (b + c) is still reported for reference, but the
-  significance decision uses the exact p-value.
+  significance decision uses the exact p-value. The printed p keeps
+  three decimals, except where three decimals would read as the other
+  side of 0.05 (0.0498 is printed as 0.0498, not 0.050) or as zero
+  (1.7e-05 is printed as 1.7e-05, not 0.000).
 - Power is about the ability to detect an effect, and the exact test
   is valid at any discordant count — there is no approximation to
   break down — so a significant result proves the test had enough
@@ -68,6 +77,11 @@ Statistics, kept honest and simple:
   sample should say. The implementation was checked against the
   published Armitage and Berry (1994) example reproduced by
   StatsDirect: a=20, b=12, c=2, d=16 gives [0.0562, 0.3292].
+  The interval is a score interval, not the inversion of the exact
+  test, so the two can disagree near the edge: 0.900 against 0.825
+  on 120 questions with b=14, c=5 gives exact p = 0.064 beside
+  [+0.002, +0.151]. The verdict follows the exact p, and the
+  evidence line says so.
 - Verdicts use the skill's own language. "Improvement" only when the
   difference is significant (p < 0.05, candidate better, test powered).
   p > 0.05 means "not enough evidence" — never "no difference". A
@@ -206,10 +220,62 @@ def mcnemar(b, c):
     if m == 0:
         return (0.0, 1.0, False)
     chi2 = (b - c) ** 2 / m
-    k = min(b, c)
-    tail = sum(math.comb(m, i) for i in range(k + 1)) / 2 ** m
-    p = min(1.0, 2.0 * tail)
-    return (chi2, p, False)
+    return (chi2, _exact_two_sided_p(m, min(b, c)), False)
+
+
+def _exact_two_sided_p(m, k):
+    """min(1, 2 * P(X <= k)) for X ~ Binomial(m, 0.5), with k <= m / 2.
+
+    Exact integer arithmetic, one multiplication and one division per
+    term (C(m, i) = C(m, i - 1) * (m - i + 1) / i), and the shorter of
+    two equal sums: the two tails directly, or everything but the
+    middle (2 * P(X <= k) = 1 - P(k < X < m - k) by symmetry). A set
+    of 100,000 rows with 39,800 discordant pairs takes 199 terms that
+    way, not 19,801 fresh coefficients.
+    """
+    gap = m - 2 * k
+    if gap <= 1:
+        # b == c, or they differ by one: twice the tail is at least 1.
+        return 1.0
+    if gap * gap > 1492 * m:
+        # Hoeffding: P(X <= k) <= exp(-gap^2 / (2m)). Past 746 the
+        # two-sided p is below 2^-1075, which rounds to 0.0 as a float,
+        # so the exact sum would return the same 0.0 after a long wait.
+        return 0.0
+    total = 1 << m
+    if k + 1 <= gap - 1:
+        term = 1
+        tail = 1
+        for i in range(1, k + 1):
+            term = term * (m - i + 1) // i
+            tail += term
+        return min(1.0, (2 * tail) / total)
+    term = math.comb(m, k + 1)
+    middle = term
+    for i in range(k + 2, m - k):
+        term = term * (m - i + 1) // i
+        middle += term
+    return min(1.0, (total - middle) / total)
+
+
+def p_text(p):
+    """A p-value as "p=..." text that cannot be misread.
+
+    Three decimals, except in two places where three decimals lie: a
+    value that would print as 0.050 without being 0.05 gets the digits
+    that show which side of 0.05 it is on, and a value below 0.0005
+    is printed in scientific form, not as 0.000.
+    """
+    if p <= 0.0:
+        return "p<1e-300"
+    if p < 0.0005:
+        return f"p={p:.1e}"
+    digits = 3
+    text = f"{p:.3f}"
+    while float(text) == ALPHA and p != ALPHA and digits < 17:
+        digits += 1
+        text = f"{p:.{digits}f}"
+    return f"p={text}"
 
 
 def feasible_n_range(acc_cand, acc_base, p_pub, n_cap=1782):
@@ -274,20 +340,40 @@ def read_jsonl(path):
     rows = []
     problems = []
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        # utf-8-sig: a leading byte-order mark ("UTF-8 with BOM", what
+        # several Windows editors write) is not part of the first row.
+        with open(path, "r", encoding="utf-8-sig") as f:
             lines = f.readlines()
     except OSError as exc:
         return [], [(0, f"cannot read file: {exc}")]
+    except UnicodeDecodeError as exc:
+        return [], [(0, f"cannot read file: not UTF-8 text ({exc.reason} at byte {exc.start}); save it as UTF-8 and re-run")]
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
+        repeated = []
+
+        def _pairs(pairs, _repeated=repeated):
+            seen = {}
+            for key, value in pairs:
+                if key in seen:
+                    _repeated.append(key)
+                seen[key] = value
+            return seen
+
         try:
-            obj = json.loads(line)
-        except json.JSONDecodeError as exc:
+            obj = json.loads(line, object_pairs_hook=_pairs)
+        except (json.JSONDecodeError, RecursionError) as exc:
             problems.append((i, f"not valid JSON: {exc}"))
             continue
         if not isinstance(obj, dict):
             problems.append((i, "row is not a JSON object"))
+            continue
+        if repeated:
+            # JSON parsers keep the last value, so a row that says
+            # "correct": false and then "correct": true would count as
+            # right without anyone having decided that.
+            problems.append((i, f"row gives the key {repeated[0]!r} more than once; one row is one outcome"))
             continue
         rows.append((i, obj))
     return rows, problems
@@ -326,7 +412,8 @@ def validate_rows(rows, filename, require_correct=True):
     seen = {}
     for line_no, obj in rows:
         rid = obj.get("id")
-        if rid is None or rid == "":
+        # An id of spaces only names no case, the same as an empty one.
+        if rid is None or (isinstance(rid, str) and not rid.strip()):
             problems.append((line_no, "row has no id"))
             continue
         nid = normalise_id(rid)
@@ -508,6 +595,13 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "remediation": "Grow the golden set before claiming anything — the skill says to treat a small set as weak evidence and say how many cases the claim rests on.",
         })
 
+    # The Newcombe interval is a score interval, not the inversion of
+    # the exact test, so near the edge it can exclude zero while the
+    # exact p stays at or above 0.05. Say which one decides.
+    ci_note = ""
+    if p >= ALPHA and (ci_lo > 0 or ci_hi < 0):
+        ci_note = "; the interval excludes zero, but the verdict follows the exact p"
+
     # EVAL-04: the verdict, in the skill's own language.
     if b + c == 0:
         findings.append({
@@ -559,7 +653,7 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "severity": "PASS",
             "file": "comparison",
             "line": 0,
-            "message": f"improvement: candidate is better and the difference is significant (p={p:.3f})",
+            "message": f"improvement: candidate is better and the difference is significant ({p_text(p)})",
             "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
             "remediation": "Record the before and after rates with the run date and the commit, and keep the losing version in the record.",
         })
@@ -569,7 +663,7 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "severity": "FAIL",
             "file": "comparison",
             "line": 0,
-            "message": f"significant regression: candidate is worse and the difference is significant (p={p:.3f})",
+            "message": f"significant regression: candidate is worse and the difference is significant ({p_text(p)})",
             "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
             "remediation": "Do not merge. Diagnose the failing stage first — check retrieval before ranking, ranking before generation — and fix the stage that failed.",
         })
@@ -584,7 +678,7 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "file": "comparison",
             "line": 0,
             "message": "not enough evidence — the test is underpowered, so no improvement is claimed",
-            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, p={p:.3f} on {b + c} discordant pairs",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, {p_text(p)} on {b + c} discordant pairs{ci_note}",
             "remediation": "Grow the golden set and re-run; do not present the difference as a win.",
         })
     else:
@@ -594,7 +688,7 @@ def compare(baseline, candidate, golden, base_name, cand_name, gold_name):
             "file": "comparison",
             "line": 0,
             "message": "not enough evidence — the difference is not significant, so no improvement is claimed",
-            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, p={p:.3f}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
+            "evidence": f"baseline {acc_base:.3f}, candidate {acc_cand:.3f}, diff {diff:+.3f}, {p_text(p)}, 95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]{ci_note}",
             "remediation": "Say 'not enough evidence', never 'no difference'. Grow the set or accept that this change is unproven.",
         })
 
@@ -883,7 +977,7 @@ def print_text(findings, summary, scanned, unreadable):
             f"c={summary['c_base_right_cand_wrong']} (baseline right, candidate wrong)"
         )
         print(
-            f"McNemar exact p={summary['p']:.3f} (chi2={summary['chi2']:.3f} for reference), "
+            f"McNemar exact {p_text(summary['p'])} (chi2={summary['chi2']:.3f} for reference), "
             f"95% CI for the difference [{summary['ci_lo']:+.3f}, {summary['ci_hi']:+.3f}]"
         )
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
@@ -946,7 +1040,22 @@ def main(argv=None):
     candidate, cand_problems = load_run(cand_path, "candidate")
     findings = base_problems + cand_problems
     scanned = 2
-    unreadable = sum(1 for f in findings if f["message"].startswith("cannot read file"))
+    try:
+        same_file = os.path.samefile(base_path, cand_path)
+    except OSError:
+        same_file = False
+    if same_file:
+        # A job wired to compare a run with itself would report
+        # "identical outcomes" and exit 0 with nothing compared.
+        findings.append({
+            "id": "EVAL-01",
+            "severity": "FAIL",
+            "file": os.path.basename(cand_path),
+            "line": 0,
+            "message": "baseline and candidate are the same file, so nothing was compared",
+            "evidence": os.path.abspath(base_path),
+            "remediation": "Pass the two runs as two files: the baseline run and the candidate run of the same golden set.",
+        })
     golden = None
     if gold_path is not None:
         gold_rows, gold_read = read_jsonl(gold_path)
@@ -994,6 +1103,7 @@ def main(argv=None):
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
+    unreadable = sum(1 for f in findings if f["message"].startswith("cannot read file"))
 
     if args.json:
         print(json.dumps({

@@ -23,6 +23,12 @@
  * Python reference takes a validator function instead. A method is
  * used here so every call in this file names the code it runs.)
  *
+ * Patch paths: a path must start with / and name at least one key,
+ * and no part of it may be __proto__, constructor or prototype, so a
+ * patch can only ever reach the store's own state. stage() keeps its
+ * own copy of the patches (a JSON round trip), so a patch the caller
+ * adds or changes after stage() returns is not committed.
+ *
  * Run the demo with: node atomic_commit.ts
  */
 
@@ -189,12 +195,18 @@ export class AtomicStore {
     if (live.version !== baseVersion) {
       throw new VersionClaimError(baseVersion, `live v${live.version}`);
     }
-    // Validate the whole resulting state before the proposal is staged,
-    // so a bad value is refused here, not after the human has approved.
-    if (validate) this.validateState(applyPatches(live.state, patches));
+    // Stage a private copy: approve() commits exactly what is checked
+    // here, whatever the caller does to its own list afterwards.
+    const staged = copyPatches(patches);
+    // Apply the copy to a clone of the live state before the proposal
+    // is staged, so a bad path or a bad value is refused here, not
+    // after the human has approved. The path rules always run; the
+    // whole-state validator runs unless validate is false.
+    const next = applyPatches(live.state, staged);
+    if (validate) this.validateState(next);
     this.counter += 1;
     const session = `sess-${this.counter}`;
-    this.sessions.set(session, { base: baseVersion, patches, owner, explanation });
+    this.sessions.set(session, { base: baseVersion, patches: staged, owner, explanation });
     return session;
   }
 
@@ -280,16 +292,53 @@ export class AtomicStore {
   }
 }
 
+/** Path parts a patch may never name: each one reaches an object's
+ * prototype chain instead of the store's own state. */
+const RESERVED_PATH_PARTS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Return a private copy of the caller's patches, made by a JSON
+ * round trip. Throws an Error when patches is not a list of objects,
+ * each with a string path. */
+function copyPatches(patches: unknown): Patch[] {
+  const ok =
+    Array.isArray(patches) &&
+    patches.every(
+      (p) => p !== null && typeof p === "object" && typeof (p as { path?: unknown }).path === "string",
+    );
+  if (!ok) throw new Error("patches must be a list of objects, each with a string path");
+  return JSON.parse(JSON.stringify(patches)) as Patch[];
+}
+
+/** Split a patch path into its parts. Throws an Error when the path
+ * does not start with /, names no key, or names a reserved part. */
+function splitPath(patchPath: string): string[] {
+  if (typeof patchPath !== "string" || !patchPath.startsWith("/")) {
+    throw new Error(`patch path must start with /: ${JSON.stringify(patchPath)}`);
+  }
+  const parts = patchPath.split("/").filter((p) => p !== "");
+  if (parts.length === 0) {
+    throw new Error(`patch path names no key: ${JSON.stringify(patchPath)}`);
+  }
+  for (const part of parts) {
+    if (RESERVED_PATH_PARTS.has(part)) {
+      throw new Error(`patch path uses the reserved name ${part}: ${JSON.stringify(patchPath)}`);
+    }
+  }
+  return parts;
+}
+
 function applyPatches(
   state: Record<string, unknown>,
   patches: Patch[],
 ): Record<string, unknown> {
   const next = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
   for (const patch of patches) {
-    const parts = patch.path.split("/").filter((p) => p !== "");
+    const parts = splitPath(patch.path);
     let node: Record<string, unknown> = next;
     for (const part of parts.slice(0, -1)) {
-      if (typeof node[part] !== "object" || node[part] === null) node[part] = {};
+      // Only the state's own keys are walked, never an inherited one.
+      const own = Object.prototype.hasOwnProperty.call(node, part) ? node[part] : undefined;
+      if (typeof own !== "object" || own === null) node[part] = {};
       node = node[part] as Record<string, unknown>;
     }
     node[parts[parts.length - 1]] = patch.value;
@@ -297,7 +346,7 @@ function applyPatches(
   return next;
 }
 
-// Demo: run with `node atomic_commit.ts` and expect seven PASS lines.
+// Demo: run with `node atomic_commit.ts` and expect nine PASS lines.
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const os = await import("node:os");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "atomic-demo-"));
@@ -337,4 +386,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
     "validator off:",
     typeof store.stage([{ path: "/price", value: -5 }], 2, "demo", "no validator", false) === "string" ? "PASS" : "FAIL",
   );
+  console.log(
+    "reserved path refused:",
+    refuses(store, { path: "/__proto__/price", value: -5 }) &&
+      refuses(store, { path: "", value: 1 }) &&
+      ({} as Record<string, unknown>).price === undefined
+      ? "PASS"
+      : "FAIL",
+  );
+  const copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "atomic-demo-"));
+  const copyStore = new AtomicStore(copyRoot);
+  const mine: Patch[] = [{ path: "/price", value: 58.5 }];
+  const copySession = copyStore.stage(mine, 1, "demo", "staged, then the caller's list changes");
+  mine.push({ path: "/price", value: -5 });
+  copyStore.approve(copySession);
+  console.log("staged patches are a copy:", copyStore.liveState().price === 58.5 ? "PASS" : "FAIL");
+  // The demo leaves nothing behind in the temp folder.
+  for (const dir of [root, copyRoot]) fs.rmSync(dir, { recursive: true, force: true });
 }

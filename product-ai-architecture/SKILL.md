@@ -7,7 +7,7 @@ description: "Use when designing the layers of a company AI assistant that answe
 
 Design a company AI assistant as layers around the model: identity, grounding, tools, access control, injection defence, routing and replayable traces. A model alone is not the product; the layers are.
 
-Hand-offs: RAG quality -> rag-quality; agent loops -> agent-production; spans and attributes -> otel-genai-tracing; SDK code -> claude-api; cost and routing -> token-economics-and-caching.
+Hand-offs: RAG quality -> rag-quality; retrieval design -> rag-patterns; parsing PDFs and scans -> document-ingestion-and-ocr; agent loops -> agent-production; enforcing tool rules in code -> agent-harness-safety; the fixed question set -> evals-and-testing; spans and attributes -> otel-genai-tracing; SDK code -> claude-api (a skill outside this pack; without it, read the provider's API reference); cost and routing -> token-economics-and-caching.
 
 ## Decide: hosted API or your own model
 
@@ -63,7 +63,7 @@ For retrieval tuning, use the rag-quality skill.
 
 ## Route and cache
 
-- Cache answers to repeated questions over unchanged data. Never cache an answer that depends on the user or tenant.
+- Cache answers to repeated questions over unchanged data. Never cache an answer that depends on the user or tenant; with role-filtered retrieval that is every answer built from a restricted passage.
 - Send easy questions to small models and hard ones to large models. Set the rules from measured traffic and keep them in the repo.
 - Watch cache hit rate and routing cost, and adjust when they move. Details: token-economics-and-caching.
 
@@ -83,7 +83,7 @@ Store for replay:
 - Retrieved document ids and versions.
 - Prompt version and model version.
 - Tool calls and their responses (redacted like the trace).
-- Generation settings as sent: max tokens, reasoning settings (effort and thinking mode on current Claude models; see claude-api), and sampling parameters (temperature, top_p, seed) only where the provider accepts them.
+- Generation settings as sent: max tokens, reasoning settings (effort and thinking mode on current Claude models; see claude-api, a skill outside this pack), and sampling parameters (temperature, top_p, seed) only where the provider accepts them.
 
 What each item proves:
 

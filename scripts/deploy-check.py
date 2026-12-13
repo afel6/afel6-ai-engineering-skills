@@ -34,19 +34,27 @@ Input format (one JSON object):
      "freeze": {"in_freeze": false, "exception": null}}
 
 The checks, DEP-01 to DEP-07:
-- DEP-01: the record is readable JSON, an object, not empty, with a version.
-- DEP-02: a rollback plan names a mechanism and a target revision.
+- DEP-01: the record is readable JSON, an object, not empty, with a
+  version that names something (not a placeholder, true or a list).
+- DEP-02: a rollback plan names a mechanism and a target revision, and
+  the target is not the version being deployed.
 - DEP-03: canary thresholds are pre-registered: promote and rollback
-  error rates, a minimum sample per step, and a registration time that
-  is not after the deploy started.
-- DEP-04: the migration attestation is present and consistent: no
-  destructive migration in the same release as dependent code, and no
+  error rates (a rollback rate of 1 can never fire and fails), a
+  minimum sample per step, steps that rise, and a registration time
+  that is not after the deploy started. Warnings: a schedule with no
+  step below 100 percent, and a minimum sample too small to show one
+  failed request at the rollback rate.
+- DEP-04: the migration attestation is present and consistent: every
+  statement is a JSON boolean, has_migration false does not sit beside
+  destructive true, no destructive migration in the same release as dependent code, and no
   destructive migration while old code that reads the dropped shape
   is still running.
-- DEP-05: the flag inventory is present, every flag has an owner, and
-  every temporary flag has an expiry date.
-- DEP-06: a deploy inside a freeze has a recorded exception with an
-  approver.
+- DEP-05: the flag inventory is present, every flag has a key listed
+  once, a named owner and a type of temporary or permanent, and every
+  temporary flag (and every flag with no type) has an ISO expiry date
+  that is not before the deploy day.
+- DEP-06: the freeze statement says true or false, and a deploy inside
+  a freeze has a recorded exception with a named approver.
 - DEP-07: the summary of what was checked, so the JSON output carries it.
 
 Exit code 0 means no failing check; 1 means at least one check failed,
@@ -78,6 +86,7 @@ import json
 import os
 import sys
 from datetime import date, datetime, timezone
+from fractions import Fraction
 
 CHECKS = {
     "DEP-01": ("FAIL", "record unreadable, empty, or missing a version"),
@@ -119,6 +128,36 @@ def _named(value):
     return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
 
 
+def _named_text(value):
+    """True for a non-blank string that is not a placeholder."""
+    return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
+
+
+def _names_a_version(value):
+    """True for a version a person could roll back to: named text, or a
+    plain number such as a build number. true, a list and "TBD" are not."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value == value and value not in (float("inf"), float("-inf"))
+    return _named_text(value)
+
+
+def unique_keys(pairs):
+    """object_pairs_hook for json: refuse the same key twice in one object.
+
+    A JSON reader keeps the last of two equal keys without a word, so a
+    file could state a failing value first and a passing value second
+    and be judged on the second alone.
+    """
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in one JSON object: the file states it twice, keep one")
+        obj[key] = value
+    return obj
+
+
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
 
@@ -149,9 +188,11 @@ def read_record(path):
     if not text.strip():
         return None, [(0, "record is empty")]
     try:
-        obj = json.loads(text)
-    except json.JSONDecodeError as exc:
+        obj = json.loads(text, object_pairs_hook=unique_keys)
+    except ValueError as exc:  # json.JSONDecodeError, or a duplicate key
         return None, [(0, f"not valid JSON: {exc}")]
+    except RecursionError:
+        return None, [(0, "not valid JSON: nested too deeply to read")]
     if not isinstance(obj, dict):
         return None, [(0, "record is not a JSON object")]
     return obj, []
@@ -203,6 +244,12 @@ def evaluate(obj, filename):
              f"fields present: {sorted(obj.keys())}",
              "Name the version being deployed, for example the image tag "
              "or the git commit, so the rollback target is unambiguous.")
+    elif not _names_a_version(obj.get("version")):
+        fail("DEP-01", "release record version does not name a version",
+             f"version: {obj.get('version')!r}",
+             "Write the version as text or a build number, for example the "
+             "image tag or the git commit. A placeholder, true or a list "
+             "names nothing to deploy or roll back from.")
     for section in REQUIRED_SECTIONS[1:]:
         checked += 1
         if section not in obj:
@@ -227,6 +274,12 @@ def evaluate(obj, filename):
                  "Name the revision to roll back to, for example the "
                  "previous ReplicaSet revision, so the rollback is one "
                  "command, not a decision made during the incident.")
+        elif _names_a_version(obj.get("version")) and \
+                str(plan.get("target_revision")).strip() == str(obj.get("version")).strip():
+            fail("DEP-02", "rollback target is the version being deployed",
+                 f"version {obj.get('version')!r}, target_revision {plan.get('target_revision')!r}",
+                 "Name the revision that was serving before this deploy. "
+                 "Rolling back to the version being deployed changes nothing.")
     elif "rollback_plan" in obj:
         checked += 1
         fail("DEP-02", "rollback_plan must be an object with mechanism and target_revision",
@@ -255,6 +308,12 @@ def evaluate(obj, filename):
             fail("DEP-03", "canary promotion threshold is above the rollback threshold",
                  f"promote_error_rate {canary['promote_error_rate']}, rollback_error_rate {canary['rollback_error_rate']}",
                  "A step cannot be both promotable and due for rollback: set promote_error_rate at or below rollback_error_rate.")
+        rollback_rate = canary.get("rollback_error_rate")
+        if _is_number(rollback_rate) and rollback_rate >= 1:
+            fail("DEP-03", "canary rollback threshold is 1 (every request failing), so the canary can never roll back",
+                 f"rollback_error_rate: {rollback_rate!r}",
+                 "Record the rollback threshold as the error rate that stops "
+                 "the rollout, a fraction below 1 (0.005 is half a percent).")
         if "min_requests_per_step" in canary and not _is_positive_whole(canary["min_requests_per_step"]):
             fail("DEP-03", "canary 'min_requests_per_step' is not a positive whole number",
                  f"min_requests_per_step: {canary['min_requests_per_step']!r}",
@@ -265,6 +324,28 @@ def evaluate(obj, filename):
             fail("DEP-03", "canary 'steps' is not a non-empty list of percentages",
                  f"steps: {canary['steps']!r}",
                  "Record the step schedule as a list of percentages, for example [5, 25, 50, 100].")
+        steps_ok = (isinstance(canary.get("steps"), list) and canary["steps"]
+                    and all(_is_number(x) and 0 < x <= 100 for x in canary["steps"]))
+        if steps_ok and any(b <= a for a, b in zip(canary["steps"], canary["steps"][1:])):
+            fail("DEP-03", "canary steps do not rise from one step to the next",
+                 f"steps: {canary['steps']!r}",
+                 "Order the schedule from the smallest share of traffic to the "
+                 "largest, each step once, for example [5, 25, 50, 100].")
+        elif steps_ok and canary["steps"][0] >= 100:
+            warn("DEP-03", "canary schedule has no step below 100 percent, so every user gets the change at once",
+                 f"steps: {canary['steps']!r}",
+                 "Add a step that exposes a small share of traffic first, or "
+                 "record why this release goes out all at once.")
+        if (_is_positive_whole(canary.get("min_requests_per_step")) and _is_number(rollback_rate)
+                and 0 < rollback_rate < 1
+                # Exact arithmetic: a whole number too large for a float must not crash the check.
+                and Fraction(canary["min_requests_per_step"]) * Fraction(rollback_rate) < 1):
+            warn("DEP-03", "canary 'min_requests_per_step' is too small to show the rollback threshold",
+                 f"min_requests_per_step {canary['min_requests_per_step']!r} at rollback_error_rate {rollback_rate!r}: "
+                 "fewer than one failed request is expected at the threshold",
+                 "Raise the minimum sample so a step at the rollback threshold "
+                 "would show failed requests (see references/canary-math.md "
+                 "for the sample-size arithmetic).")
         registered = parse_time(canary.get("thresholds_registered_at"))
         started = parse_time(canary.get("deploy_started_at"))
         if "deploy_started_at" in canary and started is None:
@@ -314,6 +395,21 @@ def evaluate(obj, filename):
             fail("DEP-04", "has_migration is not true or false",
                  f"has_migration: {migration.get('has_migration')!r}",
                  "State has_migration as a JSON boolean.")
+        not_boolean = [field for field in ("destructive", "backward_compatible",
+                                           "same_release_as_dependent_code", "old_code_retired")
+                       if field in migration and not isinstance(migration[field], bool)]
+        for field in not_boolean:
+            fail("DEP-04", f"migration '{field}' is not true or false",
+                 f"{field}: {migration[field]!r}",
+                 f"State {field} as a JSON boolean (true or false, no quotes). "
+                 "Text such as \"no\" reads as true to most programs.")
+        if not_boolean or not isinstance(migration.get("has_migration"), bool):
+            pass
+        elif not migration["has_migration"] and migration.get("destructive"):
+            fail("DEP-04", "migration statements contradict each other: has_migration is false but destructive is true",
+                 f"migration: {migration}",
+                 "Set has_migration to true and fill in the attestation, or "
+                 "remove destructive if this release changes no schema.")
         elif migration.get("has_migration"):
             checked += 1
             if migration.get("destructive") and migration.get("same_release_as_dependent_code"):
@@ -348,6 +444,14 @@ def evaluate(obj, filename):
     flags = obj.get("flags")
     if isinstance(flags, list):
         checked += 1
+        seen_keys = set()
+        deploy_day = None
+        deploy_day_text = "today"
+        if isinstance(canary, dict) and parse_time(canary.get("deploy_started_at")) is not None:
+            deploy_day = parse_time(canary.get("deploy_started_at")).astimezone(timezone.utc).date()
+            deploy_day_text = f"the deploy start ({canary.get('deploy_started_at')})"
+        if deploy_day is None:
+            deploy_day = datetime.now(timezone.utc).date()
         for flag in flags:
             if not isinstance(flag, dict):
                 fail("DEP-05", "flag inventory entry is not an object",
@@ -357,7 +461,18 @@ def evaluate(obj, filename):
                 continue
             checked += 1
             key = flag.get("key", "(no key)")
-            if not flag.get("owner"):
+            if not (_named_text(flag.get("key")) or _named(flag.get("key"))):
+                fail("DEP-05", "flag has no key",
+                     f"flag: {flag}",
+                     "Give every flag the key it has in the flag platform, so "
+                     "the inventory can be compared with the platform.")
+            elif str(flag["key"]).strip() in seen_keys:
+                fail("DEP-05", f"flag {key!r} is listed more than once",
+                     f"flag: {flag}",
+                     "List each flag once, with one type and one owner.")
+            else:
+                seen_keys.add(str(flag["key"]).strip())
+            if not _named(flag.get("owner")):
                 fail("DEP-05", f"flag {key!r} has no owner",
                      f"flag: {flag}",
                      "Give every flag an owner at creation, so someone is "
@@ -367,12 +482,32 @@ def evaluate(obj, filename):
                      f"flag: {flag}",
                      "Mark the flag temporary or permanent. A flag with no "
                      "type is treated as temporary and gets an expiry date.")
-            if flag.get("type") == "temporary" and not flag.get("expires"):
-                fail("DEP-05", f"temporary flag {key!r} has no expiry date",
-                     f"flag: {flag}",
-                     "Give every temporary flag an expiry or review date at "
-                     "creation, and a removal ticket in the same backlog as "
-                     "the story that created it.")
+            elif flag.get("type") not in ("temporary", "permanent"):
+                fail("DEP-05", f"flag {key!r} has a type that is not temporary or permanent",
+                     f"type: {flag.get('type')!r}",
+                     "Write the type as \"temporary\" or \"permanent\". Any other "
+                     "word skips the expiry rule for temporary flags.")
+            if flag.get("type") != "permanent" and (
+                    flag.get("type") == "temporary" or not flag.get("type")):
+                kind = "temporary flag" if flag.get("type") == "temporary" else "flag with no type"
+                expiry = parse_time(flag.get("expires"))
+                if not flag.get("expires") or isinstance(flag.get("expires"), bool):
+                    fail("DEP-05", f"{kind} {key!r} has no expiry date",
+                         f"flag: {flag}",
+                         "Give every temporary flag an expiry or review date at "
+                         "creation, and a removal ticket in the same backlog as "
+                         "the story that created it.")
+                elif expiry is None:
+                    fail("DEP-05", f"{kind} {key!r} has an expiry that is not an ISO date",
+                         f"expires: {flag.get('expires')!r}",
+                         "Write the expiry as an ISO date in quotes, for example "
+                         "\"2027-01-31\", so it can be compared with the deploy date.")
+                elif expiry.astimezone(timezone.utc).date() < deploy_day:
+                    fail("DEP-05", f"{kind} {key!r} expired before {deploy_day_text}",
+                         f"expires: {flag.get('expires')!r}",
+                         "Remove the flag, or review it and record a new expiry "
+                         "date. A flag past its expiry is the stale flag the "
+                         "skill warns about.")
     elif "flags" in obj:
         checked += 1
         fail("DEP-05", "flags section must be a list",
@@ -383,9 +518,14 @@ def evaluate(obj, filename):
     freeze = obj.get("freeze")
     if isinstance(freeze, dict):
         checked += 1
-        if freeze.get("in_freeze"):
+        if not isinstance(freeze.get("in_freeze"), bool):
+            fail("DEP-06", "freeze statement does not say whether the deploy is inside a freeze: in_freeze is not true or false",
+                 f"freeze: {freeze}",
+                 "State in_freeze as a JSON boolean, true or false. A missing "
+                 "or null value cannot pass as 'not in a freeze'.")
+        elif freeze.get("in_freeze"):
             exception = freeze.get("exception")
-            if not isinstance(exception, dict) or not exception.get("approver"):
+            if not isinstance(exception, dict) or not _named_text(exception.get("approver")):
                 fail("DEP-06", "deploy inside a freeze has no recorded exception with an approver",
                      f"freeze: {freeze}",
                      "Record the exception, the approver, the rollback plan "

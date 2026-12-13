@@ -46,6 +46,17 @@ numbers are known is not pre-registered, and this script cannot tell
 when a threshold was written — it checks that the record claims
 pre-registration and carries the values; the team must be honest
 about the timing, and the run id is what lets anyone re-check it.
+A record with no run_id or no question_set is a warning (ROUTE-06).
+
+A threshold is a number of zero or more. A negative one fails
+(ROUTE-04): a negative minimum gain would adopt a pattern that loses
+answers. min_quality_gain is a count of correct answers on this
+question set, so a value between 0 and 1 fails as a rate written by
+mistake. The two arms must be two patterns, and candidate_pattern
+must name the pattern the candidate arm measured (ROUTE-03). An
+adoption that gains no correct answers and is neither faster nor
+cheaper than the baseline fails (ROUTE-05). The file is read as
+UTF-8, with or without a byte-order mark.
 
 Exit code 0 means no failing check; 1 means at least one check failed
 (no keyword baseline, no paired cost and latency table, thresholds
@@ -211,6 +222,33 @@ def validate(record):
                 "Measure both patterns on the same frozen question "
                 "set, with the same count, then re-run.",
             ))
+        if n_questions is not None and not _is_number(n_questions):
+            findings.append(finding(
+                "ROUTE-03", "FAIL",
+                f"record n_questions is not a number: {n_questions!r}",
+                "",
+                "Write the record's n_questions as a number, so it can "
+                "be checked against the count both arms scored.",
+            ))
+        b_name = b["pattern"].strip().lower()
+        c_name = c["pattern"].strip().lower()
+        if b_name == c_name:
+            findings.append(finding(
+                "ROUTE-03", "FAIL",
+                f"baseline and candidate are the same pattern {c['pattern']!r}, so nothing was compared",
+                "",
+                "Measure the simple pattern and the complex one as two "
+                "arms; a pattern compared with itself decides nothing.",
+            ))
+        declared = record.get("candidate_pattern")
+        if isinstance(declared, str) and declared.strip().lower() != c_name:
+            findings.append(finding(
+                "ROUTE-03", "FAIL",
+                f"candidate_pattern is {declared!r} but the candidate arm measured {c['pattern']!r}",
+                "",
+                "The numbers must belong to the pattern the decision is "
+                "about: fix candidate_pattern or measure that pattern.",
+            ))
         if _is_number(n_questions) and b["n_questions"] != n_questions:
             findings.append(finding(
                 "ROUTE-03", "FAIL",
@@ -248,6 +286,30 @@ def validate(record):
                 "",
                 "Give every threshold a number before the run; a "
                 "threshold without a value cannot gate anything.",
+            ))
+        for name in REQUIRED_THRESHOLDS:
+            if _is_number(thresholds.get(name)) and thresholds[name] < 0:
+                why = (
+                    "a negative minimum gain would adopt a pattern that "
+                    "loses answers" if name == "min_quality_gain"
+                    else "no measured value can be under a negative maximum"
+                )
+                findings.append(finding(
+                    "ROUTE-04", "FAIL",
+                    f"threshold '{name}' is negative: {why}",
+                    f"{name}: {thresholds[name]}",
+                    "Write the threshold as a number of zero or more. "
+                    "Accepting a pattern that loses answers is a human "
+                    "decision to record in words, not a threshold.",
+                ))
+        gain_floor = thresholds.get("min_quality_gain")
+        if _is_number(gain_floor) and 0 < gain_floor < 1:
+            findings.append(finding(
+                "ROUTE-04", "FAIL",
+                f"min_quality_gain {gain_floor} looks like a rate, but it is a count of correct answers",
+                "the gain is the candidate's correct count minus the baseline's",
+                "Write the minimum gain as a count on this question "
+                "set: 5 points on 100 questions is 5, not 0.05.",
             ))
         if thresholds.get("pre_registered") is not True:
             findings.append(finding(
@@ -295,6 +357,13 @@ def validate(record):
                 f"is above the pre-registered maximum "
                 f"${thresholds['max_cost_per_query_usd']}"
             )
+        if gain == 0 and not problems \
+                and c["latency_p50_ms"] >= b["latency_p50_ms"] \
+                and c["cost_per_query_usd"] >= b["cost_per_query_usd"]:
+            problems.append(
+                "the candidate gains no correct answers and is neither "
+                "faster nor cheaper than the baseline"
+            )
         if problems:
             findings.append(finding(
                 "ROUTE-05", "FAIL",
@@ -305,6 +374,19 @@ def validate(record):
                 "Keep the simpler pattern, or change the thresholds "
                 "before the next run and say why — never after "
                 "seeing the numbers.",
+            ))
+
+    # ROUTE-06: what lets anyone re-check the record. A record with
+    # no run id or no question set name is complete in its numbers
+    # and still cannot be traced to the run it describes.
+    for name in ("run_id", "question_set"):
+        value = record.get(name)
+        if not isinstance(value, str) or not value.strip():
+            findings.append(finding(
+                "ROUTE-06", "WARN",
+                f"record has no '{name}', so the run cannot be re-checked",
+                "",
+                f"Record '{name}' as a non-empty string beside the numbers.",
             ))
 
     # ROUTE-06: the summary, so the JSON output carries the numbers.
@@ -467,7 +549,8 @@ def main(argv=None):
         return 2
 
     try:
-        with open(record_path, "r", encoding="utf-8") as f:
+        # utf-8-sig: a leading byte-order mark is not part of the JSON.
+        with open(record_path, "r", encoding="utf-8-sig") as f:
             record = json.load(f)
     except (OSError, ValueError, RecursionError) as exc:
         # ValueError covers JSONDecodeError and UnicodeDecodeError.

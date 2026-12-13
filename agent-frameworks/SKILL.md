@@ -65,6 +65,6 @@ A script cannot read your requirements or judge whether routing must be determin
 - Confirm the golden test set has at least 10 scored questions before any comparison is claimed. Score the same frozen set for every candidate and run the significance test from evals-and-testing before claiming a win.
 - Confirm a crash and restart test was run: kill the process mid-run and record what survives, or record that nothing needs to survive.
 - Confirm a wrong-tool test was run: force a bad tool call and record whether it was refused, retried once or handed off, and where that appears in the logs.
-- Confirm the two most likely failure modes of the chosen option were each triggered on purpose, and the symptom is recorded beside its name in the repo.
+- Confirm the two most likely failure modes of the chosen option were each triggered on purpose, and the symptom is recorded beside its name in the repo. Take them from the option's file; where it lists fewer than two (Vercel AI SDK, Claude Agent SDK, Claude Managed Agents), take the rest from that option's own docs and write down which page.
 - Confirm tenant and safety logic is enforced in code, not by the prompt, and the attack tests pass where the agent serves more than one tenant.
 - Confirm the limits are stated in the release notes: what the agent cannot do, what it will not do without approval, and what happens when it fails.

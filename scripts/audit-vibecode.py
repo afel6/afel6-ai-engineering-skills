@@ -25,7 +25,14 @@ incomplete coverage cannot vouch for what it never saw, so it gives no
 verdict: the report over the files that were read is still printed,
 but the exit code is 2 even when that report has failures. A file that
 is not UTF-8 text (UTF-16, random bytes) counts as a path the scan
-could not read. Standard library only.
+could not read. Two kinds of folder are left out without counting as a
+gap: a link named like a vendored folder the scan never enters
+(node_modules, .venv, venv, __pycache__, .tox, .pytest_cache,
+coverage), and a Python virtualenv under any other name, known by a
+pyvenv.cfg file beside a bin or Scripts folder (env/, myenv/). A
+skipped virtualenv is named in the report ("Skipped 1 virtualenv
+folder(s): env") and in the JSON field skipped_virtualenvs, so the
+skip is never silent. Standard library only.
 
 A finding is a signal to look, not a verdict: read the flagged line before
 you fix or waive it. To record a justified exception, put an ignore comment
@@ -56,10 +63,18 @@ findings still fire with id, severity, file, line, message, and
 remediation, and no evidence is emitted at all.
 
 Checks (IDs match the skill's sections):
-    VIB-01  FAIL  auth token stored in localStorage / sessionStorage
-    VIB-02  FAIL  server secret exposed with NEXT_PUBLIC_ / VITE_ prefix
+    VIB-01  FAIL  auth token stored in localStorage / sessionStorage:
+                  the key is a string that holds a token word, or a
+                  name that holds token, jwt, secret or password
+                  (TOKEN_KEY, authTokenKey)
+    VIB-02  FAIL  server secret exposed with a public build prefix:
+                  NEXT_PUBLIC_, VITE_, EXPO_PUBLIC_, REACT_APP_,
+                  NUXT_PUBLIC_ or GATSBY_
     VIB-03  FAIL  SQL built from strings ($queryRawUnsafe, Prisma.raw,
-                  string concatenation, f-string SQL passed to execute)
+                  string concatenation, f-string SQL passed to
+                  execute, executemany, executescript, SQLAlchemy
+                  text, Django raw or RawSQL, pandas read_sql or
+                  read_sql_query)
                   NOTE: Prisma's $queryRaw tagged template parameterises
                   interpolated values, so it is NOT flagged. For Python
                   files the check parses the file (ast module) instead
@@ -75,21 +90,62 @@ Checks (IDs match the skill's sections):
                   value, and it does NOT flag a static template
                   literal with no interpolation. The joiner is not a
                   parser: SQL built through an alias, a helper, or a
-                  computed property can still evade it. When the
+                  computed property can still evade it. A template
+                  that holds program text with a whole static query
+                  in a quoted string of that program
+                  (`db.exec("insert into t values (1)")`) is not
+                  flagged: no value is put into that query. When the
                   script is copied on its own without
                   js_statements.py, the script exits 2 with a
                   message that the helper is missing.
     VIB-04  FAIL  Math.random / random.* used to make a token or secret
-    VIB-05  WARN  JWT accepted with alg none (heuristic — confirm it is
-                  real verification config, not a test or comment)
+    VIB-05  WARN  JWT accepted with alg none, or decoded with the
+                  signature check off (PyJWT verify_signature False,
+                  verify=False) (heuristic — confirm it is real
+                  verification config, not a test or comment)
     VIB-06  WARN  CREATE VIEW without security_invoker (needs an RLS review;
                   not every view needs it)
     VIB-07  FAIL  source maps shipped in a build output directory
-                  (any .map file, or an inline sourceMappingURL)
+                  (any .map file, or an inline sourceMappingURL), or
+                  switched on in the build config (Next's
+                  productionBrowserSourceMaps, build.sourcemap true or
+                  'inline' in a vite.config file)
     VIB-08  FAIL  .git folder inside a web-served directory
-    VIB-09  WARN  hardcoded secret-looking value in source
+    VIB-09  WARN  hardcoded secret-looking value in source: a quoted
+                  value of 8 or more characters after a name that ends
+                  in api_key, secret, secret_key, secret_access_key,
+                  access_key, password, passwd, pwd, private_key,
+                  passphrase or pass (the name may be quoted, as in a
+                  dict or a header); a long value with a letter and a
+                  digit after a name that ends in token; a credential
+                  in a known format wherever it stands (a Stripe live
+                  key, an sk- API key, a GitHub or Slack token, an AWS
+                  access key id, a literal Bearer token, a JWT unless
+                  its payload names the anon role); and a database
+                  connection string that holds a password
+                  (postgres, mysql, mongodb, redis, amqp, mssql,
+                  clickhouse), unless the password is a placeholder
+                  or the host is local. Not read: a value from the
+                  environment, a placeholder, a test file,
+                  .env.example. In a .env file only the first shape is
+                  read (a quoted value after a secret name), since a
+                  gitignored .env is where a secret belongs; the
+                  script does not read .gitignore. A secret under a
+                  name outside this list, or with no known format,
+                  passes: this is a pattern list, not a secret
+                  scanner with entropy checks.
     VIB-10  WARN  server bound to 0.0.0.0 (confirm it sits behind an
-                  authenticated reverse proxy, or bind 127.0.0.1)
+                  authenticated reverse proxy, or bind 127.0.0.1).
+                  Read: a host, bind or listen setting equal to
+                  0.0.0.0; --host or --bind followed by 0.0.0.0, in
+                  one string or as the next item of an argument
+                  list; bind(), listen() or serve() given 0.0.0.0;
+                  a (host, port) pair such as ("0.0.0.0", 8000),
+                  the form Python's socket and http.server take; and
+                  a host key set through the environment
+                  (os.environ["OLLAMA_HOST"] = "0.0.0.0"). A
+                  name with "allow" in it is an allowlist, not a
+                  bind. Not read: a host built at run time.
     VIB-12  WARN  hardcoded secret assigned across lines, or built by
                   string concatenation, in a Python file — the cases
                   the VIB-09 line regex cannot see (ast module). The
@@ -98,6 +154,70 @@ Checks (IDs match the skill's sections):
                   built by concatenation over several lines, a secret
                   in a template literal (which VIB-09 cannot see at
                   all), or a secret in an object literal value.
+    VIB-13  FAIL  CORS open to every origin together with
+                  credentials: allow_origins holding "*" (or an
+                  allow_origin_regex that matches everything) with
+                  allow_credentials=True (FastAPI, Starlette);
+                  Flask-CORS origins "*" with supports_credentials;
+                  django-cors-headers CORS_ALLOW_ALL_ORIGINS with
+                  CORS_ALLOW_CREDENTIALS; a JavaScript options object
+                  with credentials: true and origin: true, "*" or
+                  ["*"]; the two headers written by hand in one file.
+                  Not read: origins from a setting or a function, an
+                  origin echoed back from the request, a proxy config.
+    VIB-14  WARN  React's dangerouslySetInnerHTML fed with a value
+                  that is not a constant. Passes: a string with no
+                  ${...}, a const of the same file that holds one, a
+                  name in capitals with an underscore, a sanitiser
+                  call (sanitize, purify, xss, escapeHtml in the
+                  name), JSON.stringify(...), a translation looked up
+                  by a fixed key. Not read: el.innerHTML = ..., Vue's
+                  v-html, whether a sanitiser is configured safely.
+    VIB-15  WARN  debug mode switched on in code (Python): debug=True
+                  passed to run(), run_simple(), run_app(), FastAPI(),
+                  Starlette(), Quart(), Sanic() or Bottle(); DEBUG =
+                  True at the top of a settings or config file or in
+                  a class named like one; app.debug = True;
+                  config["DEBUG"] = True; config.update(DEBUG=True).
+                  Not flagged: a value read from the environment or a
+                  setting, a file or class named for development or
+                  tests. Interactive API docs (FastAPI docs_url) are
+                  NOT flagged: FastAPI() serves them by default and a
+                  public API serves them on purpose.
+    VIB-16  FAIL  password hashed with a fast hash: hashlib.md5,
+                  sha1, sha256 and the like (or hashlib.new) called
+                  on, or updated with, a value named password,
+                  passwd, pwd or passphrase; a weak hasher first in
+                  Django's PASSWORD_HASHERS or passlib's CryptContext;
+                  in JavaScript createHash(...).update(password),
+                  CryptoJS.MD5(password), md5(password),
+                  subtle.digest(..., password). Not flagged: a
+                  pre-hash inside a bcrypt, scrypt, Argon2 or PBKDF2
+                  call, the Pwned Passwords range lookup (pwned or
+                  hibp within 8 lines), a name such as password_hash,
+                  a hash of anything not named as a password.
+    VIB-17  FAIL  session cookie (named session, sid, token, jwt,
+                  auth, login or remember; not csrf or xsrf) set
+                  without HttpOnly or Secure: Python set_cookie()
+                  with httponly or secure missing or False;
+                  SESSION_COOKIE_SECURE or SESSION_COOKIE_HTTPONLY set
+                  to False; res.cookie(), cookies.set() or
+                  setCookie() with no options, or an options object
+                  that lacks a flag or sets it false; express-session
+                  options with httpOnly or secure false;
+                  document.cookie = "session=..."; a Set-Cookie
+                  header written as one string. Not flagged: a flag
+                  read from a setting or a variable, options passed
+                  as a name or spread, a development or test file.
+
+VIB-13 to VIB-17 skip test files, as VIB-09, VIB-10 and VIB-12 do.
+The ids run from 01 to 17 with no check numbered 11.
+
+A WARN check (VIB-05, VIB-06, VIB-09, VIB-10, VIB-12, VIB-14, VIB-15)
+does not fail the run: a hardcoded secret alone exits 0. The text
+report says so in one line whenever it holds a warning. Run with
+--strict before a launch, so that every warning is fixed, waived or
+ignored in writing.
 """
 
 import argparse
@@ -136,7 +256,8 @@ def _report_path(path, root):
     return pathlib.PurePath(os.path.relpath(path, root)).as_posix()
 
 
-CODE_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".sql"}
+JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+CODE_EXTS = set(JS_EXTS) | {".py", ".sql"}
 SKIP_DIRS = {
     "node_modules", ".git", ".venv", "venv", "__pycache__",
     ".tox", ".pytest_cache", "coverage", ".next",
@@ -164,16 +285,21 @@ PUBLIC_KEY_NAMES = {
 
 CHECKS = {
     "VIB-01": ("FAIL", "auth token in localStorage / sessionStorage"),
-    "VIB-02": ("FAIL", "server secret with NEXT_PUBLIC_ / VITE_ prefix"),
+    "VIB-02": ("FAIL", "server secret with a public build prefix (NEXT_PUBLIC_, VITE_ and the like)"),
     "VIB-03": ("FAIL", "SQL built from strings"),
     "VIB-04": ("FAIL", "Math.random / random.* used for a token"),
-    "VIB-05": ("WARN", "JWT accepted with alg none (heuristic)"),
+    "VIB-05": ("WARN", "JWT accepted with alg none or the signature check off (heuristic)"),
     "VIB-06": ("WARN", "CREATE VIEW without security_invoker"),
     "VIB-07": ("FAIL", "source maps shipped in build output"),
     "VIB-08": ("FAIL", ".git folder inside a web-served directory"),
     "VIB-09": ("WARN", "hardcoded secret-looking value"),
     "VIB-10": ("WARN", "server bound to 0.0.0.0"),
     "VIB-12": ("WARN", "hardcoded secret assigned across lines (Python AST)"),
+    "VIB-13": ("FAIL", "CORS open to every origin together with credentials"),
+    "VIB-14": ("WARN", "dangerouslySetInnerHTML fed with a value that is not a constant"),
+    "VIB-15": ("WARN", "debug mode switched on in code"),
+    "VIB-16": ("FAIL", "password hashed with a fast hash (MD5, SHA-1, bare SHA-2)"),
+    "VIB-17": ("FAIL", "session cookie set without HttpOnly or Secure"),
 }
 
 
@@ -216,6 +342,8 @@ def redact_evidence(text):
         text = re.sub(pattern, "[REDACTED]", text)
     text = re.sub(r"(Bearer\s+)[A-Za-z0-9_\-./+=]{8,}", r"\1[REDACTED]", text, flags=re.IGNORECASE)
     text = re.sub(r"(Basic\s+)[A-Za-z0-9+/=]{8,}", r"\1[REDACTED]", text, flags=re.IGNORECASE)
+    # The password of a URL: scheme://user:password@host.
+    text = re.sub(r"(\b[A-Za-z][A-Za-z0-9+.\-]*://[^:/\s'\"@]*:)[^@\s'\"/]{3,}(@)", r"\1[REDACTED]\2", text)
     # Quoted value after a sensitive-named variable:
     #   OPENAI_API_KEY = "sk-..."  /  "api_key": 'ghp_...'  /  NEXT_PUBLIC_X="..."
     text = re.sub(
@@ -294,9 +422,35 @@ def _readable(path):
         return False
 
 
-def _walk(root, traversal_errors):
+# Vendored folders no walk of this script ever enters. A link under one of these names is dropped like the
+# folder itself, so a node_modules that is a link into a package store is not a coverage gap.
+NEVER_ENTERED_DIRS = SKIP_DIRS - OUTPUT_DIRS - {".git"}
+
+
+def _is_virtualenv(path):
+    """True for a Python virtualenv under any name: a real pyvenv.cfg file beside a real bin or Scripts folder.
+
+    python -m venv env and virtualenv write exactly that. Both marks are needed, and neither may be a link, so
+    a folder with only a pyvenv.cfg, or only a bin, is still scanned.
+    """
+    marker = os.path.join(path, "pyvenv.cfg")
+    if os.path.islink(marker) or not os.path.isfile(marker):
+        return False
+    return any(os.path.isdir(os.path.join(path, name)) and not os.path.islink(os.path.join(path, name))
+               for name in ("bin", "Scripts"))
+
+
+def _walk(root, traversal_errors, skipped_venvs=None):
     """os.walk that records the paths it could not traverse — and
     removes them from the walk's own inputs before yielding.
+
+    Two kinds of folder are left out without counting as a gap. A link
+    named like a vendored folder the scan never enters (node_modules,
+    .venv, venv and the rest of NEVER_ENTERED_DIRS) is dropped like
+    the folder itself. A virtualenv under any other name (env/, a
+    folder with pyvenv.cfg beside bin or Scripts) is not source: it is
+    left out with its links, and its path is added to skipped_venvs so
+    the run names it.
 
     traversal_errors is a dict rel-path -> reason, shared across the
     walks of one run so a path is recorded once. Two gaps are recorded:
@@ -326,6 +480,15 @@ def _walk(root, traversal_errors):
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
         flagged_dirs = set()
         flagged_files = set()
+        for entry in list(dirnames):
+            full = os.path.join(dirpath, entry)
+            if os.path.islink(full):
+                if entry in NEVER_ENTERED_DIRS:
+                    dirnames.remove(entry)
+            elif entry not in SKIP_DIRS and _is_virtualenv(full):
+                dirnames.remove(entry)
+                if skipped_venvs is not None:
+                    skipped_venvs.add(_report_path(full, root))
         for entry in list(dirnames) + list(filenames):
             full = os.path.join(dirpath, entry)
             if os.path.islink(full):
@@ -351,14 +514,14 @@ def _walk(root, traversal_errors):
         yield dirpath, dirnames, filenames
 
 
-def walk_source(root, traversal_errors):
+def walk_source(root, traversal_errors, skipped_venvs=None):
     """Yield code files, skipping vendored dirs.
 
     Paths the walk could not traverse are recorded in traversal_errors
     instead of silently skipped — a directory the walk never entered
     is a coverage gap, not an empty directory.
     """
-    for dirpath, dirnames, filenames in _walk(root, traversal_errors):
+    for dirpath, dirnames, filenames in _walk(root, traversal_errors, skipped_venvs):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d not in OUTPUT_DIRS]
         for name in filenames:
             # The audit script contains the flagged strings as its own
@@ -375,6 +538,14 @@ def ignored(line, check_id):
     return f"audit-vibecode: ignore {check_id}" in line
 
 
+_CREDENTIAL_WORDS = frozenset(("token", "jwt", "secret", "password", "passwd"))
+
+
+def _name_words(name):
+    """The lower-cased words of an identifier: AUTH_TOKEN_KEY, authTokenKey and jwtKey split at _ and at case."""
+    return {word.lower() for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", name)}
+
+
 def check_vib01(path, text):
     """Auth token in localStorage / sessionStorage."""
     findings = []
@@ -388,10 +559,17 @@ def check_vib01(path, text):
         r"|\[\s*['\"][^'\"]*(" + TOKEN_WORDS + r")[^'\"]*['\"]\s*\])",
         re.IGNORECASE,
     )
+    # The key is often a constant: localStorage.setItem(TOKEN_KEY, t). Only the words that name a credential
+    # count in a name, so THEME_KEY, SESSION_STATE_KEY and lastAccessedKey pass.
+    named = re.compile(r"(?:localStorage|sessionStorage)\s*\.\s*(?:getItem|setItem)\s*\(\s*([A-Za-z_$][\w$.]*)\s*[,)]")
+
+    def named_key(line):
+        return any(_CREDENTIAL_WORDS & _name_words(m.group(1).rsplit(".", 1)[-1]) for m in named.finditer(line))
+
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-01"):
             continue
-        if pattern.search(line) or prop.search(line):
+        if pattern.search(line) or prop.search(line) or named_key(line):
             findings.append((i, "token kept in browser storage — move it to a server-set HttpOnly cookie (skill: Auth)", redact_evidence(line.strip())))
     return findings
 
@@ -400,7 +578,8 @@ def check_vib02(path, text):
     """Server secret exposed to the frontend build."""
     findings = []
     pattern = re.compile(
-        r"\b(NEXT_PUBLIC|VITE)_([A-Z0-9_]*?(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE))\b"
+        r"\b(NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|NUXT_PUBLIC|GATSBY)_"
+        r"([A-Z0-9_]*?(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE))\b"
     )
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-02"):
@@ -409,7 +588,7 @@ def check_vib02(path, text):
             suffix = m.group(2)
             if suffix in PUBLIC_KEY_NAMES or suffix.endswith("PUBLIC_KEY"):
                 continue
-            findings.append((i, "secret with a NEXT_PUBLIC_ / VITE_ prefix is baked into the frontend build — keep it server-side", redact_evidence(line.strip())))
+            findings.append((i, f"secret with a {m.group(1)}_ prefix is baked into the frontend build — keep it server-side", redact_evidence(line.strip())))
             break
     return findings
 
@@ -462,6 +641,13 @@ def _string_expr(node):
             return None
         return base[0], bool(node.args or node.keywords)
     return None
+
+
+# Calls whose first argument is SQL text: the DB-API cursor methods, SQLAlchemy's text(), Django's raw() and
+# RawSQL(), and pandas read_sql() / read_sql_query().
+_PY_SQL_CARRIERS = frozenset((
+    "execute", "executemany", "executescript", "text", "raw", "RawSQL", "read_sql", "read_sql_query",
+))
 
 
 def _ast_sql_findings(tree, lines):
@@ -538,10 +724,10 @@ def _ast_sql_findings(tree, lines):
             name = func.attr if isinstance(func, ast.Attribute) else (
                 func.id if isinstance(func, ast.Name) else ""
             )
-            if name in ("execute", "executemany") and node.args:
+            if name in _PY_SQL_CARRIERS and node.args:
                 check_expr(
                     node.args[0],
-                    "SQL built from strings passed to execute() — use parameterised queries",
+                    f"SQL built from strings passed to {name}() — use parameterised queries",
                 )
     return findings
 
@@ -617,6 +803,26 @@ def _js_literal_body(text, code, start, end):
     return re.sub("\0+", " __X__ ", body)
 
 
+_QUOTED_SEGMENT_RE = re.compile(r"""(["'])(?:(?!\1)[^\\\n]|\\.)*\1""")
+
+
+def _blank_static_quoted_sql(body):
+    """A template literal's text with each quoted string that holds a whole static query blanked.
+
+    A template that holds program text (a code generator, a test that builds a script) can hold a query in a
+    quoted string of that program: `db.exec("insert into t values (1)")`. No value of the template is put into
+    that query, so it is not SQL built from strings. Only a quoted segment on one line, with no interpolated
+    value inside it, is blanked; a query outside quotes, or with a ${...} between its quotes, is read as before.
+    """
+    def blank(match):
+        segment = match.group(0)
+        if "__X__" in segment or not _SQL_KEYWORD_RE.search(segment):
+            return segment
+        return segment[0] + " " * (len(segment) - 2) + segment[-1]
+
+    return _QUOTED_SEGMENT_RE.sub(blank, body)
+
+
 def _js_sql_literals(text, code):
     """(joined, template_sql) for one joined statement.
 
@@ -637,8 +843,10 @@ def _js_sql_literals(text, code):
         if prev_end is not None:
             parts.append("" if not code[prev_end:start].strip(" \t\r\n+()") else " __X__ ")
         body = _js_literal_body(text, code, start, end)
-        if text[start] == "`" and "__X__" in body and _looks_like_sql(body):
-            template_sql = True
+        if text[start] == "`":
+            body = _blank_static_quoted_sql(body)
+            if "__X__" in body and _looks_like_sql(body):
+                template_sql = True
         parts.append(body)
         prev_end = end
     return "".join(parts), template_sql
@@ -678,7 +886,7 @@ def check_vib03(path, text):
     # statements are joined across lines first, so a query built over
     # several lines is read as one statement with the line it starts
     # on.
-    if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+    if path.endswith(JS_EXTS):
         for stmt in normalize_js_statements(text):
             if "$queryRaw" in stmt.text and "$queryRawUnsafe" not in stmt.text:
                 continue  # the tagged template parameterises; $queryRawUnsafe is unsafe and handled above/below
@@ -731,11 +939,18 @@ def check_vib05(path, text):
         re.compile(r"alg\w*\s*[:=]\s*['\"]none['\"]", re.IGNORECASE),
         re.compile(r"algorithms\s*[:=]\s*\[[^\]]*['\"]none['\"]", re.IGNORECASE),
     ]
+    # PyJWT with the signature check switched off accepts any token, like alg none.
+    unverified = [
+        re.compile(r"verify_signature['\"]?\s*[:=]\s*False\b"),
+        re.compile(r"\bjwt\.decode\s*\([^)]*\bverify\s*=\s*False\b"),
+    ]
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-05"):
             continue
         if any(p.search(line) for p in patterns):
             findings.append((i, "JWT accepted with alg none — confirm this is real verification config, not a test or comment, then pin the expected algorithm server-side", redact_evidence(line.strip())))
+        elif any(p.search(line) for p in unverified):
+            findings.append((i, "JWT decoded with the signature check off — confirm the token is verified elsewhere before it is trusted, or verify it here with a pinned algorithm", redact_evidence(line.strip())))
     return findings
 
 
@@ -763,7 +978,17 @@ def check_vib07(path, text):
                 continue
             if "productionBrowserSourceMaps" in line:
                 findings.append((i, "productionBrowserSourceMaps is on — do not ship source maps to production", redact_evidence(line.strip())))
+    if _VITE_CONFIG_RE.fullmatch(os.path.basename(path)):
+        for i, line in enumerate(source_lines(text), 1):
+            if ignored(line, "VIB-07"):
+                continue
+            if _VITE_SOURCEMAP_RE.search(line):
+                findings.append((i, "build.sourcemap is on in the Vite config — do not ship source maps to production", redact_evidence(line.strip())))
     return findings
+
+
+_VITE_CONFIG_RE = re.compile(r"vite\.config\.(?:js|ts|mjs|cjs|mts|cts)")
+_VITE_SOURCEMAP_RE = re.compile(r"\bsourcemap\s*:\s*(?:true\b|['\"]inline['\"])")
 
 
 _SECRET_VALUE_RE = re.compile(
@@ -773,6 +998,93 @@ _SECRET_VALUE_RE = re.compile(
 _SECRET_PLACEHOLDERS = ("your-", "xxx", "change-me", "example", "placeholder", "***", "todo")
 _SECRET_ENV_MARKERS = ("process.env", "os.environ", "os.getenv", "getenv(", "environ[")
 
+# The shapes the pattern above does not read (each returns the span of the value, so the value can be masked).
+# A name with a quoted value: the name may be quoted itself ('PASSWORD': '...'), may end in a key word
+# (AWS_SECRET_ACCESS_KEY, SECRET_KEY), or be nodemailer's pass; the value may hold punctuation. A value that
+# starts with $ is an interpolation, not a literal.
+_SECRET_NAMED_RE = re.compile(
+    r"(?:api[_-]?key|secret(?:[_-]?access)?[_-]?key|secret|password|passwd|pwd|private[_-]?key|access[_-]?key"
+    r"|passphrase|\bpass)['\"]?\s*[:=]\s*(['\"])(?!\$)([A-Za-z0-9_\-./+=!@#%^&*?~$]{8,})\1",
+    re.IGNORECASE,
+)
+# A name that ends in token, with a long value that holds a letter and a digit.
+_SECRET_TOKEN_NAME_RE = re.compile(r"token['\"]?\s*[:=]\s*(['\"])([A-Za-z0-9_\-./+=]{16,})\1", re.IGNORECASE)
+# Credentials that carry their own format, wherever they stand on the line.
+_SECRET_FORMAT_RES = (
+    re.compile(r"\b[sr]k_live_[A-Za-z0-9]{16,}"),                      # Stripe live secret / restricted key
+    re.compile(r"\bsk-(?:(?:proj|ant|or|svcacct)-[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{20,})"),  # OpenAI-style keys
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}"),                       # GitHub tokens
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{20,}"),                    # Slack tokens
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),                      # AWS access key id
+    re.compile(r"\bBearer\s+([A-Za-z0-9_\-.=]{20,})"),                 # a literal bearer token
+)
+_SECRET_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.(eyJ[A-Za-z0-9_\-]{10,})\.[A-Za-z0-9_\-]{10,}")
+# A connection string that holds a password: scheme://user:password@host.
+_SECRET_URL_RE = re.compile(
+    r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql|sqlserver|clickhouse)(?:\+\w+)?://"
+    r"([^:/\s'\"@]*):([^@\s'\"/]{3,})@([^\s'\"/:?]+)",
+    re.IGNORECASE,
+)
+_URL_PLACEHOLDER_PASSWORDS = frozenset((
+    "password", "pass", "passwd", "pwd", "secret", "changeme", "postgres", "root", "admin", "user", "username",
+    "test", "dev", "guest", "mysql", "redis", "mongo", "example",
+))
+_LOCAL_HOSTS = frozenset(("localhost", "127.0.0.1", "[::1]", "0.0.0.0", "host", "hostname"))
+
+
+def _is_public_jwt(payload):
+    """True when a JWT's payload names the anon role: a Supabase anon key is public by design."""
+    import base64
+    import binascii
+    try:
+        data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (ValueError, binascii.Error):
+        return False
+    return isinstance(data, dict) and data.get("role") == "anon"
+
+
+def _secret_spans(line):
+    """Spans of the hardcoded secret values on a line that _SECRET_VALUE_RE does not read (the shapes above)."""
+    spans = []
+    low = line.lower()
+    env_read = any(p in low for p in _SECRET_ENV_MARKERS)
+
+    def placeholder(value):
+        return any(p in value.lower() for p in _SECRET_PLACEHOLDERS)
+
+    if not env_read:
+        for m in _SECRET_NAMED_RE.finditer(line):
+            if not placeholder(m.group(2)):
+                spans.append(m.span(2))
+        for m in _SECRET_TOKEN_NAME_RE.finditer(line):
+            value = m.group(2)
+            if not placeholder(value) and re.search(r"\d", value) and re.search(r"[A-Za-z]", value) and (
+                    not value.startswith(("/", ".", "http"))):
+                spans.append(m.span(2))
+    for pattern in _SECRET_FORMAT_RES:
+        for m in pattern.finditer(line):
+            group = pattern.groups
+            if not placeholder(m.group(group)) and re.search(r"\d", m.group(group)):
+                spans.append(m.span(group))
+    for m in _SECRET_JWT_RE.finditer(line):
+        if not _is_public_jwt(m.group(1)):
+            spans.append(m.span())
+    for m in _SECRET_URL_RE.finditer(line):
+        user, password, host = m.group(1), m.group(2), m.group(3).lower()
+        if (password.lower() in _URL_PLACEHOLDER_PASSWORDS or password == user or placeholder(password)
+                or password[:1] in "${<%[" or host in _LOCAL_HOSTS or host.startswith(("$", "{", "<", "%"))):
+            continue
+        spans.append(m.span(2))
+    return spans
+
+
+def _mask_spans(line, spans):
+    """The line with each span replaced by [REDACTED]."""
+    for start, end in sorted(set(spans), reverse=True):
+        line = line[:start] + "[REDACTED]" + line[end:]
+    return line
+
 
 def check_vib09(path, text):
     """Hardcoded secret-looking value in source."""
@@ -781,6 +1093,9 @@ def check_vib09(path, text):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
+    # A .env file is where a secret belongs, so only the first pattern reads it (a quoted value after a secret
+    # name), as before; the wider shapes are for source files.
+    env_file = is_env_file(os.path.basename(path))
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-09"):
             continue
@@ -791,6 +1106,10 @@ def check_vib09(path, text):
             if any(p in low for p in _SECRET_PLACEHOLDERS):
                 continue
             findings.append((i, "hardcoded secret-looking value — move it to a server-side environment variable", redact_evidence(line.strip())))
+        elif not env_file:
+            spans = _secret_spans(line)
+            if spans:
+                findings.append((i, "hardcoded secret-looking value — move it to a server-side environment variable", redact_evidence(_mask_spans(line, spans).strip())))
     return findings
 
 
@@ -812,14 +1131,31 @@ def check_vib10(path, text):
     key_value = re.compile(
         r"([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*['\"]?0\.0\.0\.0['\"]?"
     )
-    cli_host = re.compile(r"--host[= ]0\.0\.0\.0\b")
+    # --host or --bind, then 0.0.0.0 after "=", a space, or as the next
+    # quoted item of an argument list: ["--bind", "0.0.0.0"].
+    cli_host = re.compile(r"--(?:host|bind)(?:[= ]|['\"]\s*,\s*['\"])0\.0\.0\.0\b")
+    # A (host, port) pair: ("0.0.0.0", 8000) or ("0.0.0.0", PORT). The
+    # second item must be a number or a name, so a pair of two texts
+    # is not read as an address. The parenthesis must open a pair of
+    # its own: one that follows a name, as in table.get("0.0.0.0", x),
+    # opens a call's arguments and is not read here.
+    address_pair = re.compile(
+        r"(?<![\w.\])])\(\s*['\"]0\.0\.0\.0['\"]\s*,\s*(?:\d+|[A-Za-z_][A-Za-z0-9_.]*)\s*\)"
+    )
+    assigned_name = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(?::[^=]*)?=(?!=)")
+    # A key set through the environment: os.environ["OLLAMA_HOST"] = "0.0.0.0",
+    # os.environ.setdefault("HOST", "0.0.0.0"), process.env["BIND_ADDRESS"] = "0.0.0.0".
+    env_key = re.compile(
+        r"\benv(?:iron)?\s*(?:\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]\s*=(?!=)"
+        r"|\.\s*setdefault\s*\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*,)\s*['\"]0\.0\.0\.0['\"]"
+    )
     call_bind = re.compile(r"\b(bind|listen|serve)\s*\([^)]*['\"]0\.0\.0\.0['\"]")
     for i, line in enumerate(source_lines(text), 1):
         if ignored(line, "VIB-10"):
             continue
         hit = False
-        for m in key_value.finditer(line):
-            key = m.group(1).lower()
+        for m in list(key_value.finditer(line)) + list(env_key.finditer(line)):
+            key = (m.group(1) or m.group(2)).lower()
             if "allow" in key:
                 continue
             if "host" in key or "bind" in key or "listen" in key:
@@ -827,6 +1163,10 @@ def check_vib10(path, text):
                 break
         if not hit and (cli_host.search(line) or call_bind.search(line)):
             hit = True
+        if not hit and address_pair.search(line):
+            target = assigned_name.match(line)
+            if not (target and "allow" in target.group(1).lower()):
+                hit = True
         if hit:
             findings.append((i, "server bound to 0.0.0.0 — confirm it sits behind an authenticated reverse proxy, or bind 127.0.0.1", redact_evidence(line.strip())))
     return findings
@@ -980,7 +1320,7 @@ def _js_secret_findings(path, text):
         has_template = any(lit.startswith("`") for lit in literals)
         if not multi_line and not has_template:
             continue  # a single-line plain string belongs to VIB-09
-        if _SECRET_VALUE_RE.search(lines[stmt.start_line - 1]):
+        if _SECRET_VALUE_RE.search(lines[stmt.start_line - 1]) or _secret_spans(lines[stmt.start_line - 1]):
             continue  # VIB-09 already fires on the first line
         if any(ignored(lines[n - 1], "VIB-12") for n in range(stmt.first_line, stmt.end_line + 1)):
             continue
@@ -1013,7 +1353,7 @@ def check_vib12(path, text):
         return findings
     if os.path.basename(path) == ".env.example":
         return findings
-    if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+    if path.endswith(JS_EXTS):
         return _js_secret_findings(path, text)
     if not path.endswith(".py"):
         return findings
@@ -1038,7 +1378,7 @@ def check_vib12(path, text):
         low = secret.lower()
         if any(p in low for p in _SECRET_PLACEHOLDERS):
             return
-        if _SECRET_VALUE_RE.search(lines[line_no - 1]):
+        if _SECRET_VALUE_RE.search(lines[line_no - 1]) or _secret_spans(lines[line_no - 1]):
             return
         if ignored(lines[line_no - 1], "VIB-12"):
             return
@@ -1067,6 +1407,632 @@ def check_vib12(path, text):
     return findings
 
 
+# ---------------------------------------------------------------------------
+# VIB-13 to VIB-17: five faults a real FastAPI + React job planted and no
+# check looked for. Each rule reads only the plain, literal shape of the
+# fault; anything it cannot tell from the text (a setting, a variable, a
+# helper) passes, and the reference file lists what is not read.
+# ---------------------------------------------------------------------------
+
+# A file or folder named for development or tests: settings/dev.py,
+# settings_dev.py, local_settings.py, config/development.py.
+_DEV_PATH_WORDS = frozenset(("dev", "development", "local", "test", "tests", "testing"))
+_DEV_CLASS_RE = re.compile(r"dev|local|test", re.IGNORECASE)
+
+
+def _is_dev_only_file(rel):
+    for part in rel.lower().split("/"):
+        stem = part.rsplit(".", 1)[0] if "." in part else part
+        if _DEV_PATH_WORDS & set(re.split(r"[._\-]", stem)):
+            return True
+    return False
+
+
+def _new_check_skips(path):
+    """The new checks leave test files alone, as VIB-09, VIB-10 and VIB-12 do."""
+    return is_test_file(path) or os.path.basename(path) == ".env.example"
+
+
+def _py_tree(path, text):
+    if not path.endswith(".py"):
+        return None
+    try:
+        return ast.parse(text)
+    except SyntaxError:
+        return None
+
+
+def _py_parents(tree):
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    return parents
+
+
+def _py_dotted(node):
+    """Dotted name of a call target: app.add_middleware -> "app.add_middleware"."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _py_is(node, value):
+    """True when node is the literal True or False given."""
+    return isinstance(node, ast.Constant) and node.value is value
+
+
+def _py_in_dev_class(node, parents):
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, ast.ClassDef) and _DEV_CLASS_RE.search(node.name):
+            return True
+    return False
+
+
+class _Flagger:
+    """Collects findings for one file; an ignore comment on any line of the flagged statement waives it."""
+
+    def __init__(self, text, check_id):
+        self.lines = source_lines(text)
+        self.check_id = check_id
+        self.findings = []
+
+    def flag(self, first, message, last=None):
+        last = min(last or first, len(self.lines))
+        if any(ignored(self.lines[n - 1], self.check_id) for n in range(first, last + 1)):
+            return
+        if not any(f[0] == first for f in self.findings):
+            self.findings.append((first, message, redact_evidence(self.lines[first - 1].strip())))
+
+    def flag_node(self, node, message):
+        self.flag(node.lineno, message, getattr(node, "end_lineno", None))
+
+
+def _line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def _js_paren_end(code, open_at):
+    """Index of the bracket that closes the one at open_at in stripped code, or -1."""
+    depth = 0
+    for i in range(open_at, len(code)):
+        if code[i] in "([{":
+            depth += 1
+        elif code[i] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _js_split_args(code, start, end):
+    """(start, end) spans of the top-level arguments between two brackets of stripped code."""
+    spans = []
+    depth = 0
+    arg_start = start
+    for i in range(start, end):
+        ch = code[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            spans.append((arg_start, i))
+            arg_start = i + 1
+    if code[arg_start:end].strip() or spans:
+        spans.append((arg_start, end))
+    return [(s, e) for s, e in spans if e > s]
+
+
+_CORS_MESSAGE = ("CORS lets every origin send the user's cookies (any origin together with credentials) "
+                 "; list the allowed origins by name, or switch credentials off")
+_ANY_ORIGIN_REGEXES = frozenset((".*", "^.*$", ".+", "^.+$", "https?://.*", "^https?://.*$", "https://.*", "^https://.*$"))
+_ACAO_STAR_RE = re.compile(r"Access-Control-Allow-Origin['\"`]\s*\]?\s*[,:=]\s*['\"`]\*['\"`]", re.IGNORECASE)
+_ACAC_TRUE_RE = re.compile(r"Access-Control-Allow-Credentials['\"`]\s*\]?\s*[,:=]\s*['\"`]?true", re.IGNORECASE)
+_JS_CORS_CRED_RE = re.compile(r"\bcredentials\s*:\s*true\b")
+_JS_CORS_ANY_RE = re.compile(r"\borigin\s*:\s*(?:true\b|['\"`]\*['\"`]|\[\s*['\"`]\*['\"`]\s*\])")
+
+
+def _py_has_star(node):
+    if isinstance(node, ast.Constant):
+        return node.value == "*"
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return any(isinstance(e, ast.Constant) and e.value == "*" for e in node.elts)
+    return False
+
+
+def check_vib13(path, text):
+    """CORS open to every origin together with credentials.
+
+    Read: a Python call with allow_origins holding "*" (or allow_origin_regex
+    that matches everything) and allow_credentials=True, the form FastAPI and
+    Starlette take; Flask-CORS with origins "*" and supports_credentials=True;
+    django-cors-headers with CORS_ALLOW_ALL_ORIGINS and CORS_ALLOW_CREDENTIALS
+    both True in one file; a JavaScript options object with credentials: true
+    and origin: true, "*" or ["*"]; and the two headers written by hand in one
+    file. Not read: origins from a setting or a function, an origin echoed
+    back from the request, a proxy or gateway config.
+    """
+    if _new_check_skips(path):
+        return []
+    out = _Flagger(text, "VIB-13")
+    lines = out.lines
+    tree = _py_tree(path, text)
+    if tree is not None:
+        allow_all = credentials = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                kw = {k.arg: k.value for k in node.keywords if k.arg}
+                regex = kw.get("allow_origin_regex")
+                any_origin = _py_has_star(kw.get("allow_origins")) or (
+                    isinstance(regex, ast.Constant) and regex.value in _ANY_ORIGIN_REGEXES)
+                if any_origin and _py_is(kw.get("allow_credentials"), True):
+                    out.flag_node(node, _CORS_MESSAGE)
+                elif _py_is(kw.get("supports_credentials"), True) and (_py_has_star(kw.get("origins")) or any(
+                        isinstance(d, ast.Dict) and any(
+                            isinstance(k, ast.Constant) and k.value == "origins" and _py_has_star(v)
+                            for k, v in zip(d.keys, d.values))
+                        for d in ast.walk(node))):
+                    out.flag_node(node, _CORS_MESSAGE)
+            elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in ("CORS_ALLOW_ALL_ORIGINS", "CORS_ORIGIN_ALLOW_ALL") and _py_is(node.value, True):
+                    allow_all = node
+                elif name == "CORS_ALLOW_CREDENTIALS" and _py_is(node.value, True):
+                    credentials = node
+        if allow_all is not None and credentials is not None:
+            out.flag_node(allow_all, _CORS_MESSAGE)
+    if path.endswith(JS_EXTS):
+        for stmt in normalize_js_statements(text):
+            code = strip_js_strings(stmt.text)
+            if not _JS_CORS_CRED_RE.search(code):
+                continue
+            spans = js_string_spans(stmt.text)
+            for m in _JS_CORS_ANY_RE.finditer(stmt.text):
+                if not any(s <= m.start() < e for s, e in spans):
+                    out.flag(stmt.first_line + stmt.text.count("\n", 0, m.start()), _CORS_MESSAGE, stmt.end_line)
+                    break
+    if path.endswith(JS_EXTS) or path.endswith(".py"):
+        star = [i for i, line in enumerate(lines, 1) if _ACAO_STAR_RE.search(line)]
+        if star and any(_ACAC_TRUE_RE.search(line) for line in lines):
+            out.flag(star[0], _CORS_MESSAGE)
+    return out.findings
+
+
+_JS_HTML_KEY_RE = re.compile(r"(?<![.\w$])__html\s*:")
+_JS_CONST_RE = re.compile(r"\bconst\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=(?![=>])")
+_JS_SANITISER_RE = re.compile(r"sanitiz|sanitis|purify|xss|escapehtml|escape_html", re.IGNORECASE)
+_JS_CALL_RE = re.compile(r"((?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*)\s*\(")
+
+
+def _js_static_string(text, code, start, end):
+    """True when text[start:end] is only string literals (joined by +) with no ${...} inside."""
+    if code[start:end].strip(" \t\r\n+()"):
+        return False
+    literals = _JS_STRING_RE.findall(text[start:end])
+    return bool(literals) and not any(lit.startswith("`") and "${" in lit for lit in literals)
+
+
+def _js_html_value_is_safe(text, code, start, end, constants):
+    if _js_static_string(text, code, start, end):
+        return True
+    value = code[start:end].strip()
+    while value.startswith("(") and _js_paren_end(value, 0) == len(value) - 1:
+        value = value[1:-1].strip()
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", value):
+        # A constant of this file, or a name written like one (THEME_INIT_SCRIPT).
+        return value in constants or re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", value) is not None
+    m = _JS_CALL_RE.match(value)
+    if not m:
+        return False
+    close = _js_paren_end(value, m.end() - 1)
+    if close < 0:
+        return False
+    callee = re.sub(r"\s+", "", m.group(1))
+    rest = value[close + 1:].strip()
+    if _JS_SANITISER_RE.search(callee):
+        return rest == ""
+    if callee == "JSON.stringify":
+        return re.fullmatch(r"(?:\.\s*replace\s*\([^()]*\)\s*)*", rest) is not None
+    if callee in ("t", "i18n.t", "i18next.t"):
+        # A translation looked up by a fixed key, with no values put into it.
+        return rest == "" and not value[m.end():close].strip()
+    return False
+
+
+def check_vib14(path, text):
+    """React's dangerouslySetInnerHTML fed with a value that is not a constant.
+
+    Every __html: value in a JavaScript or TypeScript file is read. It passes
+    when it is a string with no ${...}, a const of the same file that holds
+    such a string, a name written in capitals with an underscore, the result
+    of a sanitiser call (a name with sanitize, purify, xss or escapeHtml),
+    JSON.stringify(...) (structured data in a script tag) or a translation
+    looked up by a fixed key. Anything else is a warning: read the line and
+    make sure the HTML cannot hold what a user typed.
+    """
+    if _new_check_skips(path) or not path.endswith(JS_EXTS):
+        return []
+    out = _Flagger(text, "VIB-14")
+    code = strip_js_strings(text)
+    if not _JS_HTML_KEY_RE.search(code):
+        return []
+    constants = set()
+    for m in _JS_CONST_RE.finditer(code):
+        end = m.end() + _js_value_end(code[m.end():])
+        if _js_static_string(text, code, m.end(), end):
+            constants.add(m.group(1))
+    for m in _JS_HTML_KEY_RE.finditer(code):
+        end = m.end() + _js_value_end(code[m.end():])
+        if not _js_html_value_is_safe(text, code, m.end(), end, constants):
+            out.flag(_line_of(text, m.start()),
+                     "raw HTML from a value that is not a constant goes into dangerouslySetInnerHTML "
+                     ": sanitise it (DOMPurify) or render it as text; a user's text here is stored XSS",
+                     _line_of(text, end))
+    return out.findings
+
+
+_DEBUG_CALLEES = frozenset(("run", "run_simple", "run_app", "FastAPI", "Starlette", "Quart", "Sanic", "Bottle"))
+_SETTINGS_FILE_RE = re.compile(r"(?:settings|config|conf|configuration)[\w.\-]*\.py")
+_SETTINGS_CLASS_RE = re.compile(r"config|settings", re.IGNORECASE)
+_DEBUG_MESSAGE = ("debug mode is switched on in code; read it from the environment and keep it off in "
+                  "production: a debug server shows stack traces, settings and, in Flask, a console that runs code")
+
+
+def check_vib15(path, text):
+    """Debug mode switched on in code (Python web frameworks).
+
+    Read: debug=True passed to run(), run_simple(), run_app(), FastAPI(),
+    Starlette(), Quart(), Sanic() or Bottle(); DEBUG = True at the top of a
+    settings or config file, or in a class named like one; app.debug = True;
+    config["DEBUG"] = True and config.update(DEBUG=True). Not flagged: a
+    value read from the environment or a setting, a file or class named for
+    development or tests, asyncio.run(debug=True). Interactive API docs
+    (FastAPI's docs_url) are not flagged: FastAPI() serves them by default
+    and a public API serves them on purpose, so the text cannot tell.
+    """
+    if _new_check_skips(path) or _is_dev_only_file(path):
+        return []
+    tree = _py_tree(path, text)
+    if tree is None:
+        return []
+    out = _Flagger(text, "VIB-15")
+    parents = _py_parents(tree)
+    settings_file = _SETTINGS_FILE_RE.fullmatch(os.path.basename(path)) is not None or (
+        {"settings", "config"} & set(path.lower().split("/")[:-1]))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            dotted = _py_dotted(node.func)
+            name = dotted.rsplit(".", 1)[-1]
+            kw = {k.arg: k.value for k in node.keywords if k.arg}
+            if name in _DEBUG_CALLEES and _py_is(kw.get("debug"), True) and not dotted.startswith(("asyncio.", "loop.")):
+                if not _py_in_dev_class(node, parents):
+                    out.flag_node(node, _DEBUG_MESSAGE)
+            elif name in ("update", "from_mapping") and dotted.endswith(("config." + name,)) and _py_is(kw.get("DEBUG"), True):
+                out.flag_node(node, _DEBUG_MESSAGE)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and _py_is(node.value, True):
+            target = node.targets[0]
+            owner = parents.get(node)
+            if isinstance(target, ast.Name) and target.id == "DEBUG":
+                if isinstance(owner, ast.Module) and settings_file:
+                    out.flag_node(node, _DEBUG_MESSAGE)
+                elif isinstance(owner, ast.ClassDef) and _SETTINGS_CLASS_RE.search(owner.name) and not _DEV_CLASS_RE.search(owner.name):
+                    out.flag_node(node, _DEBUG_MESSAGE)
+            elif isinstance(target, ast.Attribute) and target.attr == "debug" and isinstance(target.value, ast.Name) and (
+                    target.value.id in ("app", "application")):
+                out.flag_node(node, _DEBUG_MESSAGE)
+            elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and target.slice.value == "DEBUG" and (
+                    _py_dotted(target.value).endswith("config")):
+                out.flag_node(node, _DEBUG_MESSAGE)
+    return out.findings
+
+
+_FAST_HASHES = frozenset((
+    "md4", "md5", "sha1", "sha224", "sha256", "sha384", "sha512",
+    "sha3_224", "sha3_256", "sha3_384", "sha3_512", "blake2b", "blake2s",
+))
+_PASSWORD_WORDS = frozenset(("password", "passwd", "pwd", "passphrase"))
+# A name that holds a password word and one of these is not the password itself: password_hash, passwordSalt.
+_NOT_THE_PASSWORD_WORDS = frozenset((
+    "hash", "hashed", "hashes", "hasher", "salt", "digest", "reset", "token", "hint", "policy", "field", "label",
+    "length", "min", "max", "strength", "changed", "updated", "expires", "expiry", "age",
+))
+_SLOW_HASH_RE = re.compile(r"bcrypt|argon2|scrypt|pbkdf2|hashpw|checkpw|kdf", re.IGNORECASE)
+_PWNED_RE = re.compile(r"pwned|hibp", re.IGNORECASE)
+_WEAK_DJANGO_HASHERS = ("MD5PasswordHasher", "SHA1PasswordHasher", "CryptPasswordHasher")
+_WEAK_PASSLIB_SCHEMES = frozenset((
+    "plaintext", "md5_crypt", "sha1_crypt", "des_crypt", "bsdi_crypt", "bigcrypt", "crypt16",
+    "hex_md4", "hex_md5", "hex_sha1", "hex_sha256", "hex_sha512", "ldap_md5", "ldap_sha1",
+    "ldap_salted_md5", "ldap_salted_sha1", "ldap_plaintext", "mysql323", "mysql41", "lmhash", "nthash",
+))
+_JS_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_JS_CREATE_HASH_RE = re.compile(r"\bcreateHash\s*\(")
+_JS_HASHER_VAR_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*=\s*(?:[\w$]+\s*\.\s*)*createHash\s*\(")
+_JS_FAST_HASH_CALL_RE = re.compile(
+    r"(?<![\w$.])(?:CryptoJS\s*\.\s*(?:MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3)|md5|sha1|sha256|sha512)\s*\("
+    r"|\bsubtle\s*\.\s*digest\s*\(")
+
+
+def _names_a_password(name):
+    words = _name_words(name)
+    return bool(words & _PASSWORD_WORDS) and not (words & _NOT_THE_PASSWORD_WORDS)
+
+
+def _py_names_a_password(node):
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name) and _names_a_password(child.id):
+            return True
+        if isinstance(child, ast.Attribute) and _names_a_password(child.attr):
+            return True
+        if isinstance(child, ast.Subscript) and isinstance(child.slice, ast.Constant) and isinstance(
+                child.slice.value, str) and _names_a_password(child.slice.value):
+            return True
+        if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) and child.func.attr == "get" and (
+                child.args and isinstance(child.args[0], ast.Constant) and isinstance(child.args[0].value, str)
+                and _names_a_password(child.args[0].value)):
+            return True
+    return False
+
+
+def _fast_hash_message(algo):
+    return (f"password hashed with a fast hash ({algo}); use Argon2id, scrypt or bcrypt: "
+            "a fast hash of a stolen table is guessed at billions of tries a second")
+
+
+def _pwned_nearby(lines, first, last):
+    return _PWNED_RE.search("\n".join(lines[max(0, first - 9):last + 8])) is not None
+
+
+def check_vib16(path, text):
+    """A password hashed with a fast hash (MD5, SHA-1, a bare SHA-2).
+
+    Python: hashlib.md5/sha1/sha256/... or hashlib.new("md5", ...) called on,
+    or updated with, a value whose name holds password, passwd, pwd or
+    passphrase; a weak hasher first in Django's PASSWORD_HASHERS; a weak
+    scheme first in passlib's CryptContext. JavaScript: createHash(...) with
+    .update(password), CryptoJS.MD5(password) and the like, md5(password),
+    subtle.digest(..., password). Not flagged: a hash inside a bcrypt, scrypt,
+    Argon2 or PBKDF2 call (a pre-hash), the Pwned Passwords range lookup (the
+    word pwned or hibp within 8 lines), a name such as password_hash or
+    passwordSalt, and a hash of anything that is not named as a password.
+    """
+    if _new_check_skips(path):
+        return []
+    out = _Flagger(text, "VIB-16")
+    lines = out.lines
+    tree = _py_tree(path, text)
+    if tree is not None:
+        parents = _py_parents(tree)
+
+        def algo_of(call):
+            dotted = _py_dotted(call.func)
+            name = dotted.rsplit(".", 1)[-1]
+            if name in _FAST_HASHES and dotted in (name, "hashlib." + name):
+                return name, 0
+            if dotted in ("hashlib.new", "new") and call.args and isinstance(call.args[0], ast.Constant) and (
+                    str(call.args[0].value).lower().replace("-", "") in _FAST_HASHES):
+                return str(call.args[0].value), 1
+            return None, 0
+
+        def excused(call):
+            node = call
+            while node in parents:
+                node = parents[node]
+                if isinstance(node, ast.Call) and _SLOW_HASH_RE.search(_py_dotted(node.func)):
+                    return True
+            return _pwned_nearby(lines, call.lineno, getattr(call, "end_lineno", call.lineno))
+
+        hashers = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                algo, _ = algo_of(node.value)
+                if algo:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            hashers[target.id] = algo
+        dev_file = _is_dev_only_file(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                algo, data_at = algo_of(node)
+                data = list(node.args[data_at:data_at + 1]) + [k.value for k in node.keywords if k.arg in ("string", "data")]
+                if algo and any(_py_names_a_password(d) for d in data) and not excused(node):
+                    out.flag_node(node, _fast_hash_message(algo))
+                elif isinstance(node.func, ast.Attribute) and node.func.attr == "update" and isinstance(
+                        node.func.value, ast.Name) and node.func.value.id in hashers and any(
+                        _py_names_a_password(a) for a in node.args) and not excused(node):
+                    out.flag_node(node, _fast_hash_message(hashers[node.func.value.id]))
+                elif _py_dotted(node.func).rsplit(".", 1)[-1] == "CryptContext" and not dev_file:
+                    schemes = next((k.value for k in node.keywords if k.arg == "schemes"), None)
+                    if isinstance(schemes, (ast.List, ast.Tuple)) and schemes.elts and isinstance(
+                            schemes.elts[0], ast.Constant) and schemes.elts[0].value in _WEAK_PASSLIB_SCHEMES:
+                        out.flag_node(node, _fast_hash_message(str(schemes.elts[0].value)))
+            elif isinstance(node, ast.Assign) and not dev_file and any(
+                    isinstance(t, ast.Name) and t.id == "PASSWORD_HASHERS" for t in node.targets):
+                if isinstance(node.value, (ast.List, ast.Tuple)) and node.value.elts and isinstance(
+                        node.value.elts[0], ast.Constant) and str(node.value.elts[0].value).endswith(_WEAK_DJANGO_HASHERS):
+                    if not _py_in_dev_class(node, parents):
+                        out.flag_node(node, _fast_hash_message(str(node.value.elts[0].value).rsplit(".", 1)[-1]))
+    if path.endswith(JS_EXTS):
+        code = strip_js_strings(text)
+
+        def arg_names_password(open_at):
+            close = _js_paren_end(code, open_at)
+            return close > 0 and any(_names_a_password(n) for n in _JS_IDENT_RE.findall(code[open_at:close]))
+
+        def js_flag(pos, algo):
+            first = _line_of(text, pos)
+            stmt_end = code.find(";", pos)
+            last = _line_of(text, stmt_end if stmt_end > 0 else pos)
+            if _pwned_nearby(lines, first, last):
+                return
+            if _SLOW_HASH_RE.search(lines[first - 1]):
+                return
+            out.flag(first, _fast_hash_message(algo), last)
+
+        def algo_at(open_at):
+            literal = re.match(r"\(\s*['\"`]([\w\-]+)['\"`]", text[open_at:])
+            return literal.group(1) if literal else "a digest"
+
+        for m in _JS_CREATE_HASH_RE.finditer(code):
+            close = _js_paren_end(code, m.end() - 1)
+            update = re.compile(r"\s*\.\s*update\s*\(").match(code, close + 1) if close > 0 else None
+            if update and arg_names_password(update.end() - 1):
+                js_flag(m.start(), algo_at(m.end() - 1))
+        for m in _JS_HASHER_VAR_RE.finditer(code):
+            for update in re.finditer(r"\b" + re.escape(m.group(1)) + r"\s*\.\s*update\s*\(", code[m.end():]):
+                if arg_names_password(m.end() + update.end() - 1):
+                    js_flag(m.end() + update.start(), algo_at(m.end() - 1))
+        for m in _JS_FAST_HASH_CALL_RE.finditer(code):
+            if arg_names_password(m.end() - 1):
+                name = re.sub(r"\s+", "", code[m.start():m.end() - 1])
+                js_flag(m.start(), algo_at(m.end() - 1) if name.endswith("digest") else name.rsplit(".", 1)[-1].lower())
+    return out.findings
+
+
+_SESSION_COOKIE_RE = re.compile(r"sess|token|jwt|auth(?!or)|login|remember|(?<![a-z])sid(?![a-z])", re.IGNORECASE)
+_NOT_SESSION_COOKIE_RE = re.compile(r"csrf|xsrf", re.IGNORECASE)
+_SET_COOKIE_HEADER_RE = re.compile(
+    r"['\"`]Set-Cookie['\"`]\s*\]?\s*[,:=]\s*f?(['\"`])((?:(?!\1)[^\\\n]|\\.)*)\1", re.IGNORECASE)
+_JS_COOKIE_CALL_RE = re.compile(r"(?:\.\s*cookie|\bcookies\s*(?:\(\s*\))?\s*\.\s*set|\bsetCookie)\s*\(", re.IGNORECASE)
+_JS_DOCUMENT_COOKIE_RE = re.compile(r"\bdocument\s*\.\s*cookie\s*=(?!=)\s*")
+_JS_SESSION_CONFIG_RE = re.compile(r"\b(?:session|cookieSession|expressSession)\s*\(\s*\{")
+_DJANGO_COOKIE_SETTINGS = {"SESSION_COOKIE_SECURE": "Secure", "SESSION_COOKIE_HTTPONLY": "HttpOnly"}
+
+
+def _is_session_cookie(name):
+    return bool(name) and _SESSION_COOKIE_RE.search(name) is not None and not _NOT_SESSION_COOKIE_RE.search(name)
+
+
+def _cookie_message(missing, how=""):
+    return (f"session cookie set without {' and '.join(missing)}{how}; set HttpOnly, Secure and SameSite=Lax "
+            "on the cookie that holds the session (skill: Auth)")
+
+
+def check_vib17(path, text):
+    """A session cookie set without HttpOnly or without Secure.
+
+    A cookie counts as a session cookie by its name (session, sid, token,
+    jwt, auth, login, remember; not csrf or xsrf, which a page must be able
+    to read). Read: Python set_cookie() with httponly or secure missing or
+    False; Django and Flask SESSION_COOKIE_SECURE / SESSION_COOKIE_HTTPONLY
+    set to False; JavaScript res.cookie(), cookies.set() and setCookie() with
+    no options or with an options object that lacks a flag or sets it false;
+    express-session and cookie-session options with httpOnly or secure false;
+    document.cookie = "session=..."; and a Set-Cookie header written as one
+    string. Not flagged: a flag read from a setting or a variable, options
+    passed as a name or spread, a development or test file.
+    """
+    if _new_check_skips(path):
+        return []
+    out = _Flagger(text, "VIB-17")
+    dev_file = _is_dev_only_file(path)
+    tree = _py_tree(path, text)
+    if tree is not None:
+        parents = _py_parents(tree)
+        constants = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        constants[target.id] = node.value.value
+
+        def cookie_name(node):
+            if node is None:
+                return ""
+            if isinstance(node, ast.Name) and node.id in constants:
+                return constants[node.id]
+            return _static_secret_text(node) or _py_dotted(node)
+
+        def missing_flags(kw):
+            return [label for key, label in (("httponly", "HttpOnly"), ("secure", "Secure"))
+                    if key not in kw or _py_is(kw[key], False)]
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                kw = {k.arg: k.value for k in node.keywords}
+                if isinstance(node.func, ast.Attribute) and node.func.attr in ("set_cookie", "set_signed_cookie"):
+                    if None in kw:
+                        continue  # **options: the flags may come from there
+                    name = cookie_name(node.args[0] if node.args else kw.get("key"))
+                    missing = missing_flags(kw)
+                    if missing and _is_session_cookie(name):
+                        out.flag_node(node, _cookie_message(missing))
+                elif not dev_file:
+                    off = [label for key, label in _DJANGO_COOKIE_SETTINGS.items() if _py_is(kw.get(key), False)]
+                    if off:
+                        out.flag_node(node, _cookie_message(off))
+            elif isinstance(node, ast.Assign) and not dev_file and len(node.targets) == 1 and _py_is(node.value, False):
+                target = node.targets[0]
+                key = target.id if isinstance(target, ast.Name) else (
+                    target.slice.value if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) else None)
+                if key in _DJANGO_COOKIE_SETTINGS and not _py_in_dev_class(node, parents):
+                    out.flag_node(node, _cookie_message([_DJANGO_COOKIE_SETTINGS[key]]))
+    if path.endswith(JS_EXTS):
+        code = strip_js_strings(text)
+        spans = sorted(js_string_spans(text))
+
+        def literal_at(start, end):
+            """The text of the one string literal that fills code[start:end], or None."""
+            if code[start:end].strip():
+                return None
+            inside = [(s, e) for s, e in spans if start <= s and e <= end]
+            if len(inside) != 1 or "${" in text[inside[0][0]:inside[0][1]]:
+                return None
+            return text[inside[0][0] + 1:inside[0][1] - 1]
+
+        for m in _JS_COOKIE_CALL_RE.finditer(code):
+            close = _js_paren_end(code, m.end() - 1)
+            if close < 0:
+                continue
+            args = _js_split_args(code, m.end(), close)
+            names = [literal_at(s, e) for s, e in args[:2]]
+            at = next((i for i, n in enumerate(names) if n is not None), None)
+            if at is None or not _is_session_cookie(names[at]):
+                continue
+            rest = args[at + 2:]
+            if len(rest) > 1:
+                continue
+            if not rest:
+                missing = ["HttpOnly", "Secure"]
+            else:
+                options = code[rest[0][0]:rest[0][1]].strip()
+                if not options.startswith("{"):
+                    continue  # options passed as a name: cannot tell
+                spread = "..." in options
+                missing = [label for key, label in (("httpOnly", "HttpOnly"), ("secure", "Secure"))
+                           if re.search(r"\b" + key + r"\s*:\s*false\b", options)
+                           or (not spread and not re.search(r"\b" + key + r"\b", options))]
+            if missing:
+                out.flag(_line_of(text, m.start()), _cookie_message(missing), _line_of(text, close))
+        for m in _JS_DOCUMENT_COOKIE_RE.finditer(code):
+            literal = next((text[s + 1:e - 1] for s, e in spans if s == m.end()), None)
+            head = re.match(r"\s*([\w.\-]+)=", literal or "")
+            if head and _is_session_cookie(head.group(1)):
+                out.flag(_line_of(text, m.start()), _cookie_message(["HttpOnly"], " (a cookie set from script cannot be HttpOnly)"))
+        for m in _JS_SESSION_CONFIG_RE.finditer(code):
+            close = _js_paren_end(code, code.index("(", m.start()))
+            options = code[m.end():close if close > 0 else len(code)]
+            missing = [label for key, label in (("httpOnly", "HttpOnly"), ("secure", "Secure"))
+                       if re.search(r"\b" + key + r"\s*:\s*false\b", options)]
+            if missing:
+                out.flag(_line_of(text, m.start()), _cookie_message(missing), _line_of(text, max(close, m.start())))
+    if path.endswith(JS_EXTS) or path.endswith(".py"):
+        for m in _SET_COOKIE_HEADER_RE.finditer(text):
+            head = re.match(r"\s*([\w.\-]+)=", m.group(2))
+            if not head or not _is_session_cookie(head.group(1)):
+                continue
+            low = m.group(2).lower()
+            missing = [label for label in ("HttpOnly", "Secure") if label.lower() not in low]
+            if missing:
+                out.flag(_line_of(text, m.start()), _cookie_message(missing))
+    return out.findings
+
+
 CODE_CHECKS = {
     "VIB-01": check_vib01,
     "VIB-02": check_vib02,
@@ -1078,6 +2044,11 @@ CODE_CHECKS = {
     "VIB-09": check_vib09,
     "VIB-10": check_vib10,
     "VIB-12": check_vib12,
+    "VIB-13": check_vib13,
+    "VIB-14": check_vib14,
+    "VIB-15": check_vib15,
+    "VIB-16": check_vib16,
+    "VIB-17": check_vib17,
 }
 
 
@@ -1109,7 +2080,7 @@ def artifact_checks(root, traversal_errors):
 # Extensions checked for readability under build output dirs. Built
 # code is not source, so the pattern checks skip it — but a file the
 # scan cannot read is still a coverage gap.
-BUILD_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".css", ".map"}
+BUILD_EXTS = set(JS_EXTS) | {".css", ".map"}
 
 
 def count_unreadable_build_artifacts(root, traversal_errors):
@@ -1258,7 +2229,8 @@ def main(argv=None):
     # count once, not twice.
     unreadable_paths = set()
     traversal_errors = {}
-    for path in walk_source(root, traversal_errors):
+    skipped_venvs = set()
+    for path in walk_source(root, traversal_errors, skipped_venvs):
         text = read_text(path)
         if text is None:
             unreadable_paths.add(_report_path(path, root))
@@ -1337,6 +2309,7 @@ def main(argv=None):
             "scanned_files": scanned,
             "unreadable_files": unreadable,
             "unreadable_paths": sorted(unreadable_paths),
+            "skipped_virtualenvs": sorted(skipped_venvs),
             "failed": failed,
             "warnings": warned,
             "waived": len(waived),
@@ -1372,10 +2345,17 @@ def main(argv=None):
             print(f"WAIVED  {cid}  {loc}  {msg} (waived until {w['expires']}, owner: {w.get('owner', '')})")
 
     print(f"\nScanned {scanned} files ({unreadable} path(s) could not be read).")
+    if skipped_venvs:
+        shown = sorted(skipped_venvs)
+        print(f"Skipped {len(shown)} virtualenv folder(s): " + ", ".join(shown[:5]) + (" ..." if len(shown) > 5 else "")
+              + " (installed packages, not this project's source).")
     summary = f"{failed} failed, {warned} warnings"
     if waived:
         summary += f", {len(waived)} waived"
     print(summary + ".")
+    if warned and not args.strict:
+        print("Warnings do not fail this run (they are findings to read, a hardcoded secret among them); "
+              "run with --strict to fail on them.")
     if unreadable:
         print("INCOMPLETE — some files could not be read; a clean result does not cover them.")
         shown = sorted(unreadable_paths)[:5]

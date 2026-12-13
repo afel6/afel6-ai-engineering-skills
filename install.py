@@ -275,7 +275,61 @@ def choose_target(args: argparse.Namespace, interactive: bool) -> tuple[Path, bo
 
 # ---------------------------------------------------------------- writing
 
+def source_folders(repo: Path, skills: list[str]) -> set[str]:
+    """Top-level repo folders the installer copies from: every skill folder and
+    the first folder of every ${CLAUDE_SKILL_DIR}/<path> a skill's Markdown names."""
+    tops = set(skills)
+    for name in skills:
+        for dirpath, _, filenames in os.walk(repo / name):
+            for filename in filenames:
+                if filename.endswith(".md"):
+                    try:
+                        text = Path(dirpath, filename).read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue  # planning the chosen skills reports an unreadable file
+                    tops.update(ref.rstrip(REF_TRAILING).split("/")[0] for ref, _ in REF_RE.findall(text))
+    return tops
+
+
+def refuse_source_target(target: Path, repo: Path, skills: list[str]) -> None:
+    """Refuse a target that is the repo, or lies in a folder skills are copied from."""
+    resolved = target.resolve()
+    if resolved == repo:
+        raise UsageError("the target folder is this repo; choose another folder")
+    try:
+        top = resolved.relative_to(repo).parts[0]
+    except ValueError:
+        return  # outside the repo
+    for name in sorted(source_folders(repo, skills)):
+        folder = repo / name
+        # samefile, so that Scripts and scripts are one folder where the disk says so.
+        if folder.is_dir() and (repo / top).exists() and os.path.samefile(folder, repo / top):
+            raise UsageError(f"the target folder is inside {name}/ of this repo, which skills are "
+                             "copied from; choose a folder outside the repo")
+
+
+def check_target(target: Path, make_parents: bool) -> None:
+    """Refuse a target that cannot be created, without creating anything.
+
+    A real run and --dry-run both call this, so both give the same message
+    on every system.
+    """
+    if os.path.lexists(target) and not target.is_dir():
+        raise InstallError(f"cannot install into {target}: it is a file, not a folder")
+    if target.is_dir():
+        return
+    above = target.parent
+    missing_parent = not above.is_dir()
+    while not os.path.lexists(above) and above != above.parent:
+        above = above.parent
+    if not above.is_dir():
+        raise InstallError(f"cannot create {target}: a folder on its path is a file")
+    if missing_parent and not make_parents:
+        raise InstallError(f"cannot create {target}: its parent folder does not exist")
+
+
 def ensure_target(target: Path, make_parents: bool) -> None:
+    check_target(target, make_parents)
     try:
         target.mkdir(parents=make_parents, exist_ok=True)
     except FileNotFoundError:
@@ -328,12 +382,26 @@ def write_skill(repo: Path, name: str, plan: tuple[list[str], list[str]], target
     _when_free(shutil.rmtree, staging)
 
 
-def show_plan(plans: dict, target: Path) -> None:
+def show_plan(plans: dict, target: Path, force: bool, interactive: bool) -> int:
+    """Print the plan and return the exit code the real run would end with:
+    1 when a skill is already installed and the run could neither replace it
+    (--force) nor ask (stdin is not a terminal)."""
+    status = EXIT_OK
     for name, (own, bundled) in plans.items():
-        note = " (already installed)" if os.path.lexists(target / name) else ""
+        exists = os.path.lexists(target / name)
+        if exists and not force and not interactive:
+            print(f"Would leave {name} as it is: already installed in {target} "
+                  "(pass --force to replace it)")
+            status = EXIT_FAILED
+            continue
+        note = ""
+        if exists:
+            note = (" (already installed; replaced)" if force
+                    else " (already installed; the run asks first)")
         print(f"Would install {name} -> {target / name}{note}: {len(own)} skill files")
         for rel in bundled:
             print(f"    + {rel}")
+    return status
 
 
 def install_all(repo: Path, plans: dict, target: Path, force: bool, interactive: bool) -> int:
@@ -386,13 +454,12 @@ def run(args: argparse.Namespace) -> int:
         return EXIT_OK
     interactive = stdin_is_terminal()
     target, make_parents = choose_target(args, interactive)
-    if target.resolve() == REPO:
-        raise UsageError("the target folder is this repo; choose another folder")
+    refuse_source_target(target, REPO, skills)
     chosen = choose_skills(args.skills, skills, interactive)
     plans = {name: plan_skill(REPO, name) for name in chosen}
     if args.dry_run:
-        show_plan(plans, target)
-        return EXIT_OK
+        check_target(target, make_parents)
+        return show_plan(plans, target, args.force, interactive)
     ensure_target(target, make_parents)
     return install_all(REPO, plans, target, args.force, interactive)
 

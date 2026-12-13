@@ -7,6 +7,10 @@
   - A surface the product has: pass or waive, never inapplicable.
   - A surface the product lacks: mark it inapplicable with a written reason, never passed or waived.
 - A waived item carries a `waiver` object with `reason`, `risk`, `approver` and `expires` (ISO date). An inapplicable item carries a `reason`.
+- Write real text. A `reason`, `risk` or `approver` that holds only a placeholder fails (LGC-05 for a waiver, LGC-06 for an inapplicable item), and so does such a `product` or `version` (LGC-01). Placeholders, in any letter case and with any punctuation around them: `TBD`, `TBA`, `TBC`, `TODO`, `FIXME`, `n/a`, `none`, `null`, `nil`, `unknown`, `xxx`, `placeholder`, punctuation alone (`-`, `?`, `...`), and a text that starts with `todo:` or `fixme:`. Any other text is read as written: the check does not judge whether a reason is a good one.
+- A waiver must still hold on launch day: an `expires` date that has passed, or that falls before the launch date in `date`, fails LGC-05. An `expires` on the launch date itself passes. The check sets no upper limit on how far ahead a waiver may run; the approver decides that.
+- Write each key once in an object. A key that appears twice in one object fails LGC-01, since JSON keeps only the last one and a reader may see the first.
+- A key in `surfaces` outside the eight names above is reported as a warning (LGC-09) and fails under `--strict`: no item depends on it, so a misspelt surface (`storage_bucket`) would otherwise look recorded.
 
 ## Item ids
 
@@ -50,4 +54,4 @@ So `refused (403)`, `404 Not Found`, `403 Forbidden - no body returned`, `allowe
 - `payment_test_passed` is true when the product takes payments.
 - `refusal_tests_passed` is true when the product has a redirect, upload or storage surface.
 
-Read each finding by its field path, for example `items[2].waiver.expires` or `two_tenant_test.steps[3].passed`.
+Read each finding by its field path, for example `items[2].waiver.expires` or `two_tenant_test.steps[3].passed`. A finding quotes a value only where the value is the problem (an item id, a status, an expiry date, a step's `expected` or `observed` text, a key), cut to 60 characters; it never quotes a `reason`, a `risk` or an `approver`. Exit codes: 0 the gate passes, 1 a check failed (with `--strict`, also a warning), 2 the file could not be read, is not valid JSON or is nested too deeply to read.

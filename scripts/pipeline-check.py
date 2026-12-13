@@ -68,8 +68,27 @@ Rules, in the skill's words:
   run warns, because the superseded rows may have been quarantined
   on an earlier run instead of this one.
 
+- A check may pass with failing rows only inside its own recorded
+  threshold: a threshold of 1 or more is a count of rows, one between
+  0 and 1 is a rate of rows_checked. A pass with failures above the
+  threshold, with a threshold of 0, or with none, is a contradiction.
+- The fields that identify the run (pipeline, run_id, code_version,
+  source_snapshot) must name something, and the window must be two
+  ISO dates or timestamps with the start not after the end.
+- The headline (PIP-07) states the run's status. A manifest that
+  honestly records a failed run is consistent, so it exits 0; the
+  headline and a "Run status: failed" line say that the run failed,
+  and --json carries it as summary.status. Exit code 0 is a verdict
+  on the manifest, not permission to use a failed run's data.
+- A finding names the manifest file that was read, whatever it is
+  called. A whole number of any size is read as a number: one too
+  large for a float gets a verdict, not a crash.
+
 Exit code 0 means no failing check; 1 means at least one check
-failed. With --strict, warnings also fail. Standard library only.
+failed, which includes a manifest that cannot be read (PIP-01). 2
+means the path does not exist or a folder does not hold exactly one
+manifest. 3 means the script itself crashed. With --strict, warnings
+also fail. Standard library only.
 
 What this script does NOT do: it does not read the source or the
 loaded data, so it cannot tell whether the rows are the right rows,
@@ -87,6 +106,8 @@ import json
 import math
 import os
 import sys
+from datetime import datetime, timezone
+from fractions import Fraction
 
 CHECKS = {
     "PIP-01": ("FAIL", "manifest unreadable or incomplete"),
@@ -118,17 +139,89 @@ SUPERSESSION_FIELDS = (
 )
 
 
+# The fields that say which run this was. Each must name something:
+# text that is not blank or a placeholder, or a plain number.
+IDENTITY_FIELDS = ("pipeline", "run_id", "code_version", "source_snapshot")
+_PLACEHOLDERS = {"tbd", "todo", "n/a", "na", "none", "null", "unknown", "?", "-"}
+
+
+def _is_finite(value):
+    """True for a finite number. A whole number is always finite:
+    math.isfinite() would turn it into a float first, and a whole
+    number too large for a float (JSON allows any size) raises there."""
+    return isinstance(value, int) or math.isfinite(value)
+
+
+def _names_something(value):
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return _is_finite(value)
+    return isinstance(value, str) and value.strip().lower() not in _PLACEHOLDERS | {""}
+
+
+def _parse_time(value):
+    """An ISO 8601 date or timestamp as an aware datetime, or None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+def _is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def threshold_limit(check):
+    """The number of failures a check's own threshold allows, or None.
+
+    A threshold of 1 or more is a count of failing rows. A threshold
+    between 0 and 1 is a rate of rows_checked. A threshold of 0, a
+    missing threshold, or one that is not a number allows no failures.
+    """
+    threshold = check.get("threshold")
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) \
+            or not _is_finite(threshold) or threshold <= 0:
+        return None
+    if threshold >= 1:
+        return Fraction(threshold)
+    rows = check.get("rows_checked")
+    if not _is_count(rows) or rows <= 0:
+        return None
+    return Fraction(threshold) * rows
+
+
+def unique_keys(pairs):
+    """object_pairs_hook for json: refuse the same key twice in one object.
+
+    A JSON reader keeps the last of two equal keys without a word, so a
+    file could state a failing value first and a passing value second
+    and be judged on the second alone.
+    """
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in one JSON object: the file states it twice, keep one")
+        obj[key] = value
+    return obj
+
+
 def load_manifest(path):
     """Read a manifest file. Returns (manifest, problems)."""
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
-            manifest = json.load(f)
+            manifest = json.load(f, object_pairs_hook=unique_keys)
     except OSError as exc:
         return None, [f"cannot read file: {exc}"]
     except UnicodeDecodeError as exc:
         return None, [f"not UTF-8 text (save the manifest as UTF-8): {exc}"]
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:  # json.JSONDecodeError, or a duplicate key
         return None, [f"not valid JSON: {exc}"]
+    except RecursionError:
+        return None, ["not valid JSON: nested too deeply to read"]
     if not isinstance(manifest, dict):
         return None, ["manifest is not a JSON object"]
     return manifest, []
@@ -143,6 +236,20 @@ def validate_manifest(manifest):
     for field in REQUIRED_FIELDS:
         if field not in manifest:
             problems.append(f"manifest has no '{field}' field")
+    for field in IDENTITY_FIELDS:
+        if field in manifest and not _names_something(manifest[field]):
+            problems.append(f"'{field}' names nothing: {manifest[field]!r} (a run that cannot be "
+                            "identified cannot be reproduced)")
+    window = {}
+    for field in ("window_start", "window_end"):
+        if field in manifest:
+            window[field] = _parse_time(manifest[field])
+            if window[field] is None:
+                problems.append(f"'{field}' is not an ISO date or timestamp: {manifest[field]!r}")
+    if window.get("window_start") and window.get("window_end") \
+            and window["window_end"] < window["window_start"]:
+        problems.append(f"window_end is before window_start ({manifest['window_end']!r} < "
+                        f"{manifest['window_start']!r})")
     for field in INT_FIELDS:
         if field in manifest and (isinstance(manifest[field], bool) or not isinstance(manifest[field], int)):
             problems.append(f"'{field}' is not an integer")
@@ -150,7 +257,7 @@ def validate_manifest(manifest):
             problems.append(f"'{field}' is negative")
     if "row_count_tolerance" in manifest:
         tol = manifest["row_count_tolerance"]
-        if not isinstance(tol, (int, float)) or isinstance(tol, bool) or not math.isfinite(tol):
+        if not isinstance(tol, (int, float)) or isinstance(tol, bool) or not _is_finite(tol):
             problems.append("'row_count_tolerance' is not a finite number")
         elif tol < 0 or tol > 1:
             problems.append("'row_count_tolerance' is outside 0 to 1")
@@ -159,10 +266,23 @@ def validate_manifest(manifest):
     if "checks" in manifest and not isinstance(manifest["checks"], list):
         problems.append("'checks' is not a list")
     if isinstance(manifest.get("checks"), list):
+        seen_names = set()
         for i, check in enumerate(manifest["checks"]):
             if not isinstance(check, dict):
                 problems.append(f"check {i} is not an object")
                 continue
+            if "name" in check:
+                name = check["name"]
+                if not isinstance(name, str) or not name.strip():
+                    problems.append(f"check {i} has an empty or non-text name: {name!r}")
+                elif name.strip() in seen_names:
+                    problems.append(f"check name {name.strip()!r} is listed more than once")
+                else:
+                    seen_names.add(name.strip())
+            if _is_count(check.get("rows_checked")) and _is_count(check.get("failures")) \
+                    and check["failures"] > check["rows_checked"] >= 0:
+                problems.append(f"check {i} 'failures' ({check['failures']}) is above its "
+                                f"'rows_checked' ({check['rows_checked']})")
             for field in ("name", "status"):
                 if field not in check:
                     problems.append(f"check {i} has no '{field}' field")
@@ -185,9 +305,17 @@ def validate_manifest(manifest):
                 for field in SUPERSESSION_FIELDS:
                     if field not in entry:
                         problems.append(f"supersession {i} has no '{field}' field")
-                    elif not isinstance(entry[field], str) or not entry[field]:
+                    elif not isinstance(entry[field], str) or not entry[field].strip():
                         problems.append(f"supersession {i} '{field}' is not a non-empty string")
     return problems
+
+
+def _as_float(value):
+    """A float for printing; a number too large for one prints as inf."""
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf
 
 
 def evaluate(manifest):
@@ -203,7 +331,8 @@ def evaluate(manifest):
         checks = []
     n_checks = len(checks)
     n_rows = manifest.get("rows_read", 0) if isinstance(manifest.get("rows_read"), int) else 0
-    summary = {"n_rows_read": n_rows, "n_checks": n_checks}
+    status = manifest.get("status") if manifest.get("status") in ("success", "failed") else None
+    summary = {"n_rows_read": n_rows, "n_checks": n_checks, "status": status}
 
     # PIP-02: the empty-evaluation lesson. A run with no rows or no
     # checks scored cannot satisfy any quality bar. It fires only when
@@ -219,6 +348,19 @@ def evaluate(manifest):
             "evidence": f"rows_read {n_rows}, checks {n_checks}",
             "remediation": "Score at least one row and run at least one quality check, then re-run.",
         })
+
+    for c in checks:
+        if isinstance(c, dict) and c.get("status") == "pass" and _is_count(c.get("rows_checked")) \
+                and c["rows_checked"] == 0:
+            findings.append({
+                "id": "PIP-02",
+                "severity": "FAIL",
+                "file": "manifest.json",
+                "line": 0,
+                "message": f"quality check {c.get('name')!r} passed on 0 rows checked, so it tested nothing",
+                "evidence": "check status pass, rows_checked 0",
+                "remediation": "Run the check over the rows this run wrote, or record it as not run instead of pass.",
+            })
 
     # PIP-03: rows in against rows out, within the declared tolerance.
     # The tolerance must be present: it is a pre-registered threshold,
@@ -236,12 +378,36 @@ def evaluate(manifest):
     elif (all(isinstance(manifest.get(f), int) and not isinstance(manifest.get(f), bool) for f in INT_FIELDS)
           and isinstance(manifest["row_count_tolerance"], (int, float))
           and not isinstance(manifest["row_count_tolerance"], bool)
-          and math.isfinite(manifest["row_count_tolerance"])):
+          and _is_finite(manifest["row_count_tolerance"])):
         read = manifest["rows_read"]
         written = manifest["rows_written"]
         expected = read - manifest["rows_deduped"] - manifest["rows_quarantined"]
-        allowed = manifest["row_count_tolerance"] * read if read else 0
-        if abs(written - expected) > allowed:
+        # Exact arithmetic: a float product overflows on very large
+        # counts and rounds on ordinary ones.
+        allowed_exact = Fraction(manifest["row_count_tolerance"]) * read if read else Fraction(0)
+        allowed = _as_float(allowed_exact)
+        if manifest["row_count_tolerance"] >= 1 and read:
+            findings.append({
+                "id": "PIP-03",
+                "severity": "FAIL",
+                "file": "manifest.json",
+                "line": 0,
+                "message": f"row_count_tolerance {manifest['row_count_tolerance']} lets any row count pass, "
+                           "so rows in against rows out is not checked",
+                "evidence": f"allowed drift {allowed:.1f} rows on {read} rows read",
+                "remediation": "Declare the tolerance as the small share of rows that may drift, for example 0.001, before the run.",
+            })
+        if expected < 0:
+            findings.append({
+                "id": "PIP-03",
+                "severity": "FAIL",
+                "file": "manifest.json",
+                "line": 0,
+                "message": f"more rows deduped and quarantined ({manifest['rows_deduped']} + {manifest['rows_quarantined']}) than rows read ({read})",
+                "evidence": f"read {read}, deduped {manifest['rows_deduped']}, quarantined {manifest['rows_quarantined']}",
+                "remediation": "Fix the counters: a run cannot remove more rows than it read.",
+            })
+        elif abs(written - expected) > allowed_exact:
             findings.append({
                 "id": "PIP-03",
                 "severity": "FAIL",
@@ -267,18 +433,23 @@ def evaluate(manifest):
                 "evidence": f"check status fail, failures {c.get('failures')}",
                 "remediation": "Mark the run failed, or fix the data and re-run: a run cannot be both failed and successful.",
             })
+    # A check may pass with failing rows only inside its own recorded
+    # threshold (the skill: store the threshold beside the check).
     lying = [c for c in checks
              if isinstance(c, dict) and c.get("status") == "pass"
-             and isinstance(c.get("failures"), int) and c["failures"] > 0]
+             and _is_count(c.get("failures")) and c["failures"] > 0
+             and (threshold_limit(c) is None or c["failures"] > threshold_limit(c))]
     for c in lying:
+        limit = threshold_limit(c)
+        over = "" if limit is None else f", above its threshold {c.get('threshold')!r}"
         findings.append({
             "id": "PIP-04",
             "severity": "FAIL",
             "file": "manifest.json",
             "line": 0,
-            "message": f"quality check {c.get('name')!r} reports {c['failures']} failures but status pass",
-            "evidence": f"check status pass, failures {c['failures']}",
-            "remediation": "Fix the check to report fail when it finds failures, or fix the data and re-run.",
+            "message": f"quality check {c.get('name')!r} reports {c['failures']} failures but status pass{over}",
+            "evidence": f"check status pass, failures {c['failures']}, threshold {c.get('threshold')!r}",
+            "remediation": "Fix the check to report fail when it finds failures above its recorded threshold, or fix the data and re-run.",
         })
 
     # PIP-05: warnings are reported, and fail the run only with --strict.
@@ -316,6 +487,17 @@ def evaluate(manifest):
             "remediation": "Record the schema version as an integer in the manifest.",
         })
 
+    elif manifest["schema_version"] < 0:
+        findings.append({
+            "id": "PIP-06",
+            "severity": "FAIL",
+            "file": "manifest.json",
+            "line": 0,
+            "message": f"schema_version is {manifest['schema_version']}, a negative number",
+            "evidence": "",
+            "remediation": "Record the schema version the run actually used.",
+        })
+
     # PIP-08: a recorded supersession must be internally consistent.
     # The shape (all five fields present as non-empty strings) is
     # PIP-01's job, so here only entries that passed that shape are
@@ -327,7 +509,7 @@ def evaluate(manifest):
         well_formed = [
             e for e in entries
             if isinstance(e, dict)
-            and all(isinstance(e.get(f), str) and e[f] for f in SUPERSESSION_FIELDS)
+            and all(isinstance(e.get(f), str) and e[f].strip() for f in SUPERSESSION_FIELDS)
         ]
         for e in well_formed:
             if e["superseded_filing_id"] == e["superseding_filing_id"]:
@@ -354,6 +536,28 @@ def evaluate(manifest):
                     "remediation": "Record each superseded filing once: a filing has exactly one restatement per run.",
                 })
             seen_superseded[key] = e
+        # A cycle: following superseded -> superseding comes back to
+        # the start, so no filing is the latest one.
+        successor = {e["superseded_filing_id"]: e["superseding_filing_id"] for e in well_formed
+                     if e["superseded_filing_id"] != e["superseding_filing_id"]}
+        in_cycle = set()
+        for start in successor:
+            seen, node = [], start
+            while node in successor and node not in seen and node not in in_cycle:
+                seen.append(node)
+                node = successor[node]
+            if node in seen:
+                in_cycle.update(seen[seen.index(node):])
+        if in_cycle:
+            findings.append({
+                "id": "PIP-08",
+                "severity": "FAIL",
+                "file": "manifest.json",
+                "line": 0,
+                "message": f"supersession cycle: {', '.join(repr(x) for x in sorted(in_cycle)[:6])} supersede each other, so none is the latest",
+                "evidence": f"{len(in_cycle)} filings in the cycle",
+                "remediation": "Decide which filing is the latest and record the others as superseded by it.",
+            })
         seen_period = {}
         for e in well_formed:
             key = (e["cik"], e["form_type_base"], e["fiscal_period_end"])
@@ -388,15 +592,24 @@ def evaluate(manifest):
             })
 
     # PIP-07: the headline summary, so the JSON output carries the counts.
+    # It states the run's own status: a manifest that honestly records a
+    # failed run is consistent, so nothing above fails, and without the
+    # status the PASS line would read as a pass of the run itself.
+    status_note = f", status {status}" if status else ""
+    if status == "failed":
+        status_note += ": the manifest records a failed run, so this PASS is for the record, not the data"
+        remediation = "Do not use this run's data. Fix the cause the manifest records and run again."
+    else:
+        remediation = "No action. Compare against the previous run's manifest before claiming an improvement."
     if n_rows or n_checks:
         findings.append({
             "id": "PIP-07",
             "severity": "PASS",
             "file": "manifest.json",
             "line": 0,
-            "message": f"run scored {n_rows} rows and {n_checks} quality checks",
+            "message": f"run scored {n_rows} rows and {n_checks} quality checks{status_note}",
             "evidence": f"rows_read {n_rows}, rows_written {manifest.get('rows_written')}, checks {n_checks}",
-            "remediation": "No action. Compare against the previous run's manifest before claiming an improvement.",
+            "remediation": remediation,
         })
 
     return findings, summary
@@ -596,6 +809,9 @@ def print_text(findings, summary, scanned, unreadable):
         print(
             f"\nRun scored {summary['n_rows_read']} rows and {summary['n_checks']} quality checks."
         )
+        if summary.get("status") == "failed":
+            print("Run status: failed. The manifest is a consistent record of a failed run;")
+            print("exit code 0 here does not mean the run's data may be used.")
     failed = sum(1 for f in findings if f["severity"] == "FAIL")
     warned = sum(1 for f in findings if f["severity"] == "WARN")
     print(f"\nScanned {scanned} files ({unreadable} could not be read).")
@@ -661,7 +877,7 @@ def main(argv=None):
     scanned = 1
     unreadable = 1 if read_problems and manifest is None else 0
 
-    summary = {"n_rows_read": 0, "n_checks": 0}
+    summary = {"n_rows_read": 0, "n_checks": 0, "status": None}
     if manifest is not None:
         problems = validate_manifest(manifest)
         for msg in problems:
@@ -679,6 +895,8 @@ def main(argv=None):
         # (PIP-03) or the missing schema version (PIP-06), and PIP-01
         # alone would not say which quality rule was broken.
         more, summary = evaluate(manifest)
+        for finding in more:
+            finding["file"] = os.path.basename(manifest_path)
         findings += more
 
     failed = sum(1 for f in findings if f["severity"] == "FAIL")

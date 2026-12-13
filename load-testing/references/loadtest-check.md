@@ -1,10 +1,16 @@
 # What loadtest-check.py checks
 
-- It fails the run when zero requests were recorded, which is the empty-evaluation lesson: a verdict with no evidence is not a pass. It prints the request count beside every verdict, so the reader can see how many requests the verdict rests on.
-- It fails the run when p99 is absent and only a mean is reported, because a mean hides the tail.
-- It fails the run when the declared thresholds are missing from the result file. This is a presence check only: the script cannot tell when the thresholds were written, so confirming that the thresholds file was committed before the run stays a manual check.
-- It fails the run when the error rate exceeds the declared maximum, and when p99 exceeds the declared maximum.
-- It warns when p99.9 is absent, because the tail beyond p99 is then unmeasured, and when the duration is missing, because the run length is then unknown.
+Each finding line starts with its severity and a check id, LOAD-01 to LOAD-08; the id is given in brackets after each rule below. `--self-test` prints three lines: LOAD-S1 the skill's worked error rate recomputes, LOAD-S2 its illustrative run passes, and LOAD-S3 a p99 above the maximum fails LOAD-05.
+
+- It fails the run when zero requests were recorded (LOAD-01; a result file that cannot be read is also LOAD-01), which is the empty-evaluation lesson: a verdict with no evidence is not a pass. It prints the request count beside every verdict, so the reader can see how many requests the verdict rests on.
+- It fails the run when p99 is absent and only a mean is reported (LOAD-02), because a mean hides the tail.
+- It fails the run when the declared thresholds are missing from the result file (LOAD-03). This is a presence check only: the script cannot tell when the thresholds were written, so confirming that the thresholds file was committed before the run stays a manual check.
+- It fails the run when the error rate exceeds the declared maximum (LOAD-04), and when p99 exceeds the declared maximum (LOAD-05).
+- It fails the run on figures that cannot be true (the request count under LOAD-01, latencies under LOAD-02, errors under LOAD-04, the duration under LOAD-07), because a result file that contradicts itself is not evidence: a request count that is not a whole number; a negative or fractional error count, or more errors than requests; an error rate outside 0 to 1; an error count and an error rate that disagree by more than 0.0005 and by more than 5 percent of the larger; a negative latency, a p99 of 0, or percentiles out of order (p50 above p99, or p99 above p99.9); a duration of zero or less.
+- It fails the run on a result file that writes the same key twice in one object, such as a second `thresholds` object after the first: a JSON reader would keep only the last, so the file is refused as unreadable.
+- It fails the run on a threshold that can never fire (LOAD-03): a `p99_ms_max` that is not above 0, or a `max_error_rate` outside 0 to below 1. A `max_error_rate` of 5, written for 5 percent, is the common case; write 0.05.
+- It warns when p99.9 is absent (LOAD-06), because the tail beyond p99 is then unmeasured, and when the duration is missing (LOAD-07), because the run length is then unknown.
+- It prints one headline line, LOAD-08, with p99, the error rate and the request count. The line is labelled PASS when no check failed on the file and INFO when one did, so the figures of a failed run are never printed beside the word PASS.
 - What it does not do: it does not judge whether the load was realistic, whether the environment was production-like, whether the thresholds were the right ones, or whether the system would survive real traffic, a deploy, or a dependency outage. A passing run means only that the implemented checks passed. The skill's limits section still applies in full.
 
 ## The result-file format

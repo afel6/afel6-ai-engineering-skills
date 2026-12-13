@@ -1236,6 +1236,12 @@ material without naming its author.
   from the npm registry record. Nothing from the package is copied into
   this repo. Cited in: `mcp-code-mode`. Status: **licence verified**;
   the Windows sandbox was not run (see the round 4 follow-up report).
+- **bubblewrap and socat** — the two system packages that
+  `mcp-code-mode` tells a Linux reader to install beside
+  sandbox-runtime. Licences: not read for this entry; read each from
+  your distribution's package record before you rely on it. Nothing
+  from either package is copied into this repo. Cited in:
+  `mcp-code-mode`. Status: **licence not read**.
 - **playwright** — the browser automation package that
   `real-world-testing` tells the reader to install with npm for its
   scripted contrast and de-slop check. Licence: Apache-2.0, read on

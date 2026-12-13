@@ -44,9 +44,17 @@ Exit code 0 means no failing check; 1 means at least one check failed
 (an ungrounded citation, a numeric claim without a citation, or a metric
 below a threshold you set with --min-recall5 / --min-mrr). With --strict,
 warnings also fail. Exit code 2 means the input could not be used: no
-such file, not UTF-8 text, or a file with no record in it (empty,
-blank lines only, or []), so nothing was checked; the run prints one
-line saying so. Standard library only.
+such file, not UTF-8 text, a file with no record in it (empty,
+blank lines only, or []), so nothing was checked, or a threshold
+that is not a number between 0 and 1; the run prints one line saying
+so. A leading UTF-8 byte-order mark is accepted. Standard library only.
+
+Doc ids are strings or whole numbers; 41 and "41" name one document.
+RAG-01 covers both citation levels: the row's cited list and each
+claim's own cited list must name retrieved docs. Numbers are compared
+as numbers: a decimal comma equals a decimal point (5,2 is 5.2) and
+5.20 equals 5.2, while a comma before exactly three digits stays a
+thousands separator.
 
 A minimum score is a release gate, and a gate needs evidence: it needs
 at least one scored question. A run with zero scored questions and a
@@ -68,7 +76,8 @@ passage supports the claim — shared words are not entailment. The
 optional NLI hook (--nli-model) scores each claim against its cited
 passage with a natural-language-inference model; when the model is
 absent the hook is skipped cleanly and the run says so, instead of
-pretending entailment was checked. A model whose config id2label
+pretending entailment was checked; under --strict that skip fails the
+run (exit 1), because the check that was asked for did not run. A model whose config id2label
 names no ENTAILMENT label is refused with exit code 2: the script
 never guesses which unnamed label means entailment. Pass --judge-report with a
 judge-eval.py calibration report and the hook trusts its verdicts
@@ -120,6 +129,23 @@ CLAIM_STOPWORDS = {
     "did", "of", "in", "on", "at", "to", "for", "by", "with", "and",
     "or", "as", "it", "its", "this", "that", "be", "been", "has",
     "have", "had", "from", "than", "then",
+    # Prepositions of time and place. "The warehouse closed after the
+    # flood" is not about "after", and a passage about a dose "after
+    # meals" does not mention it.
+    "after", "before", "during", "between", "into", "about",
+    # The same kinds of word in Arabic: prepositions (fi, min, ala,
+    # ila, an, maa, baada, qabla, bayna, inda, hatta), pronouns and
+    # demonstratives (huwa, hiya, hadha, hadhihi, dhalika, tilka),
+    # relatives and question words (alladhi, allati, ma, madha, hal),
+    # conjunctions (wa, aw, thumma, anna, inna) and kana / kanat.
+    "\u0641\u064a", "\u0645\u0646", "\u0639\u0644\u0649", "\u0625\u0644\u0649",
+    "\u0627\u0644\u0649", "\u0639\u0646", "\u0645\u0639", "\u0628\u0639\u062f",
+    "\u0642\u0628\u0644", "\u0628\u064a\u0646", "\u0639\u0646\u062f", "\u062d\u062a\u0649",
+    "\u0647\u0648", "\u0647\u064a", "\u0647\u0630\u0627", "\u0647\u0630\u0647",
+    "\u0630\u0644\u0643", "\u062a\u0644\u0643", "\u0627\u0644\u0630\u064a",
+    "\u0627\u0644\u062a\u064a", "\u0645\u0627", "\u0645\u0627\u0630\u0627", "\u0647\u0644",
+    "\u0648", "\u0623\u0648", "\u0627\u0648", "\u062b\u0645", "\u0623\u0646", "\u0627\u0646",
+    "\u0625\u0646", "\u0643\u0627\u0646", "\u0643\u0627\u0646\u062a",
 }
 
 CHECKS = {
@@ -243,22 +269,39 @@ def read_jsonl(path):
     rows = []
     problems = []
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        # utf-8-sig: a leading byte-order mark is not part of row 1.
+        with open(path, "r", encoding="utf-8-sig") as f:
             lines = f.readlines()
     except OSError as exc:
         return [], [(0, f"cannot read file: {exc}")]
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
+        repeated = []
+
+        def _pairs(pairs, _repeated=repeated):
+            seen = {}
+            for key, value in pairs:
+                if key in seen:
+                    _repeated.append(key)
+                seen[key] = value
+            return seen
+
         try:
-            obj = json.loads(line)
-        except json.JSONDecodeError as exc:
+            obj = json.loads(line, object_pairs_hook=_pairs)
+        except (json.JSONDecodeError, RecursionError) as exc:
             problems.append((i, f"not valid JSON: {exc}"))
             continue
         if obj == []:
             continue  # an empty JSON array holds no record
         if not isinstance(obj, dict):
             problems.append((i, "row is not a JSON object"))
+            continue
+        if repeated:
+            # JSON parsers keep the last value, so a row that cites a
+            # doc that was never retrieved and then states "cited"
+            # again would be read as the second list only.
+            problems.append((i, f"row gives the key {repeated[0]!r} more than once; one row is one answer"))
             continue
         rows.append((i, obj))
     return rows, problems
@@ -273,10 +316,45 @@ def validate_row(obj):
     for field in ("retrieved", "relevant", "cited"):
         if field in obj and not isinstance(obj[field], list):
             problems.append(f"'{field}' is not a list")
+        elif field in obj and not all(_is_doc_id(d) for d in obj[field]):
+            problems.append(f"'{field}' must hold doc ids (strings or whole numbers), not objects, lists or null")
     for field in ("query", "answer"):
         if field in obj and not isinstance(obj[field], str):
             problems.append(f"'{field}' is not a string")
+    claims = obj.get("claims")
+    if isinstance(claims, list):
+        for claim in claims:
+            if (isinstance(claim, dict) and isinstance(claim.get("cited"), list)
+                    and not all(_is_doc_id(d) for d in claim["cited"])):
+                problems.append("a claim's 'cited' must hold doc ids (strings or whole numbers), not objects, lists or null")
+                break
     return problems
+
+
+def _is_doc_id(value):
+    return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _doc_ids(values):
+    """Doc ids as strings, so 41 and "41" name one document. The keys
+    of a JSON object are always strings, so the passage for doc 41
+    can only sit under "41"."""
+    return [str(v) for v in values]
+
+
+def with_string_doc_ids(obj):
+    """A copy of a validated row whose doc ids are all strings."""
+    row = dict(obj)
+    for field in ("retrieved", "relevant", "cited"):
+        row[field] = _doc_ids(obj[field])
+    claims = obj.get("claims")
+    if isinstance(claims, list):
+        row["claims"] = [
+            dict(c, cited=_doc_ids(c["cited"]))
+            if isinstance(c, dict) and isinstance(c.get("cited"), list) else c
+            for c in claims
+        ]
+    return row
 
 
 def recall_at_k(retrieved, relevant, k):
@@ -304,17 +382,30 @@ def precision_at_k(retrieved, relevant, k):
 
 
 _GROUPING_COMMA_RE = re.compile(r",(?=\d{3}(?!\d))")
+# What is left after the grouping commas are gone: one comma followed
+# by one, two or more than three digits is a decimal comma (5,2).
+_DECIMAL_COMMA_RE = re.compile(r"^(\d+),(\d{1,2}|\d{4,})$")
 
 
 def normalize_number(token):
     """One spelling per number, so "2020," equals "2020", "20%" equals
     "20", "1,000" equals "1000" and Arabic-Indic digits equal ASCII
-    digits. Whole tokens only: "20" never equals "2020"."""
+    digits. A decimal comma equals a decimal point ("5,2" is "5.2")
+    and trailing decimal zeros do not make a new number ("5.20" is
+    "5.2", "5.0" is "5"). A comma before exactly three digits stays a
+    grouping comma, so "1,520" is 1520 and never 1.52. Whole tokens
+    only: "20" never equals "2020"."""
     ascii_digits = "".join(
         str(unicodedata.digit(ch)) if ch.isdigit() and not ch.isascii() else ch
         for ch in token)
     ascii_digits = ascii_digits.rstrip("%").rstrip(",")
-    return _GROUPING_COMMA_RE.sub("", ascii_digits)
+    number = _GROUPING_COMMA_RE.sub("", ascii_digits)
+    decimal_comma = _DECIMAL_COMMA_RE.match(number)
+    if decimal_comma:
+        number = decimal_comma.group(1) + "." + decimal_comma.group(2)
+    if "." in number:
+        number = number.rstrip("0").rstrip(".")
+    return number
 
 
 def numbers_missing_from(claim_text, passage_text):
@@ -618,7 +709,7 @@ def evaluate(rows, nli=None, min_coverage=0.2, min_entailment=0.5,
                 })
             skipped += 1
             continue
-        usable.append((line_no, obj))
+        usable.append((line_no, with_string_doc_ids(obj)))
 
     if not usable:
         return findings, {
@@ -662,6 +753,25 @@ def evaluate(rows, nli=None, min_coverage=0.2, min_entailment=0.5,
                     "evidence": f"query: {query[:100]}",
                     "remediation": "Cite only retrieved snippets, and refuse to answer from memory when the snippets do not contain it.",
                 })
+        # RAG-01 again, one level down: a claim may carry its own
+        # cited list, and RAG-08 checks the claim against the passages
+        # of those docs. A doc that was never retrieved must not be
+        # able to support a claim just because its text was supplied.
+        claim_docs = []
+        for claim in obj.get("claims") if isinstance(obj.get("claims"), list) else []:
+            if isinstance(claim, dict) and isinstance(claim.get("cited"), list):
+                claim_docs.extend(claim["cited"])
+        for doc in dict.fromkeys(claim_docs):
+            if doc not in retrieved_set and doc not in cited:
+                findings.append({
+                    "id": "RAG-01",
+                    "severity": "FAIL",
+                    "file": "eval.jsonl",
+                    "line": line_no,
+                    "message": f"claim cites doc {doc!r}, which was never retrieved for this query",
+                    "evidence": f"query: {query[:100]}",
+                    "remediation": "A claim may cite only snippets retrieved for its query. Remove the claim, or fix retrieval so the doc is retrieved.",
+                })
         # RAG-02: a numeric claim with no citation at all.
         claims = numeric_claims(answer, query)
         if claims and not cited:
@@ -674,6 +784,27 @@ def evaluate(rows, nli=None, min_coverage=0.2, min_entailment=0.5,
                 "evidence": f"answer: {answer[:160]}",
                 "remediation": "Quote numbers exactly as they appear in a retrieved snippet, with a citation to that snippet.",
             })
+        else:
+            # RAG-02 for one claim: a claim object that holds a number
+            # and states "cited": [] cites nothing, whatever the row
+            # cites. A claim with no "cited" key still takes the row's
+            # citations (see normalize_claim).
+            row_claims = obj.get("claims")
+            for claim in row_claims if isinstance(row_claims, list) else []:
+                if not (isinstance(claim, dict) and isinstance(claim.get("text"), str)
+                        and isinstance(claim.get("cited"), list) and not claim["cited"]):
+                    continue
+                numbers = numeric_claims(claim["text"], query)
+                if numbers:
+                    findings.append({
+                        "id": "RAG-02",
+                        "severity": "FAIL",
+                        "file": "eval.jsonl",
+                        "line": line_no,
+                        "message": f"numeric claim without any citation: the claim states an empty cited list: {numbers[:3]}",
+                        "evidence": f"claim: {claim['text'][:160]}",
+                        "remediation": "Cite the retrieved snippet the number comes from in the claim's cited list, or leave the cited key out so the claim takes the row's citations.",
+                    })
 
     scored = [r for r in per_row if r["recall5"] is not None]
     n_scored = len(scored)
@@ -944,6 +1075,19 @@ def print_text(findings, summary, worst_rows, scanned, unreadable):
     print("proof the system is grounded or correct.")
 
 
+def _rate(text):
+    """argparse type for a threshold that is a rate. NaN compares
+    false with everything, so "--min-recall5 nan" would be a gate that
+    can never fail; 85 for 0.85 would be one that can never pass."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number between 0 and 1")
+    if not (0.0 <= value <= 1.0):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number between 0 and 1 (write 0.85, not 85)")
+    return value
+
+
 def main(argv=None):
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
@@ -955,13 +1099,13 @@ def main(argv=None):
         description="Evaluate retrieval metrics and citation mechanics for a RAG run."
     )
     parser.add_argument("path", nargs="?", default=".", help="JSONL evaluation file, or a directory containing one .jsonl file (default: current directory)")
-    parser.add_argument("--min-recall5", type=float, default=None, help="fail if Recall@5 is below this threshold")
-    parser.add_argument("--min-mrr", type=float, default=None, help="fail if MRR is below this threshold")
+    parser.add_argument("--min-recall5", type=_rate, default=None, help="fail if Recall@5 is below this threshold")
+    parser.add_argument("--min-mrr", type=_rate, default=None, help="fail if MRR is below this threshold")
     parser.add_argument("--nli-model", default=None, help="optional NLI model for the RAG-08 claim-support check (e.g. an MNLI model name); when the model cannot be loaded the hook is skipped cleanly and the lexical proxy runs alone; a model whose config id2label names no ENTAILMENT label is refused (exit 2)")
     parser.add_argument("--judge-report", default=None, help="judge-eval.py calibration report (JSON) for the NLI hook: NLI verdicts stand as FAIL/PASS only when the report says the judge is calibrated; without it, or when the report says otherwise, NLI failures are warnings and only the lexical proxy fails the run")
-    parser.add_argument("--min-claim-coverage", type=float, default=0.2, help="pre-registered floor for the RAG-08 lexical claim-coverage proxy (default 0.2)")
-    parser.add_argument("--min-entailment", type=float, default=0.5, help="pre-registered floor for the RAG-08 NLI entailment score (default 0.5)")
-    parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
+    parser.add_argument("--min-claim-coverage", type=_rate, default=0.2, help="pre-registered floor for the RAG-08 lexical claim-coverage proxy (default 0.2)")
+    parser.add_argument("--min-entailment", type=_rate, default=0.5, help="pre-registered floor for the RAG-08 NLI entailment score (default 0.5)")
+    parser.add_argument("--strict", action="store_true", help="warnings also fail the run, and so does an NLI hook that was asked for with --nli-model and skipped")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")
     parser.add_argument("--self-test", action="store_true", help="check the skill's worked example figures (an example from one project)")
     args = parser.parse_args(argv)
@@ -1016,6 +1160,9 @@ def main(argv=None):
     report_calibrated = (
         load_judge_calibration(args.judge_report) if args.judge_report else False)
     nli = None
+    # True when --nli-model was given and the hook could not run: the
+    # check that was asked for did not happen, so --strict fails the run.
+    nli_asked_and_skipped = False
     if args.nli_model:
         try:
             nli = load_nli(args.nli_model)
@@ -1023,6 +1170,7 @@ def main(argv=None):
             print(f"rag-eval: {exc}", file=sys.stderr)
             return 2
         except RuntimeError as exc:
+            nli_asked_and_skipped = True
             findings.append({
                 "id": "RAG-08",
                 "severity": "SKIP",
@@ -1030,7 +1178,7 @@ def main(argv=None):
                 "line": 0,
                 "message": f"NLI hook skipped: {exc}",
                 "evidence": "",
-                "remediation": "Install the model dependencies and pass --nli-model again, or accept the lexical proxy only — and say which one the run used.",
+                "remediation": "Install the model dependencies and pass --nli-model again, or accept the lexical proxy only — and say which one the run used. Under --strict this skip fails the run.",
             })
 
     # The judge calibration report: NLI verdicts are trusted only
@@ -1058,9 +1206,13 @@ def main(argv=None):
             "severity": "WARN",
             "file": os.path.basename(eval_path),
             "line": 0,
-            "message": "judge report ignored: no NLI hook runs without --nli-model, so the report gates nothing and the lexical proxy runs uncalibrated",
+            "message": ("judge report ignored: the NLI hook was skipped, so the report gates nothing and the lexical proxy runs uncalibrated"
+                        if nli_asked_and_skipped else
+                        "judge report ignored: no NLI hook runs without --nli-model, so the report gates nothing and the lexical proxy runs uncalibrated"),
             "evidence": "",
-            "remediation": "Pass --nli-model together with --judge-report to check claim support semantically; until then the lexical proxy is the only verdict and it is uncalibrated. Under --strict this warning fails the run.",
+            "remediation": ("Make the NLI model loadable (see the skipped line) and run again; until then the lexical proxy is the only verdict and it is uncalibrated. Under --strict this warning fails the run."
+                            if nli_asked_and_skipped else
+                            "Pass --nli-model together with --judge-report to check claim support semantically; until then the lexical proxy is the only verdict and it is uncalibrated. Under --strict this warning fails the run."),
         })
 
     more, summary, worst_rows = evaluate(
@@ -1097,10 +1249,10 @@ def main(argv=None):
             "worst_rows": worst_rows,
             "findings": findings,
         }, indent=2))
-        return 1 if failed or (args.strict and warned) else 0
+        return 1 if failed or (args.strict and (warned or nli_asked_and_skipped)) else 0
 
     print_text(findings, summary, worst_rows, scanned, unreadable)
-    return 1 if failed or (args.strict and warned) else 0
+    return 1 if failed or (args.strict and (warned or nli_asked_and_skipped)) else 0
 
 
 if __name__ == "__main__":

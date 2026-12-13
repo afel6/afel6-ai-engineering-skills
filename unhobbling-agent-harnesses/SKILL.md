@@ -12,8 +12,8 @@ Source: "Unhobbling agent harnesses", Lance Martin, claude.dev blog (Playbooks),
 ## Read the three benchmark caveats first
 
 1. Every cost figure comes from a toy support-desk benchmark Anthropic built: 44 tickets for the per-ticket cost runs, and 18 twelve-ticket shifts for the token-budget countdown runs.
-2. Each anti-pattern was measured against its own baseline (1.59¢, 1.81¢ or 1.63¢ per ticket), so the penalties of +23%, +89%, +55% and +11% are not additive.
-3. The audit's ~23% cost reduction averages eight anti-patterns (five prompt, three harness) that Anthropic planted one at a time itself. The article: "We planted these patterns ourselves, so treat this as illustrative."
+2. Each anti-pattern was measured against its own baseline (1.59¢, 1.81¢ or 1.63¢ per ticket), so the penalties of +23%, +89%, +55% and +11% (provider self-eval) are not additive.
+3. The audit's ~23% cost reduction (provider self-eval) averages eight anti-patterns (five prompt, three harness) that Anthropic planted one at a time itself. The article: "We planted these patterns ourselves, so treat this as illustrative."
 
 Grouping these as three caveats is this skill's framing; each fact is the article's. None of the figures is a promise for your harness. Measure your own.
 
@@ -33,7 +33,7 @@ Family 2, "Telling Claude how to solve problems":
 
 Family 3, "Hiding or distorting resource signals":
 
-7. Undersized token budgets. A fixed budget too small for the task, so the agent stops before the work is done. Instead, size budgets to the task and the model. Article: a 6,000-token budget with a countdown for a 12-ticket shift resolved 41% of the last five tickets of each shift (37 of 90), against 100% (90 of 90) with the same countdown from 40,000 tokens.
+7. Undersized token budgets. A fixed budget too small for the task, so the agent stops before the work is done. Instead, size budgets to the task and the model. Article (provider self-eval): a 6,000-token budget with a countdown for a 12-ticket shift resolved 41% of the last five tickets of each shift (37 of 90), against 100% (90 of 90) with the same countdown from 40,000 tokens.
 8. No sense of time. A time limit the agent cannot see elapsing. Instead, show the real time and token limits it should plan around, and say whether to finish quickly or use the resources available.
 9. Boosters. Emphatic words (IMPORTANT, MUST, CRITICAL) used to push effort; the article: "Boosters are now a secondary, uncalibrated effort signal." Instead, set the effort parameter, and try higher effort before adding instructions. Article (provider self-eval): "be extra careful on every ticket" added a refund-history check and raised cost about 11% (1.59¢ to 1.77¢).
 
@@ -61,7 +61,7 @@ The Verification heading adds one more: send specific verification failures back
 1. Freeze an evaluation set and record the baseline on it: success, cost per task, tokens, and the runs that stopped before the work was done.
 2. Run the audits and list the findings. Pick one.
 3. Make that one change and re-run the same set. The article measured each anti-pattern against its own baseline; one change at a time is what lets you say which cut helped.
-4. Keep the cut only if success matches or beats the baseline on the paired comparison and cost falls. Otherwise revert it.
+4. Keep the cut only if success matches or beats the baseline on the paired comparison and cost falls. Otherwise revert it. A raised budget (step 5) is the one change that may cost more: keep it when success rises and the runs that stopped early are gone.
 5. For budgets, read the traces for work stopped short; raise the working budget and keep the hard limit behind it.
 6. Do it again when the model changes: the goldilocks zone moves with each model.
 
@@ -70,7 +70,7 @@ Run the paired comparison with evals-and-testing (the same cases before and afte
 ## Checks before you ship
 
 - Audit check: seed a test repository with a per-step reviewer loop, a scripted scratch-pad prompt and redundant verification instructions; run both audits and confirm each flags the planted items in its own layer.
-- Paired A/B: on the same tasks, completion matches or beats the baseline, the early stops are gone, and spend is lower.
+- Paired A/B: on the same tasks, completion matches or beats the baseline, the early stops are gone, and spend is lower for every cut; a raised budget may spend more, and its higher spend is written beside the completion it bought.
 - Guardrails held: boundary-enforcing tools (such as sandbox network limits), required approvals for irreversible actions, hard limits and the retry limit are all still there; the system prompt and tool list are not changed mid-session, which keeps the prompt-cache prefix stable (token-economics-and-caching).
 
 ## Where this skill stops

@@ -426,7 +426,7 @@ class TerseWindowsConsole(unittest.TestCase):
                                  flags=("-P", "-s"))
         self.assertNotIn("UnicodeEncodeError", err)
         self.assertEqual(rc, 0, err)
-        self.assertIn("مجلد/record.json (TAC-01..TAC-06 passed)", out)
+        self.assertIn("مجلد/record.json (TAC-01..TAC-09: no failing check", out)
 
     def test_failing_record_in_arabic_folder(self):
         rc, out, err = run_terse(with_turn(0, "Hello! I have completed the task."),

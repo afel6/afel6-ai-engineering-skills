@@ -66,11 +66,13 @@ can run them. Each skill keeps its `skill.yaml` for Muse, with the same
 - The settings.json hook in agent-harness-safety names the guard by its
   absolute installed path, because settings.json cannot expand
   `${CLAUDE_SKILL_DIR}`. Re-register it in your agent's own hook format.
-- The skills themselves stay as written. Six skill folders name Claude
-  Code (agent-harness-audit, agent-harness-safety, evals-and-testing,
-  harness-prompt, mcp-code-mode, vibecode-security) and two reference
-  `CLAUDE.md` (agent-harness-audit, harness-prompt). Read those mentions
-  through this guide instead of rewriting the skills.
+- The skills themselves stay as written. Eight skill folders name Claude
+  Code (agent-frameworks, agent-harness-audit, agent-harness-safety,
+  evals-and-testing, harness-prompt, mcp-code-mode,
+  unhobbling-agent-harnesses, vibecode-security) and three reference
+  `CLAUDE.md` (agent-harness-audit, harness-prompt,
+  unhobbling-agent-harnesses). Read those mentions through this guide
+  instead of rewriting the skills.
 - Many descriptions end with "Not for ..." and name a skill from another
   Claude Code plugin or skill set for the near-miss case, for example
   `ecc:security-review`, `engineering:incident-response`, `claude-api`,

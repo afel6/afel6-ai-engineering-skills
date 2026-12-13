@@ -92,7 +92,7 @@ This skill does not repeat the other skills. For the security gate before launch
 - The record must contain a version, a rollback plan naming the mechanism and the target revision, pre-registered canary thresholds with the time they were registered and the time the deploy started, a migration-safety attestation, and a flag inventory. (Full detail in `references/worked-checks.md`.)
 - The script checks the record, not the system. (Full detail in `references/worked-checks.md`.)
 - Worked check: run `python "${CLAUDE_SKILL_DIR}/scripts/deploy-check.py" <release record> --strict` and confirm it exits 0. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). Then read the output and confirm the number of checks beside the verdict matches the record: a pass on a record with no canary section is not a pass, it is a missing section, and the script says so.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- Exit code 0 means no failing check. 1 means a check failed, which includes a record that cannot be read. 2 means the path does not exist, a folder does not hold exactly one `.json` file, or the waivers file cannot be read. Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
 - To waive a reviewed finding, pass `--waivers <file>`. Use `${CLAUDE_SKILL_DIR}/scripts/waivers.example.json` as the starter template: each waiver needs a reason, an owner and an expiry date, and no waiver covers a record that could not be read.
 
 ## Worked checks and failure modes

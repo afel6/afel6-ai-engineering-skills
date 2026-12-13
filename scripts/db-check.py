@@ -45,12 +45,15 @@ A passing scan means only that the implemented checks passed. It is not
 proof a migration is safe.
 
 Checks (IDs match the skill's sections):
-    DB-01  FAIL  DROP COLUMN / DROP TABLE (destructive drop)
+    DB-01  FAIL  DROP COLUMN / DROP TABLE / DROP SCHEMA / DROP DATABASE /
+                  TRUNCATE (destructive); not a DROP TABLE of a table
+                  the same file created without IF NOT EXISTS
     DB-02  WARN  CREATE INDEX without CONCURRENTLY (locks out writes)
     DB-03  FAIL  ALTER COLUMN TYPE change (rewrites the table under
                   an ACCESS EXCLUSIVE lock)
     DB-04  FAIL  ADD COLUMN NOT NULL without a DEFAULT (existing rows
-                  cannot satisfy it)
+                  cannot satisfy it); judged per added column, with or
+                  without the word COLUMN
     DB-05  WARN  CREATE INDEX CONCURRENTLY inside an explicit
                   transaction block (it cannot run in one)
     DB-06  WARN  a value added by ALTER TYPE ADD VALUE is used later in
@@ -58,17 +61,48 @@ Checks (IDs match the skill's sections):
     DB-07  WARN  migration file with DDL and no transaction wrapper
     DB-08  WARN  ADD FOREIGN KEY without NOT VALID (validates the
                   whole table under a lock)
+    DB-09  FAIL  RENAME COLUMN / RENAME TO on a table (old code still
+                  reads the old name)
+    DB-10  WARN  SET NOT NULL, or ADD CHECK without NOT VALID (full
+                  table scan under an ACCESS EXCLUSIVE lock)
+    DB-11  WARN  ADD UNIQUE / PRIMARY KEY without USING INDEX, REINDEX
+                  or DROP INDEX without CONCURRENTLY
+    DB-12  WARN  VACUUM FULL, CLUSTER, LOCK TABLE, or ADD COLUMN with a
+                  volatile default, a serial or identity column, or a
+                  generated column (table rewrite or explicit lock)
+    DB-13  WARN  UPDATE or DELETE with no WHERE of its own (a WHERE
+                  inside a subquery does not count)
+    DB-14  WARN  a column named after a table the scanned files create
+                  (user_id beside users) with no REFERENCES and no
+                  FOREIGN KEY: a pointer the database does not check
+DB-02 and DB-08 to DB-13 do not fire on a table the same file creates
+(for DB-02: a table or materialized view created before the index): it
+has no rows, readers or traffic yet. DB-14 is the only check that
+reads across files.
 
 Known limits, stated plainly:
     - DB-01 cannot tell whether a DROP was preceded by a deprecation in
       an earlier release. It flags every destructive drop; confirm the
       deprecation by hand, then waive or ignore it in writing.
-    - DB-02 flags plain CREATE INDEX in initial-schema migrations too,
-      where no live table exists to lock. Use an ignore comment or a
-      waiver for those files.
+    - DB-02 reads one file at a time. It still flags a plain CREATE
+      INDEX on a table that an earlier migration file of the same,
+      not yet deployed, release created. Use an ignore comment or a
+      waiver for that index.
     - DB-07 cannot tell whether the migration runner wraps migrations
       in a transaction (most frameworks do). It flags files with no
       explicit wrapper; confirm the runner's behaviour, then waive it.
+    - DB-01 does not read SQL built as text and run with EXECUTE, and
+      it does not flag DROP VIEW or DROP MATERIALIZED VIEW.
+    - DB-14 matches by name only (<name>_id beside a table <name>,
+      <name>s, <name>es or <name>ies). It does not flag a pointer
+      named after its role (owner_id, created_by) or one whose table
+      is outside the scanned files, and there is no check that a
+      foreign key column has an index: migrations do not show which
+      columns the application filters or joins on.
+    - The lock advice is PostgreSQL's. For SQLite and other engines
+      see database-design/references/db-check.md.
+    - DB-10 cannot see a validated CHECK (col IS NOT NULL) constraint
+      added in an earlier migration, which makes SET NOT NULL cheap.
     - The statement splitter is deliberately simple: it understands
       single-quoted strings, double-quoted identifiers and dollar-quoted
       bodies, and strips line and block comments. SQL that hides a
@@ -98,6 +132,12 @@ CHECKS = {
     "DB-06": ("WARN", "enum value added and used in the same transaction"),
     "DB-07": ("WARN", "migration file with DDL and no transaction wrapper"),
     "DB-08": ("WARN", "ADD FOREIGN KEY without NOT VALID"),
+    "DB-09": ("FAIL", "RENAME of a column or table that old code still reads"),
+    "DB-10": ("WARN", "constraint validated by a full table scan under a lock"),
+    "DB-11": ("WARN", "index built, rebuilt or dropped under a lock"),
+    "DB-12": ("WARN", "table rewrite or explicit table lock"),
+    "DB-13": ("WARN", "UPDATE or DELETE with no WHERE"),
+    "DB-14": ("WARN", "pointer column with no foreign key"),
 }
 
 DDL_KEYWORDS = re.compile(
@@ -134,6 +174,9 @@ def strip_comments(text):
             out.append(text[i])
             i += 1
     return "".join(out)
+
+
+DOLLAR_TAG_RE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$")
 
 
 def split_statements(text):
@@ -184,7 +227,7 @@ def split_statements(text):
                 in_double = False
             i += 1
             continue
-        m = re.match(r"\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$", text[i:])
+        m = DOLLAR_TAG_RE.match(text, i) if c == "$" else None
         if m:
             if not buf:
                 stmt_start_line = line
@@ -297,6 +340,19 @@ def check_db01(line_no, stmt, lines):
         kind = "COLUMN"
     else:
         kind = m.group(1).upper()
+    wide = re.match(r"\s*(TRUNCATE)\b", stmt, re.IGNORECASE) \
+        or re.search(r"\bDROP\s+(SCHEMA|DATABASE)\b", stmt, re.IGNORECASE)
+    if wide and not m and not ignored(lines, line_no, "DB-01"):
+        what = wide.group(1).upper()
+        findings.append((
+            "DB-01",
+            line_no,
+            (f"TRUNCATE in a migration deletes every row and cannot be undone by the next "
+             "deploy" if what == "TRUNCATE" else f"destructive DROP {what} in a migration")
+            + " - confirm nothing still reads the data, and ship it as its own deploy "
+            "after the old code is gone",
+            stmt.strip().splitlines()[0].strip()[:160] if stmt.strip() else "",
+        ))
     if m and not ignored(lines, line_no, "DB-01"):
         findings.append((
             "DB-01",
@@ -311,8 +367,8 @@ def check_db01(line_no, stmt, lines):
 
 def check_db02(line_no, stmt, lines):
     findings = []
-    m = re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY)", stmt, re.IGNORECASE)
-    if m and "CONCURRENTLY" not in stmt.upper() and not ignored(lines, line_no, "DB-02"):
+    m = re.search(r"\bCREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)", stmt, re.IGNORECASE)
+    if m and not ignored(lines, line_no, "DB-02"):
         findings.append((
             "DB-02",
             line_no,
@@ -326,8 +382,12 @@ def check_db02(line_no, stmt, lines):
 
 def check_db03(line_no, stmt, lines):
     findings = []
+    # The keyword must sit right after the column name: ALTER COLUMN
+    # type SET DEFAULT ... changes a default on a column named "type",
+    # not a type. COLUMN is optional in PostgreSQL.
     if re.search(
-        r"\bALTER\s+TABLE\b.*\bALTER\s+COLUMN\b.*\b(TYPE|SET\s+DATA\s+TYPE)\b",
+        r"\bALTER\s+TABLE\b.*?\bALTER\s+(?:COLUMN\s+)?(?!COLUMN\b)" + IDENT
+        + r"\s+(?:SET\s+DATA\s+)?TYPE\b",
         stmt, re.IGNORECASE | re.DOTALL,
     ) and not ignored(lines, line_no, "DB-03"):
         findings.append((
@@ -341,14 +401,56 @@ def check_db03(line_no, stmt, lines):
     return findings
 
 
+IDENT = r'(?:"[^"]*"|[^\W\d][\w$]*)'
+QNAME = IDENT + r"(?:\s*\.\s*" + IDENT + r")*"
+ALTER_TABLE_RE = re.compile(
+    r"\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(" + QNAME + r")\s*\*?\s*(.*)\Z",
+    re.IGNORECASE | re.DOTALL)
+ADD_COLUMN_RE = re.compile(
+    r"\s*ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"
+    r"(?!(?:COLUMN|CONSTRAINT|CHECK|UNIQUE|PRIMARY|FOREIGN|EXCLUDE|NOT)\b)" + IDENT + r"\s+\S",
+    re.IGNORECASE)
+
+
+def split_actions(text):
+    """Split the action list of one ALTER TABLE on its top-level commas."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return parts
+
+
+def alter_table_actions(stmt):
+    """(table name as written, [actions]) for an ALTER TABLE statement, else None."""
+    m = ALTER_TABLE_RE.match(stmt)
+    if not m:
+        return None
+    return m.group(1), split_actions(m.group(2))
+
+
 def check_db04(line_no, stmt, lines):
     findings = []
-    if (
-        re.search(r"\bADD\s+COLUMN\b", stmt, re.IGNORECASE)
-        and re.search(r"\bNOT\s+NULL\b", stmt, re.IGNORECASE)
-        and not re.search(r"\bDEFAULT\b", stmt, re.IGNORECASE)
-        and not ignored(lines, line_no, "DB-04")
-    ):
+    parsed = alter_table_actions(stmt)
+    if parsed:
+        # One ALTER TABLE can add several columns: judge each one, so a
+        # DEFAULT on the first does not excuse a NOT NULL on the second.
+        hit = any(
+            ADD_COLUMN_RE.match(action)
+            and re.search(r"\bNOT\s+NULL\b", action, re.IGNORECASE)
+            and not re.search(r"\bDEFAULT\b", action, re.IGNORECASE)
+            for action in parsed[1])
+    else:
+        hit = (re.search(r"\bADD\s+COLUMN\b", stmt, re.IGNORECASE)
+               and re.search(r"\bNOT\s+NULL\b", stmt, re.IGNORECASE)
+               and not re.search(r"\bDEFAULT\b", stmt, re.IGNORECASE))
+    if hit and not ignored(lines, line_no, "DB-04"):
         findings.append((
             "DB-04",
             line_no,
@@ -435,6 +537,244 @@ def check_db08(line_no, stmt, lines):
     return findings
 
 
+def table_key(name):
+    """A table name for comparison: unquoted, lower case, without its schema."""
+    return name.split(".")[-1].strip().strip('"').lower()
+
+
+CREATE_TABLE_RE = re.compile(
+    r"\s*CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\s+"
+    r"(?:IF\s+NOT\s+EXISTS\s+)?(" + QNAME + r")", re.IGNORECASE)
+# The table a plain CREATE INDEX builds on: CREATE [UNIQUE] INDEX
+# [IF NOT EXISTS] [name] ON [ONLY] table.
+CREATE_INDEX_ON_RE = re.compile(
+    r"\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:" + IDENT + r"\s+)?"
+    r"ON\s+(?:ONLY\s+)?(" + QNAME + r")", re.IGNORECASE)
+CREATE_MATVIEW_RE = re.compile(
+    r"\s*CREATE\s+MATERIALIZED\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?(" + QNAME + r")", re.IGNORECASE)
+DROP_TABLE_RE = re.compile(r"\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(.*?)\s*(?:CASCADE|RESTRICT)?\s*;?\s*\Z",
+                           re.IGNORECASE | re.DOTALL)
+WRITE_RE = re.compile(r"\s*(UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?(" + QNAME + r")", re.IGNORECASE)
+VOLATILE_DEFAULT_RE = re.compile(
+    r"\bDEFAULT\b[^,]*\b(gen_random_uuid|uuid_generate_v\w+|random|clock_timestamp|timeofday|nextval)\s*\(",
+    re.IGNORECASE | re.DOTALL)
+QUIET_LOCK_RE = re.compile(r"\bIN\s+(ACCESS\s+SHARE|ROW\s+SHARE|ROW\s+EXCLUSIVE)\s+MODE\b", re.IGNORECASE)
+
+
+def outside_parens(text):
+    """The text with every parenthesised group blanked: what is left is
+    the statement's own clauses, not those of its subqueries."""
+    out, depth = [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            out.append(ch)
+            continue
+        out.append(" ")
+    return "".join(out)
+
+
+def split_spans(text, start, end):
+    """(start, end) of each top-level comma-separated part of text[start:end]."""
+    spans, depth, begin = [], 0, start
+    for i in range(start, end):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            spans.append((begin, i))
+            begin = i + 1
+    spans.append((begin, end))
+    return spans
+
+
+def ident_key(name):
+    return name.strip().strip('"').lower()
+
+
+TABLE_CONSTRAINT_RE = re.compile(r"\s*(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE|LIKE)\b", re.IGNORECASE)
+FOREIGN_KEY_COLS_RE = re.compile(
+    r"\s*(?:ADD\s+)?(?:CONSTRAINT\s+" + IDENT + r"\s+)?FOREIGN\s+KEY\s*\(([^)]*)\)", re.IGNORECASE)
+ADD_COLUMN_NAME_RE = re.compile(
+    r"\s*ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(" + IDENT + r")", re.IGNORECASE)
+TEMP_TABLE_RE = re.compile(r"\s*CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?\b", re.IGNORECASE)
+IF_NOT_EXISTS_RE = re.compile(r"\bTABLE\s+IF\s+NOT\s+EXISTS\b", re.IGNORECASE)
+
+
+def new_schema():
+    """What DB-14 needs from every scanned file: the tables created, the
+    *_id columns with no reference, and the columns a foreign key covers."""
+    return {"tables": set(), "columns": [], "fks": set()}
+
+
+def collect_schema(schema, rel, line_no, code, raw, lines):
+    """Record the schema facts of one statement for DB-14.
+
+    code is the statement with literals blanked, raw the same statement
+    as written (same positions).
+    """
+    def note_column(table, name_start, name_end, part_code):
+        col = ident_key(raw[name_start:name_end])
+        if re.search(r"\bREFERENCES\b", part_code, re.IGNORECASE):
+            schema["fks"].add((table, col))
+        elif col.endswith("_id") and len(col) > 3:
+            col_line = line_no + code.count("\n", 0, name_start)
+            if not ignored(lines, col_line, "DB-14") and not ignored(lines, line_no, "DB-14"):
+                shown = lines[col_line - 1].strip()[:160] if 1 <= col_line <= len(lines) else ""
+                schema["columns"].append((table, col, rel, col_line, shown))
+
+    def note_foreign_key(table, part_start, part_code):
+        m = FOREIGN_KEY_COLS_RE.match(part_code)
+        if m:
+            for name in raw[part_start + m.start(1):part_start + m.end(1)].split(","):
+                schema["fks"].add((table, ident_key(name)))
+        return bool(m)
+
+    made = CREATE_TABLE_RE.match(code)
+    if made:
+        if TEMP_TABLE_RE.match(code):
+            return
+        table = table_key(raw[made.start(1):made.end(1)])
+        schema["tables"].add(table)
+        open_at = made.end() + len(code[made.end():]) - len(code[made.end():].lstrip())
+        if open_at >= len(code) or code[open_at] != "(":
+            return  # CREATE TABLE ... AS, PARTITION OF: no column list to read
+        depth, close_at = 0, len(code)
+        for i in range(open_at, len(code)):
+            if code[i] == "(":
+                depth += 1
+            elif code[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    close_at = i
+                    break
+        for start, end in split_spans(code, open_at + 1, close_at):
+            part = code[start:end]
+            if TABLE_CONSTRAINT_RE.match(part):
+                note_foreign_key(table, start, part)
+                continue
+            m = re.match(r"\s*(" + IDENT + r")", part)
+            if m:
+                note_column(table, start + m.start(1), start + m.end(1), part)
+        return
+    m = ALTER_TABLE_RE.match(code)
+    if m:
+        table = table_key(raw[m.start(1):m.end(1)])
+        for start, end in split_spans(code, m.start(2), m.end(2)):
+            part = code[start:end]
+            if note_foreign_key(table, start, part):
+                continue
+            if ADD_COLUMN_RE.match(part):
+                name = ADD_COLUMN_NAME_RE.match(part)
+                note_column(table, start + name.start(1), start + name.end(1), part)
+
+
+def check_db14(schema):
+    """DB-14 over every scanned file: a column named after a table that
+    the scanned migrations create (user_id beside users) with no inline
+    REFERENCES and no FOREIGN KEY anywhere in the scanned files.
+
+    The name match is deliberately narrow. A column whose name matches
+    no scanned table (entity_id, owner_id, stripe_customer_id) is not
+    flagged: the script cannot tell a pointer from an outside id.
+    """
+    findings = []
+    for table, col, rel, line_no, shown in schema["columns"]:
+        if (table, col) in schema["fks"]:
+            continue
+        stem = col[:-3]
+        names = [stem, stem + "s", stem + "es"] + ([stem[:-1] + "ies"] if stem.endswith("y") else [])
+        if table in names:
+            continue  # the table's own key, named after the table
+        target = next((n for n in names if n in schema["tables"]), None)
+        if target is None:
+            continue
+        findings.append((rel, line_no,
+                         f"column {table}.{col} is named after table {target} but has no REFERENCES and no "
+                         "FOREIGN KEY, so the database does not check the pointer - add the foreign key "
+                         "(on a live table: NOT VALID, then VALIDATE CONSTRAINT), or state why not in an "
+                         "ignore comment or a waiver", shown))
+    return findings
+
+
+def check_lock_rules(line_no, stmt, raw, lines, created):
+    """DB-09 to DB-13: renames, validation scans, index work under a
+    lock, rewrites and whole-table writes.
+
+    stmt is the statement with literals blanked, raw the same statement
+    as written (same positions). created holds the tables this file has
+    created so far: a table that did not exist before the migration has
+    no rows to scan, no readers to break and no traffic to block, so
+    these rules do not fire on it.
+    """
+    findings = []
+    first = stmt.strip().splitlines()[0].strip()[:160] if stmt.strip() else ""
+
+    def add(check_id, message):
+        if not ignored(lines, line_no, check_id):
+            findings.append((check_id, line_no, message, first))
+
+    parsed = alter_table_actions(stmt)
+    if parsed:
+        m = ALTER_TABLE_RE.match(stmt)
+        if table_key(raw[m.start(1):m.end(1)]) in created:
+            return findings
+        for action in parsed[1]:
+            if re.match(r"\s*RENAME\s+(?!CONSTRAINT\b)", action, re.IGNORECASE):
+                add("DB-09", "RENAME breaks every instance of the old code still reading the old "
+                    "name - add the new column or a view, write to both, switch readers, "
+                    "then drop the old name in a later deploy")
+            if re.match(r"\s*ALTER\s+(?:COLUMN\s+)?(?!COLUMN\b)" + IDENT + r"\s+SET\s+NOT\s+NULL\b",
+                        action, re.IGNORECASE):
+                add("DB-10", "SET NOT NULL scans the whole table under an ACCESS EXCLUSIVE lock - "
+                    "add CHECK (col IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT it, then SET NOT "
+                    "NULL (PostgreSQL 12 and later skip the scan when that constraint is valid)")
+            if re.match(r"\s*ADD\s+(?:CONSTRAINT\s+" + IDENT + r"\s+)?CHECK\b", action, re.IGNORECASE) \
+                    and not re.search(r"\bNOT\s+VALID\b", action, re.IGNORECASE):
+                add("DB-10", "ADD CHECK without NOT VALID scans the whole table under an ACCESS "
+                    "EXCLUSIVE lock - add it as NOT VALID, then run VALIDATE CONSTRAINT separately")
+            if re.match(r"\s*ADD\s+(?:CONSTRAINT\s+" + IDENT + r"\s+)?(?:UNIQUE|PRIMARY\s+KEY)\b",
+                        action, re.IGNORECASE) \
+                    and not re.search(r"\bUSING\s+INDEX\b", action, re.IGNORECASE):
+                add("DB-11", "ADD UNIQUE / PRIMARY KEY builds its index while the table is locked "
+                    "against writes - build the index with CREATE UNIQUE INDEX CONCURRENTLY "
+                    "first, then attach it with ADD CONSTRAINT ... USING INDEX")
+            if ADD_COLUMN_RE.match(action) and (
+                    VOLATILE_DEFAULT_RE.search(action)
+                    or re.search(r"\b(?:small|big)?serial\b|\bGENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\b",
+                                 action, re.IGNORECASE)):
+                add("DB-12", "ADD COLUMN with a volatile default, a serial or identity column, or "
+                    "a stored generated column rewrites the whole table under an ACCESS EXCLUSIVE "
+                    "lock - add the column nullable, backfill in batches, then add the default")
+        return findings
+    if re.match(r"\s*DROP\s+INDEX\s+(?!CONCURRENTLY\b)", stmt, re.IGNORECASE):
+        add("DB-11", "DROP INDEX without CONCURRENTLY takes an ACCESS EXCLUSIVE lock on the table - "
+            "use DROP INDEX CONCURRENTLY in a migration of its own, outside a transaction")
+    if re.match(r"\s*REINDEX\b", stmt, re.IGNORECASE) and not re.search(r"\bCONCURRENTLY\b", stmt, re.IGNORECASE):
+        add("DB-11", "REINDEX without CONCURRENTLY blocks writes to the table for the whole "
+            "rebuild - use REINDEX ... CONCURRENTLY, outside a transaction")
+    if re.match(r"\s*VACUUM\b[^;]*\bFULL\b", stmt, re.IGNORECASE) or re.match(r"\s*CLUSTER\b", stmt, re.IGNORECASE):
+        add("DB-12", "VACUUM FULL / CLUSTER rewrites the whole table under an ACCESS EXCLUSIVE "
+            "lock - it does not belong in a migration; schedule it in a maintenance window")
+    if re.match(r"\s*LOCK\s+(?:TABLE\s+)?", stmt, re.IGNORECASE) and not QUIET_LOCK_RE.search(stmt):
+        add("DB-12", "explicit LOCK TABLE blocks other sessions until the transaction ends - "
+            "keep the transaction short, set lock_timeout, or work in batches without the lock")
+    m = WRITE_RE.match(stmt)
+    # Only a WHERE of the statement itself limits the rows it touches; a
+    # WHERE inside a subquery does not.
+    if m and not re.search(r"\bWHERE\b", outside_parens(stmt), re.IGNORECASE) \
+            and table_key(raw[m.start(2):m.end(2)]) not in created:
+        verb = "UPDATE" if m.group(1).upper() == "UPDATE" else "DELETE"
+        add("DB-13", f"{verb} with no WHERE touches every row in one transaction - add the WHERE, "
+            "or backfill in batches so locks and WAL stay small")
+    return findings
+
+
 STATEMENT_CHECKS = (
     check_db01,
     check_db02,
@@ -444,8 +784,11 @@ STATEMENT_CHECKS = (
 )
 
 
-def scan_file(path, rel):
-    """Return (findings, has_ddl, has_begin, first_ddl_line) for one .sql file."""
+def scan_file(path, rel, schema=None):
+    """Return (findings, has_ddl, has_begin) for one .sql file.
+
+    schema, when given, collects the facts DB-14 needs across files.
+    """
     # A file that is not UTF-8 text (permission denied, UTF-16, random
     # bytes; a NUL marks UTF-16 without a BOM) is counted and named as
     # unreadable, never skipped in silence.
@@ -464,11 +807,50 @@ def scan_file(path, rel):
     # First pass: an explicit transaction wrapper anywhere in the file
     # applies to every statement in it, whatever the order.
     has_begin = any(TX_OPEN_RE.match(blank_literals(stmt)) for _, stmt in statements)
+    created = set()
+    # Tables this file made new (no IF NOT EXISTS, or temporary): only
+    # these are safe to drop again without a look (DB-01).
+    fresh = set()
     for line_no, stmt in statements:
         code = blank_literals(stmt)
         if DDL_KEYWORDS.search(code) and not has_ddl:
             has_ddl, first_ddl_line = True, line_no
         results = [r for fn in STATEMENT_CHECKS for r in fn(line_no, code, lines)]
+        if schema is not None:
+            collect_schema(schema, rel, line_no, code, stmt, lines)
+        dropped = DROP_TABLE_RE.match(code)
+        if dropped:
+            names = {table_key(n) for n in stmt[dropped.start(1):dropped.end(1)].split(",")}
+            if names and names <= fresh:
+                # DB-01: a table this file created holds nothing that
+                # existed before the migration, so dropping it loses nothing.
+                results = [r for r in results if r[0] != "DB-01"]
+                fresh -= names
+                created -= names
+        altered = ALTER_TABLE_RE.match(code)
+        if altered and table_key(stmt[altered.start(1):altered.end(1)]) in created:
+            # DB-08: a foreign key added to a table this file created has
+            # no rows to validate (the shape pg_dump writes).
+            results = [r for r in results if r[0] != "DB-08"]
+        on = CREATE_INDEX_ON_RE.match(code)
+        if on and table_key(stmt[on.start(1):on.end(1)]) in created:
+            # DB-02: an index on a table this file created earlier builds on
+            # a table with no rows and no writers, so there is nothing to
+            # lock out, and CONCURRENTLY could not run inside the file's
+            # transaction anyway (DB-05).
+            results = [r for r in results if r[0] != "DB-02"]
+        results += check_lock_rules(line_no, code, stmt, lines, created)
+        made = CREATE_TABLE_RE.match(code)
+        if made:
+            created.add(table_key(stmt[made.start(1):made.end(1)]))
+            if TEMP_TABLE_RE.match(code) or not IF_NOT_EXISTS_RE.search(code[:made.start(1)]):
+                fresh.add(table_key(stmt[made.start(1):made.end(1)]))
+        made = CREATE_MATVIEW_RE.match(code)
+        if made:
+            # DB-02: a materialized view this file created has no readers
+            # yet, so its index (REFRESH ... CONCURRENTLY needs a unique
+            # one) locks nobody out.
+            created.add(table_key(stmt[made.start(1):made.end(1)]))
         for cid, f_line, msg, snippet in results + check_db05(line_no, code, lines, has_begin):
             found[cid].append((rel, f_line, msg, snippet))
     for cid, f_line, msg, snippet in check_db06(statements, lines):
@@ -543,12 +925,12 @@ def load_waivers(path):
     file is skipped with a warning on stderr; backslashes in file become /.
     """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         entries = data.get("waivers", []) if isinstance(data, dict) else None
         if not isinstance(entries, list):
             raise ValueError("expected an object with a waivers list")
-    except (OSError, ValueError) as exc:  # includes UnicodeDecodeError, JSONDecodeError
+    except (OSError, ValueError, RecursionError) as exc:  # includes UnicodeDecodeError, JSONDecodeError
         print(f"cannot read waivers file {path}: {exc}", file=sys.stderr)
         raise SystemExit(2)
     waivers = []
@@ -599,6 +981,14 @@ def apply_waivers(found, waivers):
                 expired.append((cid, rel, line_no, match))
                 active[cid].append((rel, line_no, msg, snippet))
     return active, waived, expired
+
+
+def split_message(msg):
+    """(what is wrong, what to do) for --json. A finding message joins the
+    two with a dash: " — " in DB-01 to DB-08, " - " in the later checks."""
+    sep = " \u2014 " if " \u2014 " in msg else " - "
+    message, _, remediation = msg.partition(sep)
+    return message, remediation
 
 
 def _self_test_finding(cid, passed, ok_message, ok_evidence, fail_message, fail_fix):
@@ -703,7 +1093,7 @@ def main(argv=None):
         return 1 if failed or (args.strict and warned) else 0
 
     root = os.path.abspath(args.path)
-    if os.path.isfile(root) and root.endswith(".sql"):
+    if os.path.isfile(root) and os.path.splitext(root)[1].lower() in SQL_EXTS:
         files = [root]
         scan_root = os.path.dirname(root) or "."
     elif os.path.isdir(root):
@@ -719,9 +1109,10 @@ def main(argv=None):
     traversal_errors = {}
     if files is None:
         files = list(walk_sql(scan_root, traversal_errors))
+    schema = new_schema()
     for path in files:
         rel = _report_path(path, scan_root)
-        result = scan_file(path, rel)
+        result = scan_file(path, rel, schema)
         if result is None:
             unreadable_paths.add(rel)
             continue
@@ -729,6 +1120,7 @@ def main(argv=None):
         file_found, _, _ = result
         for cid, items in file_found.items():
             found[cid].extend(items)
+    found["DB-14"].extend(check_db14(schema))
     unreadable_paths.update(traversal_errors)
     unreadable = len(unreadable_paths)
     if scanned == 0:
@@ -750,7 +1142,7 @@ def main(argv=None):
         findings = []
         for cid in sorted(CHECKS):
             for rel, line_no, msg, snippet in found[cid]:
-                message, _, remediation = msg.partition(" — ")
+                message, remediation = split_message(msg)
                 entry = {
                     "id": cid,
                     "severity": CHECKS[cid][0],
@@ -770,7 +1162,7 @@ def main(argv=None):
                     }
                 findings.append(entry)
         for cid, rel, line_no, msg, snippet, w in waived:
-            message, _, remediation = msg.partition(" — ")
+            message, remediation = split_message(msg)
             findings.append({
                 "id": cid,
                 "severity": "WAIVED",

@@ -9,7 +9,9 @@ that now catches it, and the fix. The check ids are those of `skill-build-check.
   the entry did not name the skill, so nobody could tell where the claim came from.
 - The check: every arXiv id in the skill has a `SOURCES.md` entry; every figure on the restricted list
   has an entry for its source that names the skill in "Cited in"; a "stays under N tokens" claim about
-  the skill's own file is compared with the file's size.
+  the skill's own file is compared with the file's size (characters divided by 4; a warning). An
+  arXiv id whose entry does not name the skill is a warning too. No other figure, paper or link is
+  looked up.
 - The fix: add the entry with a status line that says what was opened and what was not. A link appears
   only when it was opened and checked.
 
@@ -48,7 +50,10 @@ that now catches it, and the fix. The check ids are those of `skill-build-check.
 - What happened: a percentage was quoted as a bare fact when it was a vendor's own number, or a
   vendor's figure was labelled independent.
 - The check: a token, cost or benchmark figure with a claim word needs a source type on the same line.
-  Figures on the restricted list need the exact words that list gives.
+  Figures on the restricted list need the exact words that list gives. Rule R02 on that list is one
+  worked example in a vendor post. A sentence that holds its figure fails when it also quotes the figure
+  as a saving the reader is going to get (the list file names the words), unless the sentence denies
+  that. A promise in another sentence than the figure is not seen.
 - The fix: put the source type next to the figure, or remove the figure and keep the rule.
 
 ## 6. Forbidden figures (SBC-02)
@@ -66,8 +71,11 @@ that now catches it, and the fix. The check ids are those of `skill-build-check.
 - What happened: a skill named an option the script did not have, a check id that did not exist, or a
   file that the installer did not copy, so the installed skill pointed at nothing.
 - The check: every `${CLAUDE_SKILL_DIR}` path exists; every option written next to a script name
-  exists in that script; check-id ranges exist; files named in the script's help text exist in the
-  installed copy; the installed script starts.
+  exists in that script; a check id or a range of ids exists when the script uses that family of ids;
+  files named in the script's help text exist in the installed copy; the installed script starts; no
+  command runs a repo script by a path without the `${CLAUDE_SKILL_DIR}/` prefix, which `install.py`
+  does not copy. A default
+  value or an exit code in the docs is not compared with the script.
 - The fix: change the doc and the code in the same commit, and run the install proof.
 
 ## 8. Windows-only breakage (SBC-08, SBC-09)
@@ -84,8 +92,9 @@ that now catches it, and the fix. The check ids are those of `skill-build-check.
 
 - What happened: a skill linked a repo or told the reader to install a package with no entry that
   stated its licence, and one source carried no licence at all.
-- The check: every linked repo and every package in an install command needs an entry in `SOURCES.md`
-  or `THIRD_PARTY_NOTICES.md` that states a licence. An entry with no licence fails unless it says that
+- The check: every linked repo on GitHub, GitLab, Bitbucket or Codeberg, every package in an install
+  command the checker knows (the list is in section 6 of the skill) and every installer piped from the
+  web into a shell needs an entry in `SOURCES.md` or `THIRD_PARTY_NOTICES.md` that states a licence. An entry with no licence fails unless it says that
   no code was copied and the link is a reference only; then it is a warning.
 - The fix: state the licence, or remove the recommendation. Nothing without a licence is installed.
 
@@ -93,5 +102,6 @@ that now catches it, and the fix. The check ids are those of `skill-build-check.
 
 - What happened: skills that teach token discipline asked for complete logs in the chat and for
   complete file reads, and one self-test printed every passing case.
-- The check: warnings for those instructions and for a self-test that prints ten or more passing lines.
+- The check: warnings for six wordings of those instructions and for a self-test that prints ten or
+  more passing lines. Never a failure; the other token rules are not checked.
 - The fix: point at the file, quote the failing lines, and print a count for what passed.

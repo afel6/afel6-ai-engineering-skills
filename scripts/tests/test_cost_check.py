@@ -88,7 +88,10 @@ class TestRowVerification(unittest.TestCase):
         code, out = run_cost({"costs.json": rows}, args=["costs.json"])
         self.assertIn("COST-05", findings_of(out))
         self.assertIn("Checked 1 rows (1 skipped)", out)
-        self.assertEqual(code, 0, out)
+        # Changed in the max test (gB): a skipped row is still listed as a
+        # warning, but the run now fails closed with 'incomplete coverage'.
+        self.assertEqual(code, 1, out)
+        self.assertIn("incomplete coverage", out)
 
     def test_json_output_has_shared_format(self):
         rows = [dict(GOOD_ROWS[0], cost=2.0)]
@@ -112,7 +115,10 @@ class TestRowVerification(unittest.TestCase):
                     code, out, err = run_cost({"costs.json": rows}, args=["costs.json"],
                                               with_stderr=True)
                     self.assertEqual(err, "")
-                    self.assertEqual(code, 0, out)
+                    # Changed in the max test (gB): a skipped row is still listed as a
+                    # warning, but the run now fails closed with 'incomplete coverage'.
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("incomplete coverage", out)
                     self.assertIn("COST-05", findings_of(out))
                     self.assertNotIn("COST-01", findings_of(out))
                     self.assertIn("row 2 cannot be verified: token or cost value "
@@ -124,7 +130,10 @@ class TestRowVerification(unittest.TestCase):
         code, out, err = run_cost({"costs.json": rows}, args=["costs.json", "--json"],
                                   with_stderr=True)
         self.assertEqual(err, "")
-        self.assertEqual(code, 0, out)
+        # Changed in the max test (gB): a skipped row is still listed as a
+        # warning, but the run now fails closed with 'incomplete coverage'.
+        self.assertEqual(code, 1, out)
+        self.assertIn("incomplete coverage", out)
         data = json.loads(out)
         self.assertEqual((data["rows_checked"], data["rows_skipped"]), (1, 1))
         finding = [f for f in data["findings"] if f["id"] == "COST-05"][0]
@@ -135,7 +144,10 @@ class TestRowVerification(unittest.TestCase):
         code, out, err = run_cost({"costs.json": rows}, args=["costs.json"],
                                   with_stderr=True)
         self.assertEqual(err, "")
-        self.assertEqual(code, 0, out)
+        # Changed in the max test (gB): a skipped row is still listed as a
+        # warning, but the run now fails closed with 'incomplete coverage'.
+        self.assertEqual(code, 1, out)
+        self.assertIn("incomplete coverage", out)
         self.assertIn("row 2 cannot be verified: row is not a JSON object", out)
         self.assertIn("Checked 1 rows (2 skipped)", out)
 

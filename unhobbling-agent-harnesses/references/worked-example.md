@@ -18,7 +18,7 @@ The setting: a support-desk agent loop, written for an earlier model generation,
 
 ## 3. Lift the starved budget, keep the backstop
 
-- Read the traces for tickets left unresolved when the budget ran out. On the article's benchmark a countdown from 6,000 tokens per 12-ticket shift resolved 41% of the last five tickets against 100% from 40,000.
+- Read the traces for tickets left unresolved when the budget ran out. On the article's benchmark (provider self-eval) a countdown from 6,000 tokens per 12-ticket shift resolved 41% of the last five tickets against 100% from 40,000.
 - Raise the working budget to what the task needs and show the agent the real limit it should plan around. Keep a hard limit above it as a backstop.
 - Leave the system prompt and the tool list unchanged mid-session, so the prompt-cache prefix stays stable (token-economics-and-caching).
 - Re-run the frozen set and compare.

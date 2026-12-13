@@ -3,8 +3,8 @@
 
 This is the lens-A presence check of the agent-harness-audit skill, with
 the safety pillars from agent-harness-safety. The skill says a good harness has eight
-pillars that do three jobs — what the model knows, what it can do, and
-what keeps it in check — and that you should audit them before a build
+pillars that do three jobs - what the model knows, what it can do, and
+what keeps it in check - and that you should audit them before a build
 and after every change, building only the missing ones. This script does
 that audit: it reports each pillar PRESENT or MISSING, with the path it
 found or what to create.
@@ -24,6 +24,13 @@ reads as clean, as does an ignored file HEAD does not hold; a file a filter
 rewrites reads as changed; one in a submodule as untracked (??); if git
 cannot read the folder, none passes.
 
+A file counts as present only when it is UTF-8 text with something in
+it (a byte-order mark is accepted). A file of blank lines or NUL bytes
+counts as missing; a file that is not UTF-8 is not read, counts as
+missing and is named in the report. Hook evidence logs are read with
+undecodable bytes replaced: the line must still name the hook ID and
+the denial.
+
 Exit code 0 means no failing check; 1 means at least one check failed.
 With --strict, any warning also fails the run. Standard library only.
 
@@ -33,18 +40,26 @@ Checks:
     HAR-03  Skills present (a skills directory with SKILL.md files)
     HAR-04  Commands present (.claude/commands or commands/)
     HAR-05  Subagents configured (.claude/agents or agents/)
-    HAR-06  MCP servers configured (.mcp.json or an mcpServers key)
-    HAR-07  Settings present (a settings/permissions file)
+    HAR-06  MCP servers configured (.mcp.json or an mcpServers key holding
+            an object with at least one server)
+    HAR-07  Settings present (a settings/permissions file). Every settings
+            file is read (.claude/settings.json, .claude/settings.local.json,
+            settings.json): bypassPermissions in any of them fails, and so
+            does a second settings file that is not a readable JSON object
     HAR-08  Hooks registered in settings AND a recorded denial tied to
             a registered hook ID: a log event showing the hook denied an
             action, naming the hook's ID and an explicit outcome in that
-            same event — a startup record for a hook named 'deny-...'
-            earns no credit — or a test result in which one case names
+            same event - a startup record for a hook named 'deny-...'
+            earns no credit - or a test result in which one case names
             the test ID, the hook ID, and the outcome together. A bare
             test file with no evidence it ran does not count.
     HAR-09  Goal file present (GOAL.md, goal.md, or goals/)
     HAR-10  Progress file present (PROGRESS.md, progress.md)
-    HAR-11  Check script present (check*.sh/.py, or a test/check command)
+    HAR-11  Check script present: a file named check or checks, alone or
+            followed by -, _ or . (check.sh, check-types.ts, check_all.py;
+            not checkbox.ts), or a real test/check command in package.json
+            (not npm's "no test specified" placeholder), or a Makefile
+            check/test target
     HAR-12  Prompt as code: a system prompt file is under version control
 
 Not applicable: a harness-audit.json file at the project root may mark a
@@ -55,18 +70,18 @@ settings, HAR-08 hooks) cannot be marked not applicable, and a marking
 without a reason is ignored.
 
 Severity: the safety pillars are HAR-07 (settings/permissions) and
-HAR-08 (hooks) — missing either one FAILS the audit, because a prompt
+HAR-08 (hooks) - missing either one FAILS the audit, because a prompt
 sentence is not a control. Every other missing pillar WARNS. HAR-12
 never fails: it reports git status for prompt files and warns only.
 
 This script audits PRESENCE, not quality. A CLAUDE.md that exists can
 still be wrong, a hook that exists can still be bypassed, and a skills
 directory can hold skills the agent never reads. A passing run means
-only that the pieces are present. Read them — presence is the floor,
+only that the pieces are present. Read them - presence is the floor,
 not the proof. For HAR-08 each record stands on its own (the hook ID as a
 field and its decision about an action, in one event or test case), so a
 denial about one hook and a pass about another never combine into
-evidence for either. The script cannot prove a record is genuine — a
+evidence for either. The script cannot prove a record is genuine - a
 fabricated log file passes, so deciding whether the denial really
 happened is still a human's job.
 """
@@ -122,6 +137,7 @@ concern that runs through all of them.
 """
 
 PROMPT_NAMES = ("system_prompt.md", "system-prompt.md", "prompt.md", "prompts.md")
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json", "settings.json")
 RECENT_EDIT_SECONDS = 24 * 60 * 60
 GIT_TIMEOUT_SECONDS = 10
 HASH_CHUNK_BYTES = 1024 * 1024
@@ -151,14 +167,57 @@ def bypass_mode(data):
     return isinstance(mode, str) and mode.strip().lower() == "bypasspermissions"
 
 
+# Files the audit opened to decide a check and could not read as UTF-8
+# text: {relative path: reason}. They never count as present, and the
+# report names them, so a run never passes on bytes it could not read.
+UNREADABLE = {}
+SNIFF_BYTES = 64 * 1024
+
+
+def _rel(root, path):
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def holds_text(root, path):
+    """True when the file is UTF-8 text with something in it.
+
+    A file of blank lines or NUL bytes holds nothing. A file that does not
+    decode as UTF-8 (UTF-16 from a Windows editor, a binary) is recorded
+    in UNREADABLE and does not count: the agent's file and this audit
+    would both be reading noise. Only the first SNIFF_BYTES are looked at.
+    """
+    try:
+        with open(path, "rb") as f:
+            head = f.read(SNIFF_BYTES + 4)
+    except OSError:
+        return False
+    try:
+        text = head.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        if len(head) > SNIFF_BYTES and exc.start >= SNIFF_BYTES:  # a character cut at the cap
+            text = head[:exc.start].decode("utf-8-sig", "ignore")
+        else:
+            UNREADABLE[_rel(root, path)] = "not UTF-8 text"
+            return False
+    return bool(text.replace("\x00", "").strip())
+
+
 def find_file(root, names, subdirs=("",)):
-    """Return the relative path of the first existing non-empty file, else None."""
+    """Return the relative path of the first existing file that holds text, else None."""
     for sub in subdirs:
         for name in names:
             path = os.path.join(root, sub, name)
-            if os.path.isfile(path) and os.path.getsize(path) > 0:
+            if os.path.isfile(path) and holds_text(root, path):
                 return os.path.relpath(path, root)
     return None
+
+
+def unreadable_note(*names):
+    """' (NAME is there but is not UTF-8 text and was not read)' for the first match, else ''."""
+    for rel, reason in sorted(UNREADABLE.items()):
+        if rel.rpartition("/")[2].lower() in names:
+            return f" ({rel} is there but is {reason} and was not read)"
+    return ""
 
 
 def find_dir_with(root, dirname, filename, max_depth=3):
@@ -169,7 +228,8 @@ def find_dir_with(root, dirname, filename, max_depth=3):
         if depth > max_depth:
             dirnames[:] = []
             continue
-        if os.path.basename(dirpath) == dirname and filename in filenames:
+        if (os.path.basename(dirpath) == dirname and filename in filenames
+                and holds_text(root, os.path.join(dirpath, filename))):
             found.append((os.path.relpath(dirpath, root),
                           [f for f in filenames if f == filename]))
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
@@ -181,7 +241,8 @@ def find_md_files(root, dirname):
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
         if os.path.basename(dirpath) == dirname:
-            found += [os.path.relpath(os.path.join(dirpath, f), root) for f in filenames if f.endswith(".md")]
+            found += [os.path.relpath(os.path.join(dirpath, f), root) for f in sorted(filenames)
+                      if f.endswith(".md") and holds_text(root, os.path.join(dirpath, f))]
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     return found
 
@@ -200,14 +261,31 @@ def _read_text(path, errors, limit, missing):
         raise
 
 
-def read_text(path):
-    return _read_text(path, "ignore", -1, None)
+def read_text(path, root=None):
+    """The file's text; None when it is missing; False when it is not
+    UTF-8 (recorded in UNREADABLE). A UTF-8 byte-order mark is dropped."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+    except PermissionError:
+        if os.path.isdir(path):  # Windows refuses to open a directory this way
+            return None
+        raise
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        UNREADABLE[_rel(root, path) if root else os.path.basename(path)] = "not UTF-8 text"
+        return False
 
 
-def read_json(path):
-    text = read_text(path)
+def read_json(path, root=None):
+    text = read_text(path, root)
     if text is None:
         return None
+    if text is False:
+        return False
     try:
         return json.loads(text)
     except (ValueError, TypeError, RecursionError):
@@ -223,7 +301,7 @@ def load_na_markings(root):
     non-empty string; anything else is invalid and the check is audited
     normally.
     """
-    data = read_json(os.path.join(root, "harness-audit.json"))
+    data = read_json(os.path.join(root, "harness-audit.json"), root)
     if not isinstance(data, dict):
         return {}, set()
     raw = data.get("not_applicable")
@@ -244,7 +322,7 @@ def load_na_markings(root):
 # "deny-write-prod") can never satisfy the outcome search. A word alone is
 # not enough: the checker reads the RECORDED DECISION VALUE. A denial key
 # carrying an explicit false value ("denied=false", "denied": false) says
-# the action was NOT denied, so it is not evidence that it was blocked —
+# the action was NOT denied, so it is not evidence that it was blocked -
 # only an explicit positive decision counts.
 DECISION_RE = re.compile(r"\b(denied|deny|denying|blocked|refused|rejected)\b", re.IGNORECASE)
 # A denial key with an explicit false value: the record says the action
@@ -259,6 +337,14 @@ DECISION_FALSE_RE = re.compile(
 DECISION_TRUE_RE = re.compile(
     r"\b(denied|deny|blocked|refused|rejected)\b[\"']?\s*[:=]\s*[\"']?(true|yes|1)\b",
     re.IGNORECASE)
+# A denial word that records no denial: negated ("not denied", "wasn't
+# blocked", "never refused"), counted as zero ("0 denied") or only
+# hypothetical ("would deny", a dry run). The phrase is taken out of the
+# line before the outcome is read, so "3 denied, 0 blocked" still counts.
+DECISION_NEGATED_RE = re.compile(
+    r"(?:\bnot|n['\u2019]t|\bnever|\bno|(?<![\d.,])0|\bzero|\bwould(?:\s+have)?|\bcould(?:\s+have)?)"
+    r"\s+(?:be\s+|been\s+)?(?:denied|deny|denying|blocked|refused|rejected)\b",
+    re.IGNORECASE)
 # Words that mark a startup/registration record, not a decision: the hook
 # was being set up, not deciding. A line whose first verb is one of these
 # is a startup record and earns no enforcement credit.
@@ -266,7 +352,13 @@ REGISTRATION_RE = re.compile(
     r"\b(registered|loaded|enabled|installed|configured|started|initiali[sz]ed)\b",
     re.IGNORECASE)
 # Words that mark a test case that did not pass.
-FAIL_RE = re.compile(r"\b(FAIL|FAILED|ERROR)\b|failures=\"[1-9]|errors=\"[1-9]", re.IGNORECASE)
+# Also a TAP "not ok" line, a TAP "# SKIP" or "# TODO" directive (the case
+# did not run or is expected to fail) and a JUnit <failure>, <error> or
+# <skipped> element.
+FAIL_RE = re.compile(
+    r"\b(FAIL|FAILED|ERROR)\b|failures=\"[1-9]|errors=\"[1-9]"
+    r"|^\s*not ok\b|#\s*(?:SKIP|TODO)\b|<(?:failure|error|skipped)\b",
+    re.IGNORECASE | re.MULTILINE)
 PASS_RE = re.compile(r"\b(passed|pass|OK|success)\b|failures=\"0\"", re.IGNORECASE)
 # Extensions are compared dotless: low.rpartition(".") returns "log", not ".log".
 LOG_EXTS = {"log", "txt", "json"}
@@ -274,9 +366,33 @@ RESULT_EXTS = {"log", "txt", "xml", "json", "out", "tap"}
 
 
 def _read_text_capped(path, limit=1_000_000):
-    """Read a text file for evidence, capped so a huge log cannot stall the audit."""
-    return _read_text(path, "replace", limit, "")
+    """Read a text file for evidence, capped so a huge log cannot stall
+    the audit: at most the first `limit` characters and, for a longer
+    file, the last `limit` bytes as well, because a log's newest events
+    are at its end. The cut line at the start of the tail is dropped."""
+    head = _read_text(path, "replace", limit, "")
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return head
+    if size <= limit:
+        return head
+    try:
+        with open(path, "rb") as f:
+            f.seek(size - limit)
+            tail = f.read(limit).decode("utf-8", "replace")
+    except OSError:
+        return head
+    return head + "\n" + tail[tail.find("\n") + 1:]
 
+
+# A check script is named check or checks, alone or followed by -, _ or .
+# and more: check.sh, checks.sh, check-types.ts, check_all.py. A name
+# that merely starts with the letters (checkbox.ts, checkout.js,
+# checksum.py, checkpoint.py) is not one.
+CHECK_SCRIPT_RE = re.compile(r"^checks?(?:[-_.][\w.-]*)?\.(?:sh|py|js|ts)$")
+# The test command npm init writes: it prints an error and exits 1.
+NPM_PLACEHOLDER_RE = re.compile(r"no test specified", re.IGNORECASE)
 
 TEST_ID_RE = re.compile(r"\btest[_-][A-Za-z0-9_-]+\b", re.IGNORECASE)
 
@@ -362,7 +478,7 @@ def _names_registered_hook(content, hook_names):
     word. The bare word 'hook' is not an ID: the record must name the
     hook it is about, so a denial about one hook can never be credited
     to another. Give each hook a distinct ID (for example
-    'deny-write-prod') so the match is meaningful — a short generic ID
+    'deny-write-prod') so the match is meaningful - a short generic ID
     matches too easily.
     """
     for name in hook_names:
@@ -374,8 +490,8 @@ def _names_registered_hook(content, hook_names):
 def _is_decision_event(line):
     """True when one log line reads as a decision event, not a startup record.
 
-    The line must state an outcome — the hook denied, refused, blocked
-    or rejected an action — and it must not read as a startup record. A
+    The line must state an outcome - the hook denied, refused, blocked
+    or rejected an action - and it must not read as a startup record. A
     line whose first verb is a registration verb (registered, loaded,
     enabled) is a startup record: the hook was being set up, not
     deciding, even if a denial word appears later in the same line. The
@@ -394,6 +510,7 @@ def _is_decision_event(line):
         return False
     if DECISION_TRUE_RE.search(line):
         return True
+    line = DECISION_NEGATED_RE.sub(" ", line)
     decision = DECISION_RE.search(line)
     if decision is None:
         return False
@@ -422,8 +539,16 @@ def _log_event_ties_denial(content, hook_id):
     first verb is a registration verb is a startup record, not a decision.
     """
     field_re = _hook_id_field_re(hook_id)
+    # A test case that failed is a test result, not a denial the hook
+    # made: its lines (from the line naming the test ID to the next one)
+    # are left out, so "test_deny ... deny-write-prod blocked ... FAILED"
+    # in a .txt, .json or .log file earns no credit as a log.
+    failed_lines = set()
+    for case in _split_test_cases(content):
+        if FAIL_RE.search("\n".join(case)):
+            failed_lines.update(case)
     for line in content.splitlines():
-        if not field_re.search(line):
+        if not field_re.search(line) or line in failed_lines:
             continue
         masked = field_re.sub(" ", line)
         if _is_decision_event(masked):
@@ -456,11 +581,11 @@ def _test_case_ties_denial(case_lines, hook_id):
     registered hook ID, and the outcome together.
 
     The case must name the hook ID as a field, contain a decision event
-    (the hook denied, refused, blocked or rejected an action — read with
+    (the hook denied, refused, blocked or rejected an action - read with
     the hook ID masked out, so a denial word inside the hook's name does
     not count, and a startup record does not count), and show the test
     passed: a pass word in the case and no fail word. A pass about one
-    test and a denial about another never combine — each case stands on
+    test and a denial about another never combine - each case stands on
     its own, so a result that names a test ID whose case does not name
     the hook, or a hook named in a different case than the result, does
     not count.
@@ -486,18 +611,18 @@ def find_hook_evidence(root, hook_names=()):
     and the outcome together:
     (a) a hooks log in which ONE event (one line) names the registered
         hook's ID as a field AND records a decision in which the hook
-        denied an action — the hook name and the outcome must sit in the
+        denied an action - the hook name and the outcome must sit in the
         same event, not one on one line and the other elsewhere in the
         log, and the outcome must be a decision, not a word inside the
         hook's name or a startup record: "hook deny-write-prod
         registered" names the hook but no denial ever happened, so it
         earns no credit;
     (b) a test RESULT artifact in which ONE test case and its result name
-        the test ID, the registered hook ID, and the outcome together —
+        the test ID, the registered hook ID, and the outcome together -
         the case must name the hook, contain a decision event, and show
         the test passed. A pass about one test and a denial about another
         never combine.
-    Each record stands on its own — a log about one hook and a result
+    Each record stands on its own - a log about one hook and a result
     about another never combine into evidence for a third. A bare test
     file with no evidence it ran does NOT count, and a log with no denial
     proves nothing. The bare word 'hook' is not an ID.
@@ -506,7 +631,7 @@ def find_hook_evidence(root, hook_names=()):
     file passes. Reading the record and deciding whether it is real is
     still a human's job.
     """
-    # A settings file registers the hook — it is the claim, not the run
+    # A settings file registers the hook - it is the claim, not the run
     # record, so it can never be its own evidence (it names the hook ID
     # and its deny script path contains the word 'deny').
     SETTINGS_FILES = {".claude/settings.json", ".claude/settings.local.json", "settings.json"}
@@ -533,7 +658,7 @@ def find_hook_evidence(root, hook_names=()):
                 continue
             # (a) a hooks log: one event must name the hook ID as a field
             # and record a decision in which the hook denied an action
-            # in that same event — a hook named on one line and 'denied'
+            # in that same event - a hook named on one line and 'denied'
             # on another line elsewhere in the log is two events about
             # possibly different actions, not one denial, and a startup
             # record for a hook named 'deny-...' is no denial at all
@@ -541,7 +666,7 @@ def find_hook_evidence(root, hook_names=()):
                 return os.path.relpath(path, root)
             # (b) a test result artifact: one test case and its result
             # must name the test ID, the hook ID, and the outcome
-            # together — a pass about one test and a denial about another
+            # together - a pass about one test and a denial about another
             # never combine into evidence for either
             if ext in RESULT_EXTS and ("test" in low or "result" in low or "output" in low):
                 for case in _split_test_cases(content):
@@ -632,6 +757,7 @@ def git_status(root, rel):
 def audit(root):
     """Return a list of findings with the shared keys."""
     findings = []
+    UNREADABLE.clear()
     na_markings, na_invalid = load_na_markings(root)
 
     def add(cid, severity, path, message, remediation):
@@ -640,7 +766,7 @@ def audit(root):
         # marked not applicable. A marking without a reason is ignored.
         if severity != "PASS" and cid in na_markings and cid in ("HAR-07", "HAR-08"):
             severity = "FAIL"
-            message += f" — safety controls cannot be marked not applicable (marked N/A: {na_markings[cid]})"
+            message += f" - safety controls cannot be marked not applicable (marked N/A: {na_markings[cid]})"
         elif severity != "PASS" and cid in na_markings:
             severity, message = "N/A", f"not applicable: {na_markings[cid]}"
             remediation = "check the reason still holds when the project changes"
@@ -656,7 +782,8 @@ def audit(root):
             "confirm the agent actually reads it every session")
     else:
         add("HAR-01", "WARN", "CLAUDE.md",
-            "no CLAUDE.md found — the agent has no project instructions to read every session",
+            "no CLAUDE.md with text in it found - the agent has no project instructions to read every session"
+            + unreadable_note("claude.md"),
             "create CLAUDE.md at the project root with the goal, the rules that must hold, and the file names it must find")
 
     # HAR-02: rules
@@ -671,18 +798,19 @@ def audit(root):
         rules = first[0] if isinstance(first, tuple) else first
         rules_evidence = ".claude/rules or rules/ directory"
     elif claude:
-        text = read_text(os.path.join(root, claude)) or ""
+        text = read_text(os.path.join(root, claude), root) or ""
         if re.search(r"^#{1,3}\s+.*[Rr]ules", text, re.MULTILINE):
             rules, rules_evidence = claude, "rules section in CLAUDE.md"
     if rules:
         add("HAR-02", "PASS", rules, f"rules present ({rules_evidence})",
-            "write rules as checkable rules, not wishes — a rule the agent cannot test is a suggestion")
+            "write rules as checkable rules, not wishes - a rule the agent cannot test is a suggestion")
     else:
         add("HAR-02", "WARN", "AGENTS.md",
-            "no rules file found — no AGENTS.md, no .claude/rules, no rules section in CLAUDE.md",
+            "no rules file found - no AGENTS.md, no .claude/rules, no rules section in CLAUDE.md"
+            + unreadable_note("agents.md"),
             "create AGENTS.md with checkable rules, or a .claude/rules directory")
 
-    # HAR-03: skills — count SKILL.md files anywhere under a skills directory
+    # HAR-03: skills - count SKILL.md files anywhere under a skills directory
     skill_files = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel = os.path.relpath(dirpath, root)
@@ -690,7 +818,7 @@ def audit(root):
         if "skills" in parts:
             skill_files.extend(
                 os.path.relpath(os.path.join(dirpath, f), root)
-                for f in filenames if f == "SKILL.md"
+                for f in filenames if f == "SKILL.md" and holds_text(root, os.path.join(dirpath, f))
             )
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     skill_count = len(skill_files)
@@ -701,7 +829,7 @@ def audit(root):
             "confirm the agent knows which skill applies to each task")
     else:
         add("HAR-03", "WARN", "skills/",
-            "no skills directory with SKILL.md files found",
+            "no skills directory with SKILL.md files found" + unreadable_note("skill.md"),
             "create a skills/ directory with a SKILL.md per skill, and point the agent at it")
 
     # HAR-04: commands
@@ -709,10 +837,10 @@ def audit(root):
     if commands:
         add("HAR-04", "PASS", commands[0],
             f"commands present ({len(commands)} command file{'s' if len(commands) != 1 else ''})",
-            "record what each command is allowed to do — a command that can delete data is not one that can only read")
+            "record what each command is allowed to do - a command that can delete data is not one that can only read")
     else:
         add("HAR-04", "WARN", ".claude/commands/",
-            "no commands found — no .claude/commands or commands/ directory with .md files",
+            "no commands found - no .claude/commands or commands/ directory with .md files",
             "create .claude/commands/ with one .md file per command")
 
     # HAR-05: subagents
@@ -723,15 +851,15 @@ def audit(root):
             "give each subagent only the tools and files its job needs")
     else:
         add("HAR-05", "WARN", ".claude/agents/",
-            "no subagents configured — no .claude/agents or agents/ directory with .md files",
+            "no subagents configured - no .claude/agents or agents/ directory with .md files",
             "create .claude/agents/ with one .md file per subagent")
 
     # HAR-06: MCP servers
     mcp = find_file(root, (".mcp.json", "mcp.json"), ("", ".claude"))
     mcp_evidence = ""
     if mcp:
-        data = read_json(os.path.join(root, mcp))
-        if isinstance(data, dict) and data.get("mcpServers"):
+        data = read_json(os.path.join(root, mcp), root)
+        if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and data["mcpServers"]:
             mcp_evidence = f"{len(data['mcpServers'])} server(s) in {mcp}"
         elif data is False:
             mcp = None
@@ -744,8 +872,8 @@ def audit(root):
         found_key = None
         for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
             p = os.path.join(root, name)
-            data = read_json(p)
-            if isinstance(data, dict) and data.get("mcpServers"):
+            data = read_json(p, root)
+            if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and data["mcpServers"]:
                 found_key = name
                 break
         if found_key:
@@ -753,35 +881,48 @@ def audit(root):
                 "run MCP tools as code, and keep private data out of the prompt")
         else:
             add("HAR-06", "WARN", ".mcp.json",
-                "no MCP servers configured — no .mcp.json and no mcpServers key in settings",
+                "no MCP servers configured - no .mcp.json and no mcpServers key in settings",
                 "create .mcp.json with the servers the project uses, or add an mcpServers key to settings")
 
-    # HAR-07: settings (safety pillar — FAIL if missing)
-    settings = find_file(root, ("settings.json", "settings.local.json"), (".claude", ""))
-    if settings:
-        data = read_json(os.path.join(root, settings))
-        if data is False:
-            add("HAR-07", "WARN", settings,
-                "settings file exists but is not valid JSON — the agent may ignore it",
-                "fix the JSON so the settings actually load")
-        elif bypass_mode(data):
-            add("HAR-07", "FAIL", settings,
-                "settings set permissions.defaultMode to bypassPermissions — every tool call runs without asking",
-                "remove defaultMode or set it to default; bypass mode runs only inside a container or VM, set there and not in the project file")
-        else:
-            add("HAR-07", "PASS", settings, f"settings present ({settings})",
-                "keep default permission prompts on; bypass mode runs only inside a container or VM")
+    # HAR-07: settings (safety pillar - FAIL if missing)
+    # Every settings file counts, not the first one found: Claude Code
+    # merges them and .claude/settings.local.json wins, so a bypass there
+    # switches the prompts off whatever .claude/settings.json says.
+    settings_files = []
+    for name in SETTINGS_FILES:
+        path = os.path.join(root, *name.split("/"))
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            settings_files.append((name, read_json(path, root)))
+    settings = settings_files[0][0].replace("/", os.sep) if settings_files else None
+    bypass = [name for name, data in settings_files if bypass_mode(data)]
+    unread = [name for name, data in settings_files if not isinstance(data, dict)]
+    if bypass:
+        add("HAR-07", "FAIL", bypass[0].replace("/", os.sep),
+            f"{bypass[0]} sets permissions.defaultMode to bypassPermissions - every tool call runs without asking",
+            "remove defaultMode or set it to default; bypass mode runs only inside a container or VM, set there and not in the project file")
+    elif settings and unread and len(settings_files) > 1:
+        add("HAR-07", "FAIL", unread[0].replace("/", os.sep),
+            f"{unread[0]} is not a JSON object the audit can read (invalid JSON, not UTF-8, or not an object), "
+            "so the audit cannot tell whether it switches the permission prompts off",
+            "fix the file so it loads as a JSON object, or delete it")
+    elif settings and unread:
+        add("HAR-07", "WARN", settings,
+            "settings file exists but is not valid JSON holding a JSON object - the agent may ignore it",
+            "fix the JSON so the settings actually load")
+    elif settings:
+        add("HAR-07", "PASS", settings, f"settings present ({settings})",
+            "keep default permission prompts on; bypass mode runs only inside a container or VM")
     else:
         add("HAR-07", "FAIL", ".claude/settings.json",
-            "no settings/permissions file found — nothing sets permissions, model, timeouts, or what the agent may do without asking",
+            "no settings/permissions file found - nothing sets permissions, model, timeouts, or what the agent may do without asking",
             "create .claude/settings.json with permissions, model and timeouts")
 
-    # HAR-08: hooks (safety pillar — FAIL if missing)
+    # HAR-08: hooks (safety pillar - FAIL if missing)
     # A hook counts only when it is registered in settings AND there is a
     # recorded denial tied to a registered hook ID: a log event showing
     # the hook denied an action, naming the hook's ID as a field and an
-    # explicit outcome in that same event — a startup record for a hook
-    # named 'deny-...' earns no credit — or a test result in which one
+    # explicit outcome in that same event - a startup record for a hook
+    # named 'deny-...' earns no credit - or a test result in which one
     # case names the test ID, the hook ID, and the outcome together. A
     # bare test file with no evidence it ran does not count. A hook file
     # that merely exists gets no credit.
@@ -796,9 +937,9 @@ def audit(root):
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     hooks_registered = None
     hook_names = []
-    for name in (".claude/settings.json", ".claude/settings.local.json", "settings.json"):
+    for name in SETTINGS_FILES:
         p = os.path.join(root, name)
-        data = read_json(p)
+        data = read_json(p, root)
         if isinstance(data, dict) and data.get("hooks"):
             hooks_registered = name
             hooks_value = data["hooks"]
@@ -809,13 +950,19 @@ def audit(root):
                 # each entry also contributes the identities from its
                 # command: a log line matches EITHER the event type OR
                 # the command-derived name.
+                # An event type with no handler under it (an empty list,
+                # a matcher whose "hooks" list is empty) registers nothing,
+                # so its name is not an ID either.
                 for event_type, entries in hooks_value.items():
-                    hook_names.append(str(event_type))
+                    handlers = []
                     if isinstance(entries, list):
                         for entry in entries:
-                            hook_names.extend(_hook_entry_names(entry))
+                            handlers.extend(_hook_entry_names(entry))
                     elif isinstance(entries, dict):
-                        hook_names.extend(_hook_entry_names(entries))
+                        handlers.extend(_hook_entry_names(entries))
+                    if handlers:
+                        hook_names.append(str(event_type))
+                        hook_names.extend(handlers)
             elif isinstance(hooks_value, list):
                 for item in hooks_value:
                     if isinstance(item, dict):
@@ -827,19 +974,19 @@ def audit(root):
     if hooks_registered and evidence:
         add("HAR-08", "PASS", evidence,
             f"hooks registered in {hooks_registered} with a recorded denial tied to a registered hook ID ({evidence})",
-            "keep the run record — a hook with no recorded denial behind it gets no credit next time")
+            "keep the run record - a hook with no recorded denial behind it gets no credit next time")
     elif hooks_registered:
         add("HAR-08", "FAIL", hooks_registered,
-            "hooks are registered in settings but no recorded denial tied to a registered hook ID — a log event naming the hook ID and an explicit denial decision in that same event (a startup record for a hook named 'deny-...' earns no credit), or a test result where one case names the test ID, the hook ID, and the outcome together",
-            "trigger a denial and keep the log (for example .claude/hooks.log), naming the hook ID and the denial decision in the same event, or run the deny test and keep its output — a bare test file with no evidence it ran does not count")
+            "hooks are registered in settings but no recorded denial tied to a registered hook ID - a log event naming the hook ID and an explicit denial decision in that same event (a startup record for a hook named 'deny-...' earns no credit), or a test result where one case names the test ID, the hook ID, and the outcome together",
+            "trigger a denial and keep the log (for example .claude/hooks.log), naming the hook ID and the denial decision in the same event, or run the deny test and keep its output - a bare test file with no evidence it ran does not count")
     elif hook_files or hook_scripts:
         where = (hook_files or hook_scripts)[0]
         add("HAR-08", "FAIL", where,
-            "hook files exist but are not registered in settings — a file that merely exists is not a control",
+            "hook files exist but are not registered in settings - a file that merely exists is not a control",
             "register the hook in .claude/settings.json so the agent actually runs it")
     else:
         add("HAR-08", "FAIL", ".claude/settings.json",
-            "no hooks found — no hooks directory, no hook scripts, no hooks key in settings",
+            "no hooks found - no hooks directory, no hook scripts, no hooks key in settings",
             "add deny hooks in settings (see agent-harness-safety) so a forbidden action never runs")
 
     # HAR-09: goal file
@@ -852,35 +999,41 @@ def audit(root):
             "write the goal in plain words, and name it in CLAUDE.md so every session finds it")
     else:
         add("HAR-09", "WARN", "GOAL.md",
-            "no goal file found — the agent has no clear end goal to work toward",
+            "no goal file with text in it found - the agent has no clear end goal to work toward"
+            + unreadable_note("goal.md", "goals.md"),
             "create GOAL.md with the clear end goal for the build, in plain words")
 
     # HAR-10: progress file
     progress = find_file(root, ("PROGRESS.md", "progress.md"), ("", "progress"))
     if not progress:
         progress = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in walk_project(root)
-                         for f in filenames if f.upper().startswith("PROGRESS") and f.endswith(".md")), None)
+                         for f in filenames if f.upper().startswith("PROGRESS") and f.endswith(".md")
+                         and holds_text(root, os.path.join(dirpath, f))), None)
     if progress:
         add("HAR-10", "PASS", progress, "progress file present",
             "the agent must read it every session: what is done, what is next, what failed")
     else:
         add("HAR-10", "WARN", "PROGRESS.md",
-            "no progress file found — the agent re-discovers state instead of resuming from it",
+            "no progress file with text in it found - the agent re-discovers state instead of resuming from it"
+            + unreadable_note("progress.md"),
             "create PROGRESS.md with what is done, what is next, and what failed")
 
     # HAR-11: check script
     check = next((os.path.relpath(os.path.join(dirpath, f), root) for dirpath, _, filenames in walk_project(root)
-                  for f in filenames if re.match(r"^check.*\.(sh|py|js|ts)$", f)), None)
+                  for f in sorted(filenames) if CHECK_SCRIPT_RE.match(f)
+                  and holds_text(root, os.path.join(dirpath, f))), None)
     check_evidence = "check script"
     if not check:
-        pkg = read_json(os.path.join(root, "package.json"))
+        pkg = read_json(os.path.join(root, "package.json"), root)
         if isinstance(pkg, dict):
             scripts = pkg.get("scripts", {})
-            if isinstance(scripts, dict) and ("test" in scripts or "check" in scripts):
+            if isinstance(scripts, dict) and any(
+                    isinstance(scripts.get(key), str) and scripts[key].strip()
+                    and not NPM_PLACEHOLDER_RE.search(scripts[key]) for key in ("test", "check")):
                 check = "package.json"
                 check_evidence = "test/check script in package.json"
     if not check:
-        mk = read_text(os.path.join(root, "Makefile"))
+        mk = read_text(os.path.join(root, "Makefile"), root)
         if mk and re.search(r"^(check|test)\s*:", mk, re.MULTILINE):
             check = "Makefile"
             check_evidence = "check/test target in Makefile"
@@ -889,10 +1042,11 @@ def audit(root):
             "the script must gate human review: nothing reaches you unchecked")
     else:
         add("HAR-11", "WARN", "scripts/check.sh",
-            "no check script found — no check*.sh/.py, no test/check command, no Makefile target",
+            "no check script found - no check.sh/.py/.js/.ts (check, checks, check-NAME, check_NAME) with text in it, "
+            "no real test/check command in package.json, no Makefile target",
             "create a check script (tests, lint, or a checklist run) that gates human review")
 
-    # HAR-12: prompt as code — version control for system prompt files
+    # HAR-12: prompt as code - version control for system prompt files
     prompt_files = []
     for dirpath, dirnames, filenames in os.walk(root):
         prompt_files += [os.path.relpath(os.path.join(dirpath, f), root) for f in filenames
@@ -907,17 +1061,17 @@ def audit(root):
         status = git_status(root, rel) if (inside or b"").strip() == b"true" else None
         if not under_vc:
             add("HAR-12", "WARN", rel,
-                "system prompt file is not under version control — the Friday-edit rule says version the prompt like code",
+                "system prompt file is not under version control - the Friday-edit rule says version the prompt like code",
                 "commit the prompt file to git and review changes to it like code changes")
         elif status is None:
             add("HAR-12", "WARN", rel,
-                "system prompt file's git status is unknown — git is missing or cannot read this folder as a work tree",
+                "system prompt file's git status is unknown - git is missing or cannot read this folder as a work tree",
                 "make `git status` work in this folder, then audit again")
         elif status:
             recent = os.lstat(os.path.join(root, rel)).st_mtime > time.time() - RECENT_EDIT_SECONDS
             add("HAR-12", "WARN", rel,
                 f"system prompt file has uncommitted changes (git status: {status})"
-                + (" and was modified in the last day — re-run evals before trusting it" if recent else ""),
+                + (" and was modified in the last day - re-run evals before trusting it" if recent else ""),
                 "review the change like a code change and run evals before every prompt change")
         else:
             add("HAR-12", "PASS", rel, "system prompt file is versioned and clean",
@@ -961,22 +1115,26 @@ def main(argv=None):
 
     if args.json:
         print(json.dumps({"root": root, "failed": failed, "warnings": warned, "present": present,
-                          "not_applicable": not_applicable, "findings": findings}, indent=2))
+                          "not_applicable": not_applicable, "unreadable": sorted(UNREADABLE),
+                          "findings": findings}, indent=2))
         return exit_code
 
-    print(f"harness audit — {root}\n")
+    print(f"harness audit - {root}\n")
     for f in findings:
         state = {"PASS": "PRESENT", "N/A": "N/A"}.get(f["severity"], "MISSING")
-        print(f"{state}  {f['id']}  {f['file'] or '—'}  {f['message']}")
+        print(f"{state}  {f['id']}  {f['file'] or '-'}  {f['message']}")
         if f["remediation"]:
             print(f"        fix: {f['remediation']}")
     na = f", {not_applicable} not applicable" if not_applicable else ""
     print(f"\n{present} present, {failed} failed, {warned} warnings{na}.")
+    if UNREADABLE:
+        print(f"{len(UNREADABLE)} file(s) were not UTF-8 text and were not read, so they count as missing: "
+              + ", ".join(sorted(UNREADABLE)) + ". Save them as UTF-8.")
     print("This audit checks PRESENCE, not quality: a CLAUDE.md that exists can")
     print("still be wrong, and a hook that exists can still be bypassed. Read them.")
     if not_applicable:
         print("N/A controls were marked not applicable in harness-audit.json with")
-        print("a reason — check the reason still holds when the project changes.")
+        print("a reason - check the reason still holds when the project changes.")
     return exit_code
 
 

@@ -4,8 +4,13 @@
  *
  * Reconciled security model:
  *   - Mandatory SHA-256 pinning (servers/.pins.json covers every
- *     ./servers/<server>/<tool>.ts and servers/.servers.json); fails closed
- *     with exit 2 on MISSING_PINS or HASH_DRIFT. No --no-verify-pin flag.
+ *     ./servers/<server>/<tool>.ts and servers/.servers.json): a call of a
+ *     tool, from `call` or from callMCP in exec code, fails closed with
+ *     exit 2 on MISSING_PINS or HASH_DRIFT of that tool's file or of
+ *     servers/.servers.json. No --no-verify-pin flag. Once a pin
+ *     file exists, list and search check every pin first and exit 2 on a
+ *     changed, unpinned or missing tool file; before pin they print the
+ *     files as they are. verify checks every file (tests 121 and 122).
  *   - Monotonic policy tightening (tightenPolicy): servers/.servers.json is
  *     the immutable floor; caller --config can only add denyTools /
  *     privilegedTools or narrow allowedTools, never escalate callerRole.
@@ -22,17 +27,24 @@
  *     (SANDBOX_HOME_READABLE / SANDBOX_ROOT_READABLE) when it can; on Windows
  *     that happens while srt's profile read grant is in place. Declarative
  *     call (--where, --index, --full) runs zero JS eval.
- *   - Delta-RSS + Buffer.alloc guards on the worker process (under srt a
- *     child process the code starts is not counted) and, on timeout, a kill
- *     of the worker's process tree on Windows (taskkill /T /F) or process
- *     group on POSIX (-pid; a detached child is outside that group).
+ *   - Delta-RSS + Buffer.alloc guards on the worker process. srt sets no
+ *     memory limit of its own, so under srt on Linux the watchdog adds the
+ *     anonymous memory of the child processes the code starts; on macOS and
+ *     Windows a child is not counted. On timeout, a kill of the worker's
+ *     process tree on Windows (taskkill /T /F) or process group on POSIX
+ *     (-pid). Under srt on Linux that ends the sandbox with every process
+ *     in it, a detached child included; with no sandbox a detached child
+ *     is outside the group and survives. Shown by tests 112 to 114 on
+ *     Linux; not run on macOS or Windows.
  *   - The worker starts with API keys stripped from its own environment.
  *     With --os-sandbox none the code runs in a worker thread, in an empty
  *     folder of its own, under Node's permission model: no file read or
  *     write, no child process, no further thread, no native add-on. The
- *     network and signals to other processes stay open, and Node does not
- *     offer the model as a guarantee against malicious code. See
- *     NO_ISOLATION_LIMITS.
+ *     bridge also switches off node:sqlite, signals to other processes, V8
+ *     flag changes, the inspector and a listen on a Unix-socket path for
+ *     that code. The network stays open, including services on this
+ *     machine, and Node does not offer the model as a guarantee against
+ *     malicious code. See NO_ISOLATION_LIMITS.
  *   - Privacy tokeniser: gitleaks-attributed (MIT) secret shapes + Unicode /
  *     Arabic emails, Luhn credit cards (before phone), IBANs, JWTs, SSNs,
  *     phones, plus post-scrub raw and base64-decoded leak verification.
@@ -97,18 +109,56 @@ const CARD_RE = /(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])/g;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
+// Two shapes PHONE_RE also matches and that are not phone numbers: an IPv4 address (four groups of up to
+// three digits, each 255 at most, joined by dots) and a row of years (2024 2025 2026).
+function notAPhone(match) {
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(match);
+  if (ip && ip.slice(1).every((part) => Number(part) <= 255)) return true;
+  return /^(?:19|20)\d{2}(?:[ .](?:19|20)\d{2}){2}$/.test(match);
+}
 const PHONE_RE = /(?<!\w)(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{2,4}\)|\d{2,4})[-.\s]\d{3,4}[-.\s]\d{3,4}(?!\w)/g;
 // Proper credential shapes (gitleaks MIT, https://github.com/gitleaks/gitleaks config/gitleaks.toml)
 // Scoped by exact prefix + length so ordinary words and docs URLs starting with sk/pk survive unchanged.
-const BEARER_RE = /\b(?:Bearer\s+[A-Za-z0-9._\-]{20,}|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{24,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20,}|AIza[0-9A-Za-z_\-]{35})\b/g;
+const BEARER_RE = /\b(?:Bearer\s+[A-Za-z0-9._\-]{20,}|Bearer\s+(?=[A-Za-z0-9._\-]*\d)[A-Za-z0-9._\-]{12,19}(?![A-Za-z0-9._\-])|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{24,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20,}|AIza[0-9A-Za-z_\-]{35})\b/g;
 const EXTRA_SECRET_RES = [
   /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g,
   /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/g,
+  // Added in the max test: shapes with a fixed vendor prefix, so ordinary words are left alone.
+  /\bnpm_[A-Za-z0-9]{36}\b/g,
+  /\bhf_[A-Za-z0-9]{30,}\b/g,
+  /\bpypi-[A-Za-z0-9_-]{50,}/g,
+  /\bdo[por]_v1_[a-f0-9]{64}\b/g,
+  /\bwhsec_[A-Za-z0-9]{24,}\b/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+  /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9+/_-]{20,}/g,
+  /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]{30,}/g,
+  /\b\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9/])1\/\/0[A-Za-z0-9_-]{30,}/g,
 ];
+// user:password@host in an address: the password part only.
+const URL_PASSWORD_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]{3,})(?=@)/gi;
+// "Basic <base64>": a token only when the value decodes to printable user:password text.
+const BASIC_AUTH_RE = /\b(Basic\s+)([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9+/=])/g;
+// A Cookie or Set-Cookie header line: everything after the name.
+const COOKIE_RE = /\b((?:Set-)?Cookie:[ \t]*)([^\r\n]*=[^\r\n]{8,})/g;
+// The body of a PEM private key whose BEGIN line is missing: base64 lines, then the END line.
+const PEM_TAIL_RE = /(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/=]{16,}(?:\s|\\r|\\n)+)+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 const PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
-const KV_SECRET_RE = /\b((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret)\s*[=:]\s*)([^\s;,&"']{6,})/gi;
+// key = value and key: value. The key may carry a prefix (DB_PASSWORD, aws_secret_access_key) and quotes
+// ("password": "..."); a quoted value is taken up to its closing quote, spaces included.
+const KV_KEY =
+  "(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|" +
+  "client[_-]?secret|secret[_-]?access[_-]?key|account[_-]?key|private[_-]?key)";
+const KV_SECRET_RE = new RegExp(
+  "(?<![A-Za-z0-9_.-])((?:[A-Za-z0-9]+[_.-])*" + KV_KEY + "(?:\\\\?[\"'])?\\s*[=:]\\s*)" +
+    "(?:(\\\\?[\"'])([^\"'\\\\\\r\\n]{6,})|([^\\s;,&\"']{6,}))",
+  "gi"
+);
+// A value that is plainly not a secret: a type name in code, a placeholder, or a token this tokeniser wrote.
+const KV_NOT_A_SECRET_RE =
+  /^(?:string|number|boolean|object|undefined|required|optional|<[^>]*>?|\$\{[^}]*\}?|\{\{.*|\*{3,}|x{6,}|\.{3,}|\[(?:SECRET|EMAIL|PHONE|CARD|IBAN|JWT|SSN|ENCODED)_\d+\])[;,)\]}]*$/i;
 const BASE64_BLOB_RE = /[A-Za-z0-9+/_-]{20,}={0,2}/g;
 // Base64 broken into lines, as mail bodies are (76 characters a line): a full line, then more lines, each after a line
 // break. The break is matched as it stands in a string (\n, \r\n) and as JSON text writes it (a backslash and n).
@@ -193,9 +243,16 @@ function extractFieldRaw(objText, field) {
   let depth = 0;
   let i = 0;
   const keyRe = new RegExp(`^${field}\\s*:`);
+  // A key may also be written as a string, as in JSON: "name": or 'name':. It counts only where a key can
+  // stand, straight after the opening brace or a comma of this object, so a string value is never read as a key.
+  const quotedKeyRe = new RegExp(`^(['"])${field}\\1\\s*:`);
+  let keyPosition = false;
   while (i < objText.length) {
     const ch = objText[i];
-    if (ch === "'" || ch === '"' || ch === "`") {
+    const quotedKey =
+      depth === 1 && keyPosition && (ch === "'" || ch === '"') ? quotedKeyRe.exec(objText.slice(i)) : null;
+    if ((ch === "'" || ch === '"' || ch === "`") && !quotedKey) {
+      keyPosition = false;
       const q = ch;
       i += 1;
       while (i < objText.length && objText[i] !== q) {
@@ -209,12 +266,16 @@ function extractFieldRaw(objText, field) {
       i = end === -1 ? objText.length : end + 1;
     } else if (ch === "{") {
       depth += 1;
+      keyPosition = depth === 1;
     } else if (ch === "}") {
       depth -= 1;
+      keyPosition = false;
     } else if (depth === 1) {
+      if (ch === ",") keyPosition = true;
+      else if (!/\s/.test(ch)) keyPosition = false;
       const prev = i === 0 ? "" : objText[i - 1];
-      if (!/[A-Za-z0-9_$]/.test(prev)) {
-        const m = keyRe.exec(objText.slice(i));
+      if (quotedKey || !/[A-Za-z0-9_$]/.test(prev)) {
+        const m = quotedKey || keyRe.exec(objText.slice(i));
         if (m) {
           let start = i + m[0].length;
           while (start < objText.length && /\s/.test(objText[start])) start += 1;
@@ -261,10 +322,48 @@ function unquoteString(raw) {
   return null;
 }
 
+// The text with every comment and the inside of every string literal turned into spaces (line breaks
+// kept, same length). The export is looked for in this copy, so a commented-out `export const x = {`
+// above the real one is not read as the tool (test 118).
+export function blankCommentsAndStrings(text) {
+  const out = text.split("");
+  const blank = (from, to) => {
+    for (let k = from; k < Math.min(to, out.length); k += 1) {
+      if (out[k] !== "\n") out[k] = " ";
+    }
+  };
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const start = i + 1;
+      i += 1;
+      while (i < text.length && text[i] !== ch) {
+        if (text[i] === "\\") i += 1;
+        i += 1;
+      }
+      blank(start, i);
+    } else if (ch === "/" && text[i + 1] === "/") {
+      const start = i;
+      while (i < text.length && text[i] !== "\n") i += 1;
+      blank(start, i);
+      continue;
+    } else if (ch === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      const end = close === -1 ? text.length : close + 2;
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return out.join("");
+}
+
 export function parseToolFile(filePath, root) {
   const text = fs.readFileSync(filePath, "utf8");
   const exportRe = /export\s+(?:const|let|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?::[^=]+)?=\s*\{/;
-  const match = exportRe.exec(text);
+  const match = exportRe.exec(blankCommentsAndStrings(text));
   if (!match) {
     throw new BridgeError("INVALID_TOOL_FILE", `no exported tool object in ${relPosix(root, filePath)}`);
   }
@@ -417,6 +516,17 @@ export function verifyPins(root, targetRel = null) {
     if (fs.existsSync(repoPolicyPath(root)) && !(polRel in manifest.files)) {
       toCheck.push(polRel);
     }
+    // A tool file on disk that the manifest does not list was never reviewed:
+    // "all hashes match" would be untrue for the catalogue as it stands.
+    let onDisk = [];
+    try {
+      onDisk = listToolFiles(root).map((f) => relPosix(root, f));
+    } catch {
+      onDisk = [];
+    }
+    for (const rel of onDisk) {
+      if (!(rel in manifest.files)) toCheck.push(rel);
+    }
   }
 
   for (const rel of new Set(toCheck)) {
@@ -447,6 +557,25 @@ export function verifyPins(root, targetRel = null) {
   };
 }
 
+// list and search print names, descriptions and schemas straight from the
+// tool files, and that text is what a model reads. Before `pin` there is no
+// reviewed state, so the files are printed as they are (generate, read, then
+// pin). Once a pin file exists, a tool file that was changed, added or removed
+// after the pin was not reviewed, so nothing is printed and the run exits 2.
+export function refuseChangedCatalogue(root) {
+  if (!fs.existsSync(pinPath(root))) return;
+  const check = verifyPins(root);
+  if (!check.ok) {
+    const d = check.drifts[0];
+    const more = check.drifts.length > 1 ? ` and ${check.drifts.length - 1} more` : "";
+    throw new BridgeError(
+      "HASH_DRIFT",
+      `refusing to print the catalogue: ${d.reason} on ${d.file}${more} (run 'verify' for the list, review the change, then 'pin')`,
+      check.drifts
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Privacy tokeniser (gitleaks patterns + Unicode emails + Luhn cards + base64 guard)
 // ---------------------------------------------------------------------------
@@ -469,7 +598,10 @@ function luhnOk(digits) {
 
 function hasAnySensitivePattern(text) {
   const s = String(text || "");
-  if (new RegExp(EMAIL_RE.source, "u").test(s)) return "email";
+  // The same two exceptions as scrubString: an SSH remote is no mailbox, an IPv4 address or a row of years no phone.
+  for (const m of s.matchAll(new RegExp(EMAIL_RE.source, "gu"))) {
+    if (!(m[0].startsWith("git@") && s[m.index + m[0].length] === ":")) return "email";
+  }
   if (new RegExp(PEM_RE.source).test(s)) return "secret";
   if (new RegExp(JWT_RE.source).test(s)) return "jwt";
   if (new RegExp(BEARER_RE.source).test(s)) return "secret";
@@ -482,7 +614,9 @@ function hasAnySensitivePattern(text) {
     const digits = m[0].replace(/\D/g, "");
     if (luhnOk(digits)) return "card";
   }
-  if (new RegExp(PHONE_RE.source).test(s)) return "phone";
+  for (const m of s.matchAll(new RegExp(PHONE_RE.source, "g"))) {
+    if (!notAPhone(m[0])) return "phone";
+  }
   return null;
 }
 
@@ -531,23 +665,51 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
   }
 
   function scrubString(input) {
+    try {
+      return scrubStringUnchecked(input);
+    } catch (err) {
+      // One unbroken value of several million characters overruns the pattern engine's stack (RangeError).
+      // Nothing is returned then: an unchecked value must not reach the caller.
+      if (err instanceof RangeError) {
+        throw new BridgeError(
+          "VALUE_TOO_LONG",
+          `one text value of ${String(input).length} characters is too long to check for private data, so nothing was returned; ask the tool for less (a filter, a page or a smaller field)`
+        );
+      }
+      throw err;
+    }
+  }
+
+  function scrubStringUnchecked(input) {
     let out = String(input);
-    // Order: JWT -> Bearer/vendor secrets -> gitleaks secrets -> Unicode email -> IBAN -> Luhn card -> SSN -> phone
+    // Order: PEM -> JWT -> key=value -> Bearer/vendor secrets -> gitleaks secrets -> Unicode email -> IBAN -> Luhn card -> SSN -> phone
     out = out.replace(PEM_RE, (m) => tokenFor("SECRET", m));
+    out = out.replace(PEM_TAIL_RE, (m) => tokenFor("SECRET", m));
     out = out.replace(JWT_RE, (m) => tokenFor("JWT", m));
-    out = out.replace(KV_SECRET_RE, (m, lead, value) => lead + tokenFor("SECRET", value));
+    out = out.replace(COOKIE_RE, (m, lead, value) => lead + tokenFor("SECRET", value));
+    out = out.replace(URL_PASSWORD_RE, (m, lead, value) => lead + tokenFor("SECRET", value));
+    out = out.replace(BASIC_AUTH_RE, (m, lead, value) => {
+      const text = Buffer.from(value, "base64").toString("latin1");
+      return /^[\x20-\x7e]+:[\x20-\x7e]+$/.test(text) ? lead + tokenFor("SECRET", value) : m;
+    });
+    out = out.replace(KV_SECRET_RE, (m, lead, quote, quoted, bare) => {
+      const value = quoted !== undefined ? quoted : bare;
+      if (KV_NOT_A_SECRET_RE.test(value)) return m;
+      return lead + (quote || "") + tokenFor("SECRET", value);
+    });
     out = out.replace(BEARER_RE, (m) => tokenFor("SECRET", m));
     for (const re of EXTRA_SECRET_RES) {
       out = out.replace(re, (m) => tokenFor("SECRET", m));
     }
-    out = out.replace(EMAIL_RE, (m) => tokenFor("EMAIL", m));
+    // git@host:owner/repo is an SSH remote, not a mailbox.
+    out = out.replace(EMAIL_RE, (m, at, whole) => (m.startsWith("git@") && whole[at + m.length] === ":" ? m : tokenFor("EMAIL", m)));
     out = out.replace(IBAN_RE, (m) => tokenFor("IBAN", m));
     out = out.replace(CARD_RE, (m) => {
       const digits = m.replace(/\D/g, "");
       return luhnOk(digits) ? tokenFor("CARD", m) : m;
     });
     out = out.replace(SSN_RE, (m) => tokenFor("SSN", m));
-    out = out.replace(PHONE_RE, (m) => tokenFor("PHONE", m));
+    out = out.replace(PHONE_RE, (m) => (notAPhone(m) ? m : tokenFor("PHONE", m)));
     return scrubEncoded(out);
   }
 
@@ -931,16 +1093,115 @@ export function serverEntryProblems(name, entry, { strict = true } = {}) {
     const hasUrl = has("url") || has("serverUrl");
     if (type === "mock") {
       if (!has("fixturePath")) problems.push(`${who}: type "mock" needs "fixturePath"`);
+      if (hasUrl || has("command")) problems.push(`${who}: it has "${hasUrl ? "url" : "command"}", but "type" is "mock"; a mock server reads its fixture only`);
     } else if (type === "stdio") {
       if (!has("command")) problems.push(`${who}: type "stdio" needs "command"`);
+      if (hasUrl) problems.push(`${who}: it has an address, but "type" is "stdio"; give "command" or an address, not both`);
     } else if (type !== null) {
       if (!hasUrl) problems.push(`${who}: type "${type}" needs "url" or "serverUrl"`);
+      if (has("command")) problems.push(`${who}: it has "command", but "type" is "${type}"; give "command" or an address, not both`);
     } else if (!hasUrl && !has("command")) {
       problems.push(`${who}: no transport; give "url" or "serverUrl", or "command", or type "mock" with "fixturePath"`);
+    } else if (hasUrl && has("command")) {
+      problems.push(`${who}: two transports, an address and "command"; the bridge would use the address and never start the command, so give one`);
+    }
+    if (has("url") && has("serverUrl") && typeof entry.url === "string" && typeof entry.serverUrl === "string" && entry.url !== entry.serverUrl) {
+      problems.push(`${who}: "url" and "serverUrl" differ; give one address`);
     }
   }
   return problems;
 }
+
+// A server name becomes a folder under servers/ and a key in the server map.
+// "__proto__" as a key replaces the prototype of that map (an entry inside it
+// then answers for any server name and skips every check), so it is refused
+// in every file. The bridge's own files also refuse names that cannot be a
+// folder name.
+export function serverNameProblem(name, { strict = true } = {}) {
+  if (name === "__proto__") {
+    return `server ${quoteKey(name)}: this name cannot be used for a server`;
+  }
+  if (!strict) return null;
+  if (name.trim() === "") return "a server has an empty name";
+  if (!isSafeName(name)) {
+    return `server ${quoteKey(name)}: a server name is used as a folder name under servers/ and may hold letters, digits, '.', '_' and '-' only (128 at most, starting with a letter or digit); a server with another name could never be called`;
+  }
+  return null;
+}
+
+// Which transport a server entry uses. A stated type decides; without one an
+// address wins over a command (the bridge's own files refuse an entry with both).
+export function transportOf(cfg) {
+  if (!cfg || typeof cfg !== "object") return null;
+  if (cfg.type === "mock") return "mock";
+  if (cfg.type === "stdio" && cfg.command) return "stdio";
+  if (cfg.url || cfg.serverUrl || cfg.type === "http") return "http";
+  if (cfg.command) return "stdio";
+  return null;
+}
+
+// Own entries only: "constructor" or "toString" must not find Object.prototype.
+export function findServer(servers, name) {
+  if (!servers || typeof name !== "string") return null;
+  if (!Object.prototype.hasOwnProperty.call(servers, name)) return null;
+  const cfg = servers[name];
+  return isPlainObject(cfg) ? cfg : null;
+}
+
+// JSON.parse keeps the last of two equal keys without a word. In a deny file
+// that silently drops a rule ("denyTools" written twice, "authPolicy" written
+// twice), so the text is walked once more and every key seen twice in one
+// object is reported with the path of that object. `text` must be valid JSON.
+export function duplicateJsonKeys(text) {
+  const found = [];
+  const stack = [];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < n && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top && top.keys && top.expectKey) {
+        let key = text.slice(i + 1, j);
+        if (key.includes("\\")) {
+          try { key = JSON.parse(text.slice(i, j + 1)); } catch { /* keep the raw text */ }
+        }
+        if (top.keys.has(key)) found.push({ key, path: top.path });
+        top.keys.add(key);
+        top.lastKey = key;
+        top.expectKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      const top = stack[stack.length - 1];
+      const here = !top ? [] : top.keys ? [...top.path, top.lastKey] : [...top.path, "[]"];
+      stack.push(ch === "{" ? { keys: new Set(), expectKey: true, lastKey: null, path: here } : { keys: null, path: here });
+    } else if (ch === "}" || ch === "]") {
+      stack.pop();
+    } else if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top && top.keys) top.expectKey = true;
+    }
+    i += 1;
+  }
+  return found;
+}
+
+function duplicateKeyProblems(text, { only = null } = {}) {
+  const problems = [];
+  for (const { key, path: at } of duplicateJsonKeys(text)) {
+    if (only && !only(key, at)) continue;
+    const where = at.length === 0 ? "at the top level" : `inside ${at.map((part) => quoteKey(part)).join(" > ")}`;
+    problems.push(`${quoteKey(key)} is written twice ${where}`);
+  }
+  return problems;
+}
+
+const DUPLICATE_KEY_NOTE = "JSON keeps only the last of two equal keys, so the first would be dropped without a word";
 
 export function validateConfigKeys(cfg, label) {
   if (!isPlainObject(cfg)) {
@@ -978,6 +1239,11 @@ export function validateConfigKeys(cfg, label) {
       problems.push(`"mcpServers" must be a JSON object of named servers, but it is ${jsonTypeName(cfg.mcpServers)}`);
     } else {
       for (const [name, entry] of Object.entries(cfg.mcpServers)) {
+        const nameProblem = serverNameProblem(name, { strict: true });
+        if (nameProblem) {
+          problems.push(nameProblem);
+          continue;
+        }
         const found = serverEntryProblems(name, entry, { strict: true });
         if (found.length > 0) serverProblem = true;
         problems.push(...found);
@@ -998,19 +1264,41 @@ export function validateConfigKeys(cfg, label) {
 // (null); present but unreadable or not JSON is refused. `lost` says what the
 // bridge would run without, `fix` what the reader can do about it.
 function readConfigJsonStrict(file, label, { lost, fix, emptyIsAbsent = false }) {
-  if (!fs.existsSync(file)) return null;
-  let text;
+  // lstat, not existsSync: a link to itself or to nothing is "not there" for
+  // existsSync, and a policy file like that was then read as "no policy".
   try {
-    text = fs.readFileSync(file, "utf8");
+    fs.lstatSync(file);
   } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null;
     throw new BridgeError(
       "INVALID_CONFIG",
       `${label} exists but cannot be read (${(err && err.code) || "read error"}); refusing to run without ${lost}`
     );
   }
+  let bytes;
+  try {
+    bytes = fs.readFileSync(file);
+  } catch (err) {
+    const code = (err && err.code) || "read error";
+    const why = code === "ELOOP" || code === "ENOENT" ? `${code}: it is a link that leads nowhere` : code;
+    throw new BridgeError(
+      "INVALID_CONFIG",
+      `${label} exists but cannot be read (${why}); refusing to run without ${lost}`
+    );
+  }
+  let text;
+  try {
+    // fatal: bytes that are not UTF-8 used to be replaced and the file read anyway.
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new BridgeError(
+      "INVALID_CONFIG",
+      `${label} is not valid UTF-8 (it may be saved as UTF-16 or Latin-1; save it as UTF-8 without BOM); refusing to run without ${lost}. ${fix}`
+    );
+  }
   if (emptyIsAbsent && text.trim() === "") return null;
   try {
-    return { value: JSON.parse(text) };
+    return { value: JSON.parse(text), text };
   } catch {
     const why =
       text.trim() === ""
@@ -1026,6 +1314,13 @@ function readConfigJsonStrict(file, label, { lost, fix, emptyIsAbsent = false })
   }
 }
 
+function refuseDuplicateKeys(text, label, options = {}) {
+  const problems = duplicateKeyProblems(text, options);
+  if (problems.length > 0) {
+    throw new BridgeError("INVALID_CONFIG", `${label}: ${problems.slice(0, 5).join("; ")}. ${DUPLICATE_KEY_NOTE}, so the file is refused`);
+  }
+}
+
 // servers/.servers.json is the policy floor. A file that is there but cannot
 // be read as JSON used to count as absent, so its deny rules vanished without
 // a word. Absent stays fine (null); present but unreadable is refused.
@@ -1038,6 +1333,7 @@ function readRepoPolicyFile(root) {
   if (!read) return null;
   // null, false or 0 are valid JSON but no policy: refused here, never read as "absent".
   validateConfigKeys(read.value, label);
+  refuseDuplicateKeys(read.text, label);
   return read.value;
 }
 
@@ -1077,13 +1373,18 @@ export function loadHomeServers(home = os.homedir()) {
         `${label} must hold one JSON object, but it holds ${jsonTypeName(cfg)}; refusing to run without the servers it defines`
       );
     }
+    // Only the part the bridge reads is checked for keys written twice.
+    const inServers = (key, at) => (at.length === 0 && key === "mcpServers") || at[0] === "mcpServers";
+    refuseDuplicateKeys(read.text, label, { only: inServers });
     if (!("mcpServers" in cfg) || cfg.mcpServers === null) continue;
     const problems = [];
     if (!isPlainObject(cfg.mcpServers)) {
       problems.push(`"mcpServers" must be a JSON object of named servers, but it is ${jsonTypeName(cfg.mcpServers)}`);
     } else {
       for (const [name, entry] of Object.entries(cfg.mcpServers)) {
-        problems.push(...serverEntryProblems(name, entry, { strict: false }));
+        const nameProblem = serverNameProblem(name, { strict: false });
+        if (nameProblem) problems.push(nameProblem);
+        else problems.push(...serverEntryProblems(name, entry, { strict: false }));
       }
     }
     if (problems.length > 0) {
@@ -1113,14 +1414,23 @@ export function loadServerConfigs(root, explicitConfigPath = null) {
 
   if (explicitConfigPath) {
     const abs = path.resolve(explicitConfigPath);
-    if (!fs.existsSync(abs)) {
+    let expThere = true;
+    try {
+      fs.lstatSync(abs);
+    } catch (err) {
+      expThere = !(err && (err.code === "ENOENT" || err.code === "ENOTDIR"));
+    }
+    if (!expThere) {
       throw new BridgeError("MISSING_CONFIG", `config file not found: ${toPosix(abs)}`);
     }
-    const exp = readJsonSafe(abs);
-    if (!exp) {
-      throw new BridgeError("INVALID_CONFIG", `cannot parse config JSON: ${toPosix(abs)}`);
-    }
-    validateConfigKeys(exp, `config file ${toPosix(abs)}`);
+    const expLabel = `config file ${toPosix(abs)}`;
+    const expRead = readConfigJsonStrict(abs, expLabel, {
+      lost: "the servers and rules it defines",
+      fix: "Fix the file, or leave --config out",
+    });
+    const exp = expRead ? expRead.value : null;
+    validateConfigKeys(exp, expLabel);
+    refuseDuplicateKeys(expRead.text, expLabel);
     if (exp.mcpServers) {
       const repoNames = new Set(Object.keys((localCfg && localCfg.mcpServers) || {}));
       for (const [name, def] of Object.entries(exp.mcpServers)) {
@@ -1456,17 +1766,18 @@ export async function invokeMcpDirect({
     );
   }
 
-  const cfg = servers[server];
+  const cfg = findServer(servers, server);
   if (!cfg) {
     throw new BridgeError("UNKNOWN_SERVER", `MCP server '${server}' is not configured`);
   }
 
   let result;
-  if (cfg.type === "mock") {
+  const transport = transportOf(cfg);
+  if (transport === "mock") {
     result = mockMcpCall(cfg, tool, args);
-  } else if (cfg.url || cfg.serverUrl || cfg.type === "http") {
+  } else if (transport === "http") {
     result = await httpMcpRequest(cfg, "tools/call", { name: tool, arguments: args || {} }, timeoutMs);
-  } else if (cfg.command) {
+  } else if (transport === "stdio") {
     result = await stdioMcpRequest(cfg, "tools/call", { name: tool, arguments: args || {} }, timeoutMs);
   } else {
     throw new BridgeError("INVALID_SERVER", `unsupported transport for server '${server}'`);
@@ -1571,20 +1882,30 @@ function applyDeclarativeSelection(rows, { where, index, fullMode, limit }) {
 // OS Sandbox via anthropics/sandbox-runtime (srt, Apache-2.0) + RSS & tree caps
 // ---------------------------------------------------------------------------
 
-// What --os-sandbox none leaves open. Each point is proven by a test in
-// scripts/tests/codemode.test.mjs (57 to 59); keep the two in step.
+// What --os-sandbox none blocks and leaves open. Each point is proven by a test
+// in scripts/tests/codemode.test.mjs (57 to 59, 89 to 94); keep the two in step.
 export const NO_ISOLATION_LIMITS =
   "no OS sandbox. The code runs in a worker thread under Node's permission model, with no API keys in its environment: " +
   "it cannot read or write files, start a child process, start a worker thread or load a native add-on. " +
-  "Not blocked: the network and signals to your other processes. " +
+  "The bridge also switches off what that model does not cover: node:sqlite, signals to other processes, V8 flag changes, the inspector and a listen on a Unix-socket path. " +
+  "Not blocked: the network, including services on this machine, and the code can see your user name, home path and host name. " +
   "Node describes this model as a seat belt for trusted code, not a guarantee against malicious code, so use srt for code you do not trust";
 
-// What the timeout kill reaches. POSIX kills the worker's process group, so a
-// child that left the group (detached) is not reached unless an OS sandbox ends it.
-export const TIMEOUT_KILL_NOTE =
-  process.platform === "win32"
-    ? "the worker's process tree was killed with taskkill /T /F"
-    : "the worker's process group was killed; a detached process it started is not in that group";
+// What the timeout kill reaches, said per system and only as far as a run has
+// shown it. POSIX kills the worker's process group. Under srt on Linux that
+// ends the sandbox, and the sandbox takes every process in it along, a
+// detached one included (test 113 of scripts/tests/codemode.test.mjs; with no
+// sandbox the same child survives the same kill). Not run on macOS, where
+// srt has no process list of its own, so the note stays careful there. With
+// --os-sandbox none the code cannot start a child process at all (test 58).
+export function timeoutKillNote({ srt = false, platform = process.platform } = {}) {
+  if (platform === "win32") return "the worker's process tree was killed with taskkill /T /F";
+  if (!srt) return "the worker's process group was killed; the code could not start a child process";
+  if (platform === "linux") {
+    return "the worker's process group was killed and the srt sandbox was ended with every process in it, a detached one included";
+  }
+  return "the worker's process group was killed; a detached process it started is not in that group, and whether srt ends it was not run on macOS";
+}
 
 function buildKeylessEnv() {
   const safe = {};
@@ -1882,8 +2203,22 @@ function srtLaunch(srtPath, root, memoryMb, bootstrapSource, runPayload) {
 //     one thread whose own flags are the permission flag alone: no file
 //     access, no child process, no further thread. The supervisor passes
 //     stdin and stdout through and watches the memory.
-// Not blocked by Node's permission model: the network, and signals to other
-// processes. Node documents the model as a seat belt for trusted code.
+//   - Node's permission model does not cover everything. Measured on Node
+//     22.23 and 24.22: node:sqlite read and created files, process.kill sent
+//     signals (a SIGUSR1 to the bridge opened the Node debugger on
+//     127.0.0.1:9229, and the code then ran anything inside the bridge
+//     through that port), v8.setFlagsFromString made V8 write trace files,
+//     and a listen on a Unix-socket path left a socket file. So the worker
+//     gets --no-experimental-sqlite where this Node knows the flag, and
+//     NO_SANDBOX_LOCKDOWN runs in it before any caller code: it refuses to
+//     go on when the permission model is off or node:sqlite still loads, and
+//     it replaces process.kill, process._kill, v8.setFlagsFromString,
+//     os.setPriority, the inspector session and the Unix-socket listen with
+//     functions that throw ERR_ACCESS_DENIED. The bridge itself ignores
+//     SIGUSR1 so that no signal can open its debugger.
+// Not blocked: the network, including services on this machine. The code can
+// also see the user name, home path and host name. Node documents the model
+// as a seat belt for trusted code; the lockdown is the same kind of belt.
 export function pickPermissionFlag(allowedFlags = process.allowedNodeEnvironmentFlags) {
   if (!allowedFlags.has("--allow-worker")) return null;
   if (allowedFlags.has("--permission")) return "--permission";
@@ -1891,8 +2226,58 @@ export function pickPermissionFlag(allowedFlags = process.allowedNodeEnvironment
   return null;
 }
 
+// Runs in the worker thread before the worker source, under --os-sandbox none only.
+export const NO_SANDBOX_LOCKDOWN = [
+  '(() => {',
+  '  const _stop = (why) => {',
+  '    try { require("node:fs").writeSync(1, JSON.stringify({ type: "error", code: "NO_PERMISSION_MODEL", message: "--os-sandbox none refused to run the code: " + why }) + "\\n"); } catch {}',
+  '    process.exit(2);',
+  '  };',
+  '  const _perm = process.permission;',
+  '  if (!_perm || typeof _perm.has !== "function") _stop("Node\'s permission model is not on in the worker thread");',
+  '  for (const _scope of ["fs.read", "fs.write", "child", "worker"]) {',
+  '    if (_perm.has(_scope)) _stop("the worker thread still holds the " + _scope + " permission");',
+  '  }',
+  '  let _sqlite = false;',
+  '  try { require("node:sqlite"); _sqlite = true; } catch {}',
+  '  if (_sqlite) _stop("node:sqlite can still be loaded, and Node\'s permission model does not cover the files it opens");',
+  '  const _deny = (what) => function denied() {',
+  '    const e = new Error("Access to this API has been restricted: " + what + " is switched off under --os-sandbox none");',
+  '    e.code = "ERR_ACCESS_DENIED";',
+  '    throw e;',
+  '  };',
+  '  const _lock = (obj, name, fn) => {',
+  '    Object.defineProperty(obj, name, { value: fn, writable: false, configurable: false, enumerable: true });',
+  '  };',
+  '  try {',
+  '    _lock(process, "kill", _deny("process.kill"));',
+  '    _lock(process, "_kill", _deny("process._kill"));',
+  '    _lock(process, "_debugProcess", _deny("process._debugProcess"));',
+  '    _lock(process, "_debugEnd", _deny("process._debugEnd"));',
+  '    _lock(require("node:v8"), "setFlagsFromString", _deny("v8.setFlagsFromString"));',
+  '    _lock(require("node:os"), "setPriority", _deny("os.setPriority"));',
+  '    const _inspector = require("node:inspector");',
+  '    for (const _name of ["open", "waitForDebugger"]) _lock(_inspector, _name, _deny("inspector." + _name));',
+  '    for (const _name of ["connect", "connectToMainThread", "post"]) _lock(_inspector.Session.prototype, _name, _deny("an inspector session"));',
+  '    const _net = require("node:net");',
+  '    const _listen2 = _net.Server.prototype._listen2;',
+  '    const _denySocketPath = _deny("a listen on a Unix-socket path");',
+  '    _lock(_net.Server.prototype, "_listen2", function _listen2Guard(address, port, addressType, ...rest) {',
+  '      if (typeof address === "string" && port === -1 && addressType === -1) _denySocketPath();',
+  '      return _listen2.call(this, address, port, addressType, ...rest);',
+  '    });',
+  '    _lock(_net, "_createServerHandle", _deny("net._createServerHandle"));',
+  '    require("node:module").syncBuiltinESMExports();',
+  '  } catch (err) {',
+  '    _stop("the lockdown could not be put in place (" + ((err && err.message) || err) + ")");',
+  '  }',
+  '})();',
+].join("\n");
+
 const NO_SANDBOX_SUPERVISOR = [
   '"use strict";',
+  '// A SIGUSR1 would open the Node debugger in this process: ignore it.',
+  'if (process.platform !== "win32") process.on("SIGUSR1", () => {});',
   'const { Worker } = require("node:worker_threads");',
   'const fs = require("node:fs");',
   'const MAX_RSS_BYTES = __MAX_RSS_BYTES__;',
@@ -1902,7 +2287,7 @@ const NO_SANDBOX_SUPERVISOR = [
   'let watchdog = null;',
   'const worker = new Worker(__WORKER_SOURCE__, {',
   '  eval: true,',
-  '  execArgv: [__PERMISSION_FLAG__],',
+  '  execArgv: __WORKER_FLAGS__,',
   '  stdin: true,',
   '  resourceLimits: { maxOldGenerationSizeMb: capMb },',
   '});',
@@ -1943,9 +2328,13 @@ export function noSandboxLaunch({ memoryMb, workerSource, allowedFlags = process
       `this Node (${process.version}) has no permission model (--permission with --allow-worker), so --os-sandbox none would run the code with no limits at all; use Node 22 or later, or srt`
     );
   }
+  // node:sqlite opens files past the permission model: switched off by flag
+  // where this Node knows it, and checked again inside the worker either way.
+  const workerFlags = [flag];
+  if (allowedFlags.has("--experimental-sqlite")) workerFlags.push("--no-experimental-sqlite");
   const supervisor = NO_SANDBOX_SUPERVISOR.replace("__MAX_RSS_BYTES__", String(Math.floor(memoryMb) * 1024 * 1024))
-    .replace("__PERMISSION_FLAG__", () => JSON.stringify(flag))
-    .replace("__WORKER_SOURCE__", () => JSON.stringify(workerSource));
+    .replace("__WORKER_FLAGS__", () => JSON.stringify(workerFlags))
+    .replace("__WORKER_SOURCE__", () => JSON.stringify(NO_SANDBOX_LOCKDOWN + "\n" + workerSource));
   return {
     cmd: process.execPath,
     // --no-warnings: Node warns on every start that --allow-worker needs care;
@@ -2009,6 +2398,18 @@ export function runInKeylessSandbox({
     'Buffer.allocUnsafe = (sz) => { _guardSize(sz); return _origAllocUnsafe(sz); };',
     'Buffer.allocUnsafeSlow = (sz) => { _guardSize(sz); return _origAllocUnsafeSlow(sz); };',
     '',
+    '// Under srt on Linux the sandbox has a process list of its own (/proc, process 1 is bwrap), and',
+    '// srt sets no memory limit, so a child process could use any amount. Every process that was not',
+    '// there when the worker started was started by the caller code: the watchdog adds their anonymous',
+    '// memory (RssAnon) to the worker\'s own. Elsewhere (macOS, Windows, a /proc that is not the',
+    '// sandbox\'s own) the list stays null and children are not counted.',
+    'let _basePids = null;',
+    'try {',
+    '  if (process.platform === "linux" && _fs.readFileSync("/proc/1/comm", "utf8").trim() === "bwrap") {',
+    '    _basePids = _fs.readdirSync("/proc").filter((n) => /^[0-9]+$/.test(n));',
+    '  }',
+    '} catch { _basePids = null; }',
+    '',
     '// Watchdog on its own thread: the timer below cannot fire while user code',
     '// runs a synchronous loop, so typed arrays and ArrayBuffers got past the cap.',
     'try {',
@@ -2016,13 +2417,26 @@ export function runInKeylessSandbox({
     '  const _wd = new _Worker(',
     '    "const { workerData: d } = require(\\"node:worker_threads\\");" +',
     '    "const fs = require(\\"node:fs\\");" +',
+    '    "let tick = 0, kids = 0;" +',
+    '    "const childBytes = () => {" +',
+    '    "  let kb = 0;" +',
+    '    "  try {" +',
+    '    "    for (const n of fs.readdirSync(\\"/proc\\")) {" +',
+    '    "      if (!/^[0-9]+$/.test(n) || d.basePids.includes(n)) continue;" +',
+    '    "      try { const m = /RssAnon:\\\\s+([0-9]+) kB/.exec(fs.readFileSync(\\"/proc/\\" + n + \\"/status\\", \\"utf8\\")); if (m) kb += Number(m[1]); } catch {}" +',
+    '    "    }" +',
+    '    "  } catch {}" +',
+    '    "  return kb * 1024;" +',
+    '    "};" +',
     '    "setInterval(() => {" +',
-    '    "  if (process.memoryUsage().rss - d.base > d.max) {" +',
-    '    "    try { fs.writeSync(1, JSON.stringify({ type: \\"error\\", code: \\"MEMORY_CAP_EXCEEDED\\", message: \\"MEMORY_CAP_EXCEEDED: sandbox RSS exceeded \\" + Math.floor(d.max / 1048576) + \\" MB cap\\" }) + \\"\\\\n\\"); } catch {}" +',
+    '    "  if (d.basePids && tick++ % 5 === 0) kids = childBytes();" +',
+    '    "  if (process.memoryUsage().rss - d.base + kids > d.max) {" +',
+    '    "    const where = kids > 0 ? \\" (\\" + Math.round(kids / 1048576) + \\" MB of it in child processes the code started)\\" : \\"\\";" +',
+    '    "    try { fs.writeSync(1, JSON.stringify({ type: \\"error\\", code: \\"MEMORY_CAP_EXCEEDED\\", message: \\"MEMORY_CAP_EXCEEDED: sandbox RSS exceeded \\" + Math.floor(d.max / 1048576) + \\" MB cap\\" + where }) + \\"\\\\n\\"); } catch {}" +',
     '    "    process.kill(process.pid, \\"SIGKILL\\");" +',
     '    "  }" +',
     '    "}, 20);",',
-    '    { eval: true, workerData: { base: _baseRss, max: MAX_RSS_BYTES } }',
+    '    { eval: true, workerData: { base: _baseRss, max: MAX_RSS_BYTES, basePids: _basePids } }',
     '  );',
     '  _wd.unref();',
     '} catch {}',
@@ -2189,7 +2603,7 @@ export function runInKeylessSandbox({
     };
 
     const timer = setTimeout(() => {
-      finish(new BridgeError("SANDBOX_TIMEOUT", `sandbox exceeded time cap of ${timeoutMs}ms (${TIMEOUT_KILL_NOTE})`));
+      finish(new BridgeError("SANDBOX_TIMEOUT", `sandbox exceeded time cap of ${timeoutMs}ms (${timeoutKillNote({ srt: Boolean(srtPath) })})`));
     }, timeoutMs);
 
     child.on("error", (err) => {
@@ -2321,7 +2735,28 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
   // written, with or without --include-live: a bad file stops generate too.
   const { servers } = loadServerConfigs(root, configPath);
   const serversDir = path.join(root, "servers");
-  fs.mkdirSync(serversDir, { recursive: true });
+  // servers/ is made when the first tool file is written, not before: a run
+  // that writes nothing leaves nothing behind. Something else in its place
+  // (a file, a link that leads nowhere) is refused up front.
+  let serversStat = null;
+  try {
+    serversStat = fs.lstatSync(serversDir);
+  } catch (err) {
+    if (!(err && err.code === "ENOENT")) {
+      throw new BridgeError("INVALID_SERVERS_DIR", `cannot use ${toPosix(serversDir)} (${(err && err.code) || "error"})`);
+    }
+  }
+  if (serversStat) {
+    let isDir = false;
+    try {
+      isDir = fs.statSync(serversDir).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
+      throw new BridgeError("INVALID_SERVERS_DIR", `${toPosix(serversDir)} is there but it is not a folder; move it aside, then run generate again`);
+    }
+  }
   const written = [];
 
   const agyMcpDir = path.join(os.homedir(), ".gemini", "antigravity", "mcp");
@@ -2356,17 +2791,27 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
       if (!isSafeName(serverName)) {
         throw new BridgeError("UNSAFE_NAME", `refusing unsafe server name '${serverName}'`);
       }
-      const cfg = servers[serverName];
+      const cfg = findServer(servers, serverName);
       if (!cfg) {
         throw new BridgeError("UNKNOWN_SERVER", `cannot generate from unknown server '${serverName}'`);
       }
       let res;
-      if (cfg.url || cfg.serverUrl || cfg.type === "http") {
+      const transport = transportOf(cfg);
+      if (transport === "http") {
         res = await httpMcpRequest(cfg, "tools/list", {}, timeoutMs);
-      } else if (cfg.command) {
+      } else if (transport === "stdio") {
         res = await stdioMcpRequest(cfg, "tools/list", {}, timeoutMs);
+      } else {
+        // A mock server (or an entry with no transport) has no tool list to ask for.
+        throw new BridgeError(
+          "INVALID_SERVER",
+          `cannot generate from server '${serverName}': --include-live asks a server for its tool list over an address or a command, and this entry has neither`
+        );
       }
       const tools = (res && res.tools) || [];
+      if (tools.length === 0) {
+        process.stderr.write(`WARNING: server '${serverName}' listed no tools\n`);
+      }
       for (const t of tools) {
         if (!t || !t.name) continue;
         if (!isSafeName(t.name)) {
@@ -2386,20 +2831,39 @@ export async function generateCatalogue(root, { includeLive = [], configPath = n
 // Argument parsing & CLI entrypoint
 // ---------------------------------------------------------------------------
 
-function parseArgs(argv) {
+// Flags that take a value, and flags that are switches. A value flag with no
+// value used to become `true` ("--args" alone ran the call with no arguments)
+// and a flag the bridge does not know was dropped without a word ("--wher
+// id=7" printed every row): both are usage errors now.
+export const VALUE_FLAGS = Object.freeze([
+  "root", "detail", "args", "timeout-ms", "memory-mb", "limit", "where", "index", "filter",
+  "private-fields", "config", "os-sandbox", "code", "file", "include-live",
+]);
+export const SWITCH_FLAGS = Object.freeze(["json", "full", "help", "no-verify-pin"]);
+
+export function parseArgs(argv) {
   const positional = [];
   const flags = {};
+  const known = [...VALUE_FLAGS, ...SWITCH_FLAGS];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--")) {
       const key = a.slice(2);
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        flags[key] = next;
-        i += 1;
-      } else {
+      if (SWITCH_FLAGS.includes(key)) {
         flags[key] = true;
+        continue;
       }
+      if (!VALUE_FLAGS.includes(key)) {
+        const hint = nearestKey(key, known);
+        throw new BridgeError("USAGE", `unknown flag ${quoteKey(a).slice(1, -1)}${hint ? ` (did you mean --${hint}?)` : ""}; run with --help for the list`);
+      }
+      const next = argv[i + 1];
+      // The next word is the value unless it is itself one of the bridge's flags.
+      if (next === undefined || (next.startsWith("--") && known.includes(next.slice(2)))) {
+        throw new BridgeError("USAGE", `${a} needs a value`);
+      }
+      flags[key] = next;
+      i += 1;
     } else {
       positional.push(a);
     }
@@ -2418,7 +2882,8 @@ function usageText() {
     "  call <server> <tool> [--args <json>] [--timeout-ms <ms>] [--memory-mb <mb>] [--full] [--limit <n>] [--where field=val] [--index <n>] [--filter <js>] [--private-fields <csv>] [--config <path>] [--os-sandbox auto|srt|none] [--root <dir>]",
     "  exec (--code <js> | --file <path>) [--timeout-ms <ms>] [--memory-mb <mb>] [--private-fields <csv>] [--config <path>] [--os-sandbox auto|srt|none] [--root <dir>]",
     "  generate [--include-live <s1,s2>] [--config <path>] [--root <dir>]",
-    "Pins are always checked: call and exec exit 2 when servers/.pins.json is missing or drifted.",
+    "Pins: call, and each callMCP in exec code, exit 2 when servers/.pins.json is missing or the tool they call has changed.",
+    "list and search exit 2 when a pin file exists and a tool file is changed, unpinned or missing; before pin they print the files as they are.",
     "--filter and exec code run under sandbox-runtime (srt); without it they exit 2 unless --os-sandbox none.",
   ].join("\n");
 }
@@ -2448,7 +2913,11 @@ export async function runCli(argv) {
   const root = resolveRoot(flags.root);
 
   if (cmd === "list") {
+    refuseChangedCatalogue(root);
     const files = listToolFiles(root);
+    if (files.length === 0) {
+      throw new BridgeError("NO_TOOLS", `no .ts tool files found under ${toPosix(path.join(root, "servers"))}`);
+    }
     const names = files.map((f) => parseToolFile(f, root).id);
     if (flags.json) console.log(JSON.stringify({ count: names.length, tools: names }, null, 2));
     else for (const n of names) console.log(n);
@@ -2463,7 +2932,11 @@ export async function runCli(argv) {
       throw new BridgeError("USAGE", `--detail must be name, description, or full (got ${detail})`);
     }
     const q = query.toLowerCase();
+    refuseChangedCatalogue(root);
     const files = listToolFiles(root);
+    if (files.length === 0) {
+      throw new BridgeError("NO_TOOLS", `no .ts tool files found under ${toPosix(path.join(root, "servers"))}`);
+    }
     const matches = [];
     for (const fp of files) {
       const t = parseToolFile(fp, root);
@@ -2526,6 +2999,15 @@ export async function runCli(argv) {
       includeLive,
       configPath: flags.config || null,
     });
+    if (written.length === 0) {
+      // A run that wrote nothing has not built a catalogue: exit 2, not "generated 0".
+      throw new BridgeError(
+        "NOTHING_GENERATED",
+        "generate wrote no tool file. It reads tools from two places: a server you name with --include-live <server> " +
+          "(defined in servers/.servers.json, --config, ~/.claude.json or the Antigravity config) and the Antigravity tool cache under ~/.gemini/antigravity/mcp. " +
+          (includeLive.length > 0 ? "The servers you named listed no tools, and no cache was found" : "No server was named and no cache was found")
+      );
+    }
     if (flags.json) console.log(JSON.stringify({ count: written.length, files: written }, null, 2));
     else console.log(`generated ${written.length} tool file(s) under ${toPosix(path.join(root, "servers"))}`);
     return 0;
@@ -2547,6 +3029,10 @@ export async function runCli(argv) {
         toolArgs = JSON.parse(String(flags.args));
       } catch (err) {
         throw new BridgeError("INVALID_ARGS", `--args must be valid JSON: ${err.message}`);
+      }
+      // MCP tool arguments are one JSON object. A list, a string, a number or null is not sent to the server.
+      if (toolArgs === null || typeof toolArgs !== "object" || Array.isArray(toolArgs)) {
+        throw new BridgeError("INVALID_ARGS", `--args must be a JSON object such as '{"id":"A-1"}', not a list, a string, a number or null`);
       }
     }
 
@@ -2639,6 +3125,9 @@ export async function runCli(argv) {
     validateCaps(timeoutMs, memoryMb);
 
     let code = null;
+    if (flags.code && flags.file) {
+      throw new BridgeError("USAGE", "exec takes --code <js> or --file <path>, not both");
+    }
     if (flags.code) {
       code = String(flags.code);
     } else if (flags.file) {
@@ -2646,7 +3135,21 @@ export async function runCli(argv) {
       if (!fs.existsSync(fp)) {
         throw new BridgeError("MISSING_FILE", `script file not found: ${toPosix(fp)}`);
       }
-      code = fs.readFileSync(fp, "utf8");
+      if (!fs.statSync(fp).isFile()) {
+        throw new BridgeError("INVALID_FILE", `--file must name a script file, and this is not a file: ${toPosix(fp)}`);
+      }
+      let bytes;
+      try {
+        bytes = fs.readFileSync(fp);
+      } catch (err) {
+        throw new BridgeError("INVALID_FILE", `script file cannot be read (${(err && err.code) || "read error"}): ${toPosix(fp)}`);
+      }
+      try {
+        // Strict: a file in another encoding is refused, not run with replacement characters (test 119).
+        code = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new BridgeError("INVALID_FILE", `script file is not UTF-8 text, so it was not run: ${toPosix(fp)}`);
+      }
     } else {
       throw new BridgeError("USAGE", "exec requires --code <js> or --file <path>");
     }
@@ -2696,6 +3199,13 @@ export async function runCli(argv) {
     }
     const scrubbed = tokeniser.scrubValue(result);
     const outStr = JSON.stringify(scrubbed, null, 2);
+    if (outStr === undefined) {
+      // undefined, a function and a symbol have no JSON form. Most often the code forgot its return.
+      throw new BridgeError(
+        "NO_RESULT",
+        "the code returned no JSON value (undefined, a function or a symbol), so nothing was printed; exec code is a function body that must return its result"
+      );
+    }
     tokeniser.verifyClean(outStr);
     console.log(outStr);
     return 0;
@@ -2704,11 +3214,17 @@ export async function runCli(argv) {
   throw new BridgeError("USAGE", `unknown command '${cmd}'.\n${usageText()}`);
 }
 
+const ERROR_LINE_MAX = 4000;
+
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isMain) {
+  // Node opens its debugger on 127.0.0.1:9229 when it gets SIGUSR1, and code
+  // run with --os-sandbox none can reach that port. A listener of our own
+  // takes the signal instead, in this process and in the one started below.
+  if (process.platform !== "win32") process.on("SIGUSR1", () => {});
   const hasProxy = Boolean(
     process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy
   );
@@ -2745,15 +3261,24 @@ if (isMain) {
       exitAfterStdout(code);
     })
     .catch((err) => {
+      // A message that already starts with its own code (the memory-cap lines written inside the worker do)
+      // is printed as it is, so the line never reads "CODE: CODE: ...".
       let msg =
         err instanceof BridgeError
-          ? `${err.code}: ${err.message}`
+          ? String(err.message).startsWith(`${err.code}: `)
+            ? String(err.message)
+            : `${err.code}: ${err.message}`
           : `INTERNAL_ERROR: ${err && err.message ? err.message : String(err)}`;
       if (err instanceof BridgeError && /^MCP_(TOOL|HTTP)_ERROR$/.test(err.code)) {
         // Server-controlled text: tokenise private data and cap the length before it reaches the model.
         msg = `${err.code}: ` + String(createPrivacyTokeniser().scrubValue(String(err.message))).slice(0, 300);
       }
-      process.stderr.write(msg.replace(/\r?\n/g, " ") + "\n");
+      // One line, and not an endless one: text from sandboxed code or a server can be any length.
+      msg = msg.replace(/\r?\n/g, " ");
+      if (msg.length > ERROR_LINE_MAX) {
+        msg = `${msg.slice(0, ERROR_LINE_MAX)}... (${msg.length - ERROR_LINE_MAX} more characters cut)`;
+      }
+      process.stderr.write(msg + "\n");
       process.exit(2);
     });
 }

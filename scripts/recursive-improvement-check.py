@@ -6,15 +6,19 @@ Checks (RIL-01 through RIL-06):
             edit_ids, select_ids, and holdout_ids (select_ids non-empty).
     RIL-02  Every candidate patch targets an allowlisted path on editable_surface
             with no path escape ('..', leading '/', drive prefix) and no reserved
-            runner file (read_doc.py, pack.py, unpack.py).
+            runner file (read_doc.py, pack.py, unpack.py, in any letter case).
     RIL-03  Every round stages edits in a staging_dir distinct from
-            live_harness_dir with a 64-hex base_snapshot_sha256; every candidate
+            live_harness_dir (compared without case; neither may sit inside
+            the other) with a 64-hex base_snapshot_sha256; every candidate
             records a 64-hex staged_sha256, reversible=true, and
-            restored_to_base=true when not promoted.
+            restored_to_base=true when not promoted (and not true when promoted).
     RIL-04  Every candidate is scored on every item in select_ids; at most one
             candidate per round is promoted, and only when score strictly exceeds
-            base_score + min_margin; ties and regressions keep the incumbent.
-    RIL-05  No candidate patch or experience note contains grader-verdict leakage
+            base_score + min_margin and no other candidate of the round scored
+            higher; ties and regressions keep the incumbent (kept_base, a
+            boolean, is true exactly when no candidate is promoted).
+    RIL-05  No candidate (its patches or any other field), round field or
+            experience note contains grader-verdict leakage
             markers (RUBRICS.json, reference_answer.txt, grader_verdict,
             ground_truth_score); spent must not exceed budget_ceiling (WARN if
             budget_ceiling is omitted).
@@ -32,7 +36,8 @@ Usage:
 Exit codes:
     0  No failing checks (and no warnings under --strict).
     1  One or more checks failed (or warnings under --strict).
-    2  Usage error or unreadable/malformed input (one clean line, no traceback).
+    2  Usage error, unreadable/malformed input, or an internal error (one
+       clean line, no traceback). A UTF-8 byte-order mark is accepted.
 
 Standard library only. Python 3.10+.
 """
@@ -58,7 +63,15 @@ MAX_JSON_DEPTH = 64
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    """A finite number. A whole number too large for a float (hundreds of
+    digits) is not one: no score, margin or budget is that large, and
+    arithmetic on it would overflow."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _norm_id(value: str) -> str:
@@ -213,7 +226,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     "RIL-01",
                     "FAIL",
                     rel_file,
-                    f"scoring_set.{key} repeats {len(repeated)} ID(s) — a repeated item is counted more than once",
+                    f"scoring_set.{key} repeats {len(repeated)} ID(s) - a repeated item is counted more than once",
                     ", ".join(repeated[:5]),
                     f"List each item once in scoring_set.{key} (IDs are compared without case or outer spaces).",
                 )
@@ -355,7 +368,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     str(rnd.get("staging_dir")),
                     "Stage each round's edits in a dedicated relative staging_dir.",
                 )
-            elif live_dir is not None and stage_dir == live_dir:
+            elif live_dir is not None and stage_dir.casefold() == live_dir.casefold():
                 _add(
                     findings,
                     "RIL-03",
@@ -364,6 +377,19 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     f"{r_label}: staging_dir equals live_harness_dir (in-place mutation)",
                     f"staging_dir={stage_dir}",
                     "Never edit live_harness_dir in place; stage patches in a separate staging_dir.",
+                )
+            elif live_dir is not None and (
+                (stage_dir.casefold() + "/").startswith(live_dir.casefold() + "/")
+                or (live_dir.casefold() + "/").startswith(stage_dir.casefold() + "/")
+            ):
+                _add(
+                    findings,
+                    "RIL-03",
+                    "FAIL",
+                    rel_file,
+                    f"{r_label}: staging_dir and live_harness_dir are nested (one holds the other), so staging is not isolated",
+                    f"staging_dir={stage_dir}, live_harness_dir={live_dir}",
+                    "Stage in a folder that is neither inside live_harness_dir nor a parent of it.",
                 )
             if not _is_hex64(rnd.get("base_snapshot_sha256")):
                 _add(
@@ -414,6 +440,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                 continue
 
             promoted_ids: list[str] = []
+            round_scores: list[tuple[str, Any, bool]] = []
             for c_idx, cand in enumerate(candidates):
                 if not isinstance(cand, dict):
                     _add(
@@ -466,7 +493,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                                 "Patch paths must be relative POSIX paths with no '..' or leading '/'.",
                             )
                         else:
-                            if PurePosixPath(p_norm).name in RESERVED_FILES:
+                            if PurePosixPath(p_norm).name.casefold() in RESERVED_FILES:
                                 _add(
                                     findings,
                                     "RIL-02",
@@ -499,6 +526,21 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                                     marker,
                                     "Keep grader verdicts, rubrics, and reference answers out of candidate patches.",
                                 )
+
+                # RIL-05: leak markers in any other field of the candidate
+                # (a rationale, a note) - the editor saw what the field names.
+                other_blob = json.dumps({k: v for k, v in cand.items() if k != "patches"}, ensure_ascii=False).lower()
+                for marker in LEAK_MARKERS:
+                    if marker in other_blob:
+                        _add(
+                            findings,
+                            "RIL-05",
+                            "FAIL",
+                            rel_file,
+                            f"{r_label} candidate '{cid_label}': a field outside its patches references grader-leak marker '{marker}'",
+                            marker,
+                            "Keep grader verdicts, rubrics, and reference answers out of everything the editor reads or writes.",
+                        )
 
                 # RIL-03: candidate staging hash & reversibility
                 if not _is_hex64(cand.get("staged_sha256")):
@@ -534,6 +576,16 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                         "Record promoted as true or false on every candidate.",
                     )
                     promoted = False
+                if promoted and cand.get("restored_to_base") is True:
+                    _add(
+                        findings,
+                        "RIL-03",
+                        "FAIL",
+                        rel_file,
+                        f"{r_label} candidate '{cid_label}': promoted but restored_to_base is true - it cannot be both kept and reverted",
+                        "promoted=true, restored_to_base=true",
+                        "Record restored_to_base=false on the promoted candidate, or promoted=false if it was reverted.",
+                    )
                 if not promoted and cand.get("restored_to_base") is not True:
                     _add(
                         findings,
@@ -570,7 +622,9 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                         str(score),
                         "Record a numeric selection-set score for every candidate.",
                     )
-                elif promoted:
+                else:
+                    round_scores.append((cid_label, score, promoted))
+                if _is_number(score) and promoted:
                     promoted_ids.append(cid_label)
                     if _is_number(base_score) and not (score > base_score + min_margin):
                         _add(
@@ -593,6 +647,39 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     ", ".join(promoted_ids),
                     "Keep only the single winning candidate per round.",
                 )
+            if len(promoted_ids) == 1:
+                winner_score = next(s for c, s, p in round_scores if p)
+                better = [c for c, s, p in round_scores if not p and s > winner_score]
+                if better:
+                    _add(
+                        findings,
+                        "RIL-04",
+                        "FAIL",
+                        rel_file,
+                        f"{r_label}: candidate '{promoted_ids[0]}' is promoted but '{better[0]}' scored higher on the same selection set",
+                        f"promoted={promoted_ids[0]} ({winner_score}), higher={', '.join(better)}",
+                        "Promote the round's best-scoring candidate, or record why the higher score is void and re-score.",
+                    )
+            if "kept_base" in rnd and not isinstance(rnd.get("kept_base"), bool):
+                _add(
+                    findings,
+                    "RIL-04",
+                    "FAIL",
+                    rel_file,
+                    f"{r_label}: kept_base must be a boolean",
+                    str(rnd.get("kept_base")),
+                    "Record kept_base as true or false, not as text or a number.",
+                )
+            if promoted_ids and rnd.get("kept_base") is True:
+                _add(
+                    findings,
+                    "RIL-04",
+                    "FAIL",
+                    rel_file,
+                    f"{r_label}: a candidate is promoted but kept_base is true - the round cannot do both",
+                    f"promoted={', '.join(promoted_ids)}, kept_base=true",
+                    "Set kept_base=false when a candidate is promoted, or promoted=false when the incumbent was kept.",
+                )
             if not promoted_ids and rnd.get("kept_base") is not True:
                 _add(
                     findings,
@@ -603,6 +690,21 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
                     str(rnd.get("kept_base")),
                     "When no candidate beats the incumbent, set kept_base=true.",
                 )
+
+            # RIL-05: leak markers in the round's own fields (notes and the like)
+            round_blob = json.dumps({k: v for k, v in rnd.items() if k not in ("candidates", "experience")},
+                                    ensure_ascii=False).lower()
+            for marker in LEAK_MARKERS:
+                if marker in round_blob:
+                    _add(
+                        findings,
+                        "RIL-05",
+                        "FAIL",
+                        rel_file,
+                        f"{r_label}: a field of the round references grader-leak marker '{marker}'",
+                        marker,
+                        "Keep grader verdicts, rubrics, and reference answers out of everything the editor reads or writes.",
+                    )
 
             # RIL-05: experience note leak check
             exp = rnd.get("experience")
@@ -628,7 +730,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             "RIL-06",
             "FAIL",
             rel_file,
-            "scoring_set.holdout_ids is empty — a held-out evaluation split is required",
+            "scoring_set.holdout_ids is empty - a held-out evaluation split is required",
             "holdout_ids=[]",
             "Freeze a non-empty disjoint holdout_ids split before running the improvement loop.",
         )
@@ -638,7 +740,7 @@ def validate_record(record: Any, rel_file: str) -> list[dict[str, Any]]:
             "RIL-06",
             "FAIL",
             rel_file,
-            "final_eval is missing — the winner must be evaluated on the untouched holdout split",
+            "final_eval is missing - the winner must be evaluated on the untouched holdout split",
             "final_eval=None",
             "Evaluate baseline and winner once on holdout_ids and record final_eval.",
         )
@@ -703,10 +805,21 @@ def _resolve_target(target_arg: str) -> tuple[Path, str]:
     return raw, raw.name
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A key written twice in one object is refused: json keeps the last
+    one, so the first (a holdout_read_during_search of true) would vanish."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"key {key!r} is written twice in one object; keep one")
+        out[key] = value
+    return out
+
+
 def _load_json_strict(path: Path) -> Any:
     raw = path.read_bytes()
-    text = raw.decode("utf-8")
-    obj = json.loads(text)
+    text = raw.decode("utf-8-sig")  # a UTF-8 byte-order mark from a Windows editor is accepted
+    obj = json.loads(text, object_pairs_hook=_no_duplicate_keys)
     _check_depth(obj)
     return obj
 
@@ -837,4 +950,10 @@ if __name__ == "__main__":
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
             _stream.reconfigure(errors="backslashreplace")
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as _exc:  # fail closed: one clean line, never a traceback
+        sys.stderr.write(f"recursive-improvement-check.py: internal error, record not checked: {type(_exc).__name__}: {_exc}\n")
+        sys.exit(2)

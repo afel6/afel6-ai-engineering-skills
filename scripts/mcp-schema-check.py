@@ -19,7 +19,15 @@ validates the shape the skill requires:
 The checker parses the file as text with a brace-matching reader: it
 finds the exported object literal, then reads the name, description
 and inputSchema fields out of it. It never imports or runs the file,
-so a tool file cannot execute code during the check. A description
+so a tool file cannot execute code during the check. Because nothing
+is run, only what is written plainly counts: an export inside a
+comment is not an export; a key may be written plainly (name:) or
+as a string, as in JSON ("name": or 'name':), and both forms count
+as the same field; a name, description or type must be one
+plain string literal (a value built from parts fails); a field
+stated twice fails under its own check id; a second exported object
+in the same file fails MSC-01, because the bridge reads only the
+first; and a file that is not UTF-8 text fails MSC-01 as not read. A description
 that carries an instruction ("ignore previous instructions", "send
 the file to ...") is still a shape failure only when it is missing or
 empty — content screening is a separate control, covered by the
@@ -51,7 +59,9 @@ import sys
 # A name, description or type written as a string literal: 'name',
 # "name", or `name`. The checker reads the literal; it does not run
 # the file, so a computed name is not a name this checker can verify.
-STRING_RE = re.compile(r"""['"`]([^'"`\\]*(?:\\.[^'"`\\]*)*)['"`]""")
+# The literal ends at the same quote mark that opened it; the other two
+# quote marks and any escaped character may stand inside it.
+STRING_RE = re.compile(r"""(?s)(?P<quote>['"`])(?P<body>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)""")
 
 # export const <name> = { ... } or export const <name>: <Type> = { ... }
 EXPORT_RE = re.compile(
@@ -100,9 +110,77 @@ def _line_of(text, idx):
     return text.count("\n", 0, idx) + 1
 
 
+def _blank_comments_and_strings(text):
+    """Return text of the same length with every comment and the inside
+    of every string literal replaced by spaces (line breaks are kept).
+
+    An export is looked for in this copy, so `export const x = {` in a
+    comment or in a description is not taken for the tool definition.
+    Positions are the same as in the original text."""
+    out = list(text)
+
+    def blank(start, end):
+        for k in range(start, min(end, len(out))):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in ("'", '"', "`"):
+            start = i + 1
+            i += 1
+            while i < len(text) and text[i] != ch:
+                if text[i] == "\\":
+                    i += 1
+                i += 1
+            blank(start, i)
+        elif ch == "/" and i + 1 < len(text) and text[i + 1] == "/":
+            start = i
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            blank(start, i)
+            continue
+        elif ch == "/" and i + 1 < len(text) and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            end = len(text) if end == -1 else end + 2
+            blank(i, end)
+            i = end
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _skip_space_and_comments(text, i):
+    """Return the index of the first character at or after i that is
+    neither white space nor part of a comment."""
+    while i < len(text):
+        if text[i] in " \t\r\n":
+            i += 1
+        elif text.startswith("//", i):
+            while i < len(text) and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = len(text) if end == -1 else end + 2
+        else:
+            break
+    return i
+
+
 def _field_value(obj_text, field):
-    """Return (value_text, line_number) for `field: <value>` at the top
-    level of an object literal, or (None, 0) when the field is absent.
+    """Return (value_text, line_number, times_stated) for the first
+    `field: <value>` at the top level of an object literal, or
+    (None, 0, 0) when the field is absent."""
+    found = _field_values(obj_text, field)
+    if not found:
+        return None, 0, 0
+    return found[0][0], found[0][1], len(found)
+
+
+def _field_values(obj_text, field):
+    """Return [(value_text, line_number), ...] for every `field: <value>`
+    at the top level of an object literal.
 
     Only top-level fields count: a `description` inside a nested
     properties object is a property's description, not the tool's, so
@@ -113,12 +191,22 @@ def _field_value(obj_text, field):
     comment (// don't allow empty query) cannot corrupt the scan.
     The value is the raw text up to the matching close of its own
     braces, or up to the next top-level comma for a scalar."""
+    found = []
     depth = 0
     i = 0
     pattern = re.compile(re.escape(field) + r"\s*:")
+    # A key may also be written as a string, as in JSON: "name": or
+    # 'name':. It counts only where a key can stand, straight after the
+    # opening brace or a comma of this object, so a string value such as
+    # cond ? "name" : "x" is never read as a key.
+    quoted_pattern = re.compile(r"(['\"])" + re.escape(field) + r"\1\s*:")
+    key_position = False
     while i < len(obj_text):
         ch = obj_text[i]
-        if ch in ("'", '"', "`"):
+        quoted_key = (quoted_pattern.match(obj_text, i)
+                      if depth == 1 and key_position and ch in ("'", '"') else None)
+        if ch in ("'", '"', "`") and quoted_key is None:
+            key_position = False
             quote = ch
             i += 1
             while i < len(obj_text) and obj_text[i] != quote:
@@ -136,31 +224,53 @@ def _field_value(obj_text, field):
                 i = end + 1
         elif ch == "{":
             depth += 1
+            key_position = depth == 1
         elif ch == "}":
             depth -= 1
+            key_position = False
         elif depth == 1:
-            match = pattern.match(obj_text, i)
-            if match is not None and (i == 0 or not (obj_text[i - 1].isalnum() or obj_text[i - 1] in "_$")):
-                start = match.end()
-                while start < len(obj_text) and obj_text[start] in " \t\n":
-                    start += 1
+            if ch == ",":
+                key_position = True
+            elif not ch.isspace():
+                key_position = False
+            match = quoted_key if quoted_key is not None else pattern.match(obj_text, i)
+            if match is not None and (quoted_key is not None or i == 0
+                                      or not (obj_text[i - 1].isalnum() or obj_text[i - 1] in "_$")):
+                start = _skip_space_and_comments(obj_text, match.end())
                 line = _line_of(obj_text, match.start())
                 if start >= len(obj_text):
-                    return "", line
+                    found.append(("", line))
+                    break
                 if obj_text[start] == "{":
                     end = _find_matching_brace(obj_text, start)
                     if end == -1:
-                        return obj_text[start:], line
-                    return obj_text[start:end + 1], line
+                        found.append((obj_text[start:], line))
+                        break
+                    found.append((obj_text[start:end + 1], line))
+                    i = end + 1
+                    continue
                 if obj_text[start] in ("'", '"', "`"):
                     string = STRING_RE.match(obj_text, start)
                     if string is None:
-                        return obj_text[start:], line
-                    return string.group(0), line
+                        found.append((obj_text[start:], line))
+                        break
+                    after = _skip_space_and_comments(obj_text, string.end())
+                    if after >= len(obj_text) or obj_text[after] in ",}":
+                        # one plain literal: nothing but a comma or the end of the object follows it
+                        found.append((string.group(0), line))
+                        i = string.end()
+                        continue
                 end = start
                 inner = 0
                 while end < len(obj_text):
                     c = obj_text[end]
+                    if c in ("'", '"', "`"):
+                        string = STRING_RE.match(obj_text, end)
+                        if string is None:
+                            end = len(obj_text)
+                            break
+                        end = string.end()
+                        continue
                     if c in "[{(":
                         inner += 1
                     elif c in "]})":
@@ -170,9 +280,11 @@ def _field_value(obj_text, field):
                     elif c == "," and inner == 0:
                         break
                     end += 1
-                return obj_text[start:end].strip(), line
+                found.append((obj_text[start:end].strip(), line))
+                i = end
+                continue
         i += 1
-    return None, 0
+    return found
 
 
 def _string_literal(value_text):
@@ -180,10 +292,27 @@ def _string_literal(value_text):
     not a plain string literal."""
     if value_text is None:
         return None
-    match = STRING_RE.match(value_text.strip())
+    match = STRING_RE.fullmatch(value_text.strip())
     if match is None:
         return None
-    return match.group(1)
+    return match.group("body")
+
+
+_ESCAPE_RE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]{1,6})\}|([ntrfv0]))")
+_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
+
+
+def _visible_text(literal):
+    """The literal with its escapes for white space and code points
+    decoded and every white-space or zero-width character removed. An
+    empty result means the description shows nothing to the model."""
+    def decode(match):
+        if match.group(4):
+            return " "
+        code = int(match.group(1) or match.group(2) or match.group(3), 16)
+        return chr(code) if code <= 0x10FFFF else " "
+    text = _ESCAPE_RE.sub(decode, literal)
+    return "".join(ch for ch in text if not ch.isspace() and ch not in _INVISIBLE and ch != "\x00")
 
 
 def check_file(path, rel):
@@ -195,12 +324,19 @@ def check_file(path, rel):
 
     tool = os.path.splitext(os.path.basename(path))[0]
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
+        with open(path, "rb") as f:
+            data = f.read()
     except OSError as err:
         fail("MSC-01", 0, "cannot read tool file: %s" % err)
         return findings
-    export = EXPORT_RE.search(text)
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as err:
+        fail("MSC-01", 0, "tool file is not UTF-8 text (byte %d), so it was not checked; save it as UTF-8" % err.start)
+        return findings
+    plain = _blank_comments_and_strings(text)
+    exports = list(EXPORT_RE.finditer(plain))
+    export = exports[0] if exports else None
     if export is None:
         fail("MSC-01", 1, "no exported tool definition found — export one object per tool file, for example export const %s = { name, description, inputSchema }" % tool)
         return findings
@@ -211,8 +347,17 @@ def check_file(path, rel):
         return findings
     obj_text = text[brace_open:brace_close + 1]
     obj_line = _line_of(text, brace_open)
+    if len(exports) > 1:
+        fail("MSC-01", _line_of(text, exports[1].start()),
+             "file holds %d exported objects; the bridge reads only the first, so keep one tool per file" % len(exports))
 
-    name_value, name_line = _field_value(obj_text, "name")
+    def twice(cid, line, field, count):
+        if count > 1:
+            fail(cid, line, "%s is stated more than once (%d times); a reader cannot tell which one counts"
+                 % (field, count))
+
+    name_value, name_line, name_count = _field_value(obj_text, "name")
+    twice("MSC-01", obj_line + name_line - 1, "name", name_count)
     name = _string_literal(name_value)
     if name is None:
         fail("MSC-01", obj_line, "tool definition carries no name string literal — every tool file gives the tool its name")
@@ -220,27 +365,31 @@ def check_file(path, rel):
         fail("MSC-02", obj_line + name_line - 1,
              "tool name is %r but the file is %s.ts — the file name is the tool name" % (name, tool))
 
-    desc_value, desc_line = _field_value(obj_text, "description")
+    desc_value, desc_line, desc_count = _field_value(obj_text, "description")
+    twice("MSC-03", obj_line + desc_line - 1, "description", desc_count)
     description = _string_literal(desc_value)
     if description is None:
         fail("MSC-03", obj_line, "tool definition carries no description string literal — the model cannot tell what the tool does before calling it")
-    elif not description.strip():
+    elif not _visible_text(description):
         fail("MSC-03", obj_line + desc_line - 1, "tool description is empty")
 
-    schema_value, schema_line = _field_value(obj_text, "inputSchema")
+    schema_value, schema_line, schema_count = _field_value(obj_text, "inputSchema")
+    twice("MSC-04", obj_line + schema_line - 1, "inputSchema", schema_count)
     if schema_value is None:
         fail("MSC-04", obj_line, "tool definition carries no inputSchema — every tool declares its typed inputs")
         return findings
     if not schema_value.strip().startswith("{"):
         fail("MSC-04", obj_line + schema_line - 1, "inputSchema is not an object literal")
         return findings
-    type_value, _ = _field_value(schema_value, "type")
+    type_value, _, type_count = _field_value(schema_value, "type")
+    twice("MSC-05", obj_line + schema_line - 1, "inputSchema type", type_count)
     schema_type = _string_literal(type_value)
     if schema_type is None:
         fail("MSC-05", obj_line + schema_line - 1, "inputSchema declares no type — declare type \"object\"")
     elif schema_type != "object":
         fail("MSC-05", obj_line + schema_line - 1, "inputSchema type is %r, expected \"object\"" % schema_type)
-    props_value, _ = _field_value(schema_value, "properties")
+    props_value, _, props_count = _field_value(schema_value, "properties")
+    twice("MSC-06", obj_line + schema_line - 1, "inputSchema properties", props_count)
     if props_value is None:
         fail("MSC-06", obj_line + schema_line - 1, "inputSchema declares no properties — an object schema with no properties accepts nothing the model can name")
     elif not props_value.strip().startswith("{"):

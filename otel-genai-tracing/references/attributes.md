@@ -25,7 +25,7 @@ Agent spans are defined in the agent spans document of the same repository.
 - Tokens: `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.usage.reasoning.output_tokens` (when reported).
 - Retrieval: `gen_ai.retrieval.documents` (each with id and relevance score; opt-in), `gen_ai.retrieval.top_k`, `gen_ai.retrieval.query.text` (opt-in). The conventions define no citation attribute: a citation is the id of the retrieved document.
 - Tools: `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` (opt-in).
-- Agents: `gen_ai.agent.name`, agent id.
+- Agents: `gen_ai.agent.name`, and `gen_ai.agent.id` for the agent id. v0.1.0 removed `gen_ai.agent.id` and `gen_ai.agent.version` from the in-process agent span, so do not set them there.
 - Conversation: `gen_ai.conversation.id`; propagate to nested spans.
 - Content (all opt-in): `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`, and the reference forms `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`.
 - Sampling-relevant at creation: on model-call spans, operation name, provider name, requested model, server address and port; on tool spans, operation name, tool name and type, and agent name; on in-process agent spans, operation name, agent name and requested model (when set); on retrieval spans, operation name only.

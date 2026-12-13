@@ -62,7 +62,7 @@ This skill does not repeat the other skills. For the rollback itself, follow saf
 - Use this cadence as an illustrative starting point, and set your own numbers in writing before the next incident. (Full detail in `references/worked-checks.md`.)
 - Do not stop communicating when the service recovers. Post a monitoring update, then a resolved update with the duration and the affected scope, then a link to the postmortem when it is published. Users who never hear the resolution assume it is still broken.
 - The trade-off is responder time against stakeholder trust. Every update costs the communications lead a few minutes. Every missing update costs the responders interruptions from people asking for an update, and costs the company trust it cannot buy back during the incident.
-- Numbers: the cadence figures in this section are illustrative team policy, not sourced numbers, except for the PagerDuty figures flagged above as second-hand. (Full detail in `references/worked-checks.md`.)
+- Numbers: the cadence figures in this section are illustrative team policy, not sourced numbers, except for PagerDuty's first-notice and update-interval figures, which `references/worked-checks.md` gives and flags as second-hand.
 
 ## Write the runbook before the incident
 

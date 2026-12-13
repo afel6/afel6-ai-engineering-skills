@@ -23,6 +23,11 @@ import {
   CONTRAST_NON_TEXT,
   NON_TEXT_MANUAL,
   blendOver,
+  resolveBackground,
+  isGlowShadow,
+  buildResults,
+  MAX_ELEMENTS,
+  MAX_TEXT_ELEMENTS,
 } from "./wcag-deslop-check.mjs";
 
 test("parseColor reads hex and rgb forms", () => {
@@ -175,4 +180,140 @@ test("semi-transparent text is blended over its background before the ratio", ()
 test("non-text contrast is reported as manual, never as a pass", () => {
   assert.equal(NON_TEXT_MANUAL.status, "manual");
   assert.equal(NON_TEXT_MANUAL.id, "contrast-non-text");
+});
+
+// ---- max test, group gG -------------------------------------------------
+
+const near = (got, want, tol = 2) => ["r", "g", "b"].every((k) => Math.abs(got[k] - want[k]) <= tol);
+const textEl = (extra) => ({ text: "copy", selector: "p", fg: "rgb(26, 26, 26)", bg: "rgb(255, 255, 255)",
+  fontSizePx: 16, fontWeight: "400", ...extra });
+
+test("parseColor reads oklch(), oklab() and color(srgb ...) as the browser reports them", () => {
+  assert.ok(near(parseColor("oklch(1 0 0)"), { r: 255, g: 255, b: 255 }));
+  assert.ok(near(parseColor("oklch(0 0 0)"), { r: 0, g: 0, b: 0 }));
+  // Tailwind 4 gray-900 is #101828 and purple-600 is #9810fa.
+  assert.ok(near(parseColor("oklch(0.21 0.034 264.665)"), { r: 16, g: 24, b: 40 }), JSON.stringify(parseColor("oklch(0.21 0.034 264.665)")));
+  assert.ok(near(parseColor("oklch(0.558 0.288 302.321)"), { r: 152, g: 16, b: 250 }, 3), JSON.stringify(parseColor("oklch(0.558 0.288 302.321)")));
+  assert.ok(near(parseColor("oklab(0.5 0 0)"), parseColor("oklch(0.5 0 0)")));
+  assert.equal(parseColor("oklch(0.7 0.1 200 / 0.5)").a, 0.5);
+  assert.equal(parseColor("oklch(70% 0.1 200 / 50%)").a, 0.5);
+  assert.deepEqual(parseColor("color(srgb 1 0.5 0)"), { r: 255, g: 127.5, b: 0, a: 1 });
+  assert.equal(parseColor("color(srgb 0.2 0.2 0.2 / 0.25)").a, 0.25);
+  assert.deepEqual(parseColor("rgb(17 34 51 / 0.5)"), { r: 17, g: 34, b: 51, a: 0.5 });
+  assert.equal(parseColor("lab(85 0 0)"), null);
+  assert.equal(parseColor("color(display-p3 1 0 0)"), null);
+});
+
+test("light oklch text on white fails instead of being skipped as manual", () => {
+  const result = checkContrastElement(textEl({ fg: "oklch(0.872 0.01 258.338)", bg: "oklch(1 0 0)" }));
+  assert.equal(result.status, "fail");
+  assert.ok(result.ratio < 2, `ratio was ${result.ratio}`);
+  assert.equal(checkContrastElement(textEl({ fg: "oklch(0.21 0.034 264.665)", bg: "oklch(1 0 0)" })).status, "pass");
+});
+
+test("a semi-transparent background is blended over what is behind it", () => {
+  // 5 percent black over white is almost white: white text on it is unreadable.
+  const tint = [{ color: "rgba(0, 0, 0, 0.05)", image: "none" }, { color: "rgb(255, 255, 255)", image: "none" }];
+  assert.ok(near(resolveBackground(tint).colors[0], { r: 242, g: 242, b: 242 }, 1));
+  assert.equal(checkContrastElement(textEl({ fg: "rgb(255, 255, 255)", bg: "rgba(0, 0, 0, 0.05)", bgStack: tint })).status, "fail");
+  assert.equal(checkContrastElement(textEl({ bg: "rgba(0, 0, 0, 0.05)", bgStack: tint })).status, "pass");
+  // With no stack (older data), a see-through bg is blended over white, not read as solid.
+  assert.equal(checkContrastElement(textEl({ fg: "rgb(255, 255, 255)", bg: "rgba(0, 0, 0, 0.05)" })).status, "fail");
+  // 8 percent white over a dark page stays dark.
+  const raised = [{ color: "rgba(255, 255, 255, 0.08)", image: "none" }, { color: "rgb(20, 20, 20)", image: "none" }];
+  assert.equal(checkContrastElement(textEl({ fg: "rgb(90, 90, 90)", bgStack: raised })).status, "fail");
+  assert.equal(checkContrastElement(textEl({ fg: "rgb(235, 235, 235)", bgStack: raised })).status, "pass");
+  // Nothing painted at all: the page canvas is white.
+  assert.deepEqual(resolveBackground([]).colors, [{ r: 255, g: 255, b: 255, a: 1 }]);
+});
+
+test("text over a gradient is judged against its worst stop, over a picture it is not judged", () => {
+  const darkGradient = [{ color: "", image: "linear-gradient(rgb(0, 0, 0), rgb(60, 60, 60))" }, { color: "rgb(255, 255, 255)", image: "none" }];
+  assert.equal(checkContrastElement(textEl({ fg: "rgb(30, 30, 30)", bgStack: darkGradient })).status, "fail");
+  const lightGradient = [{ color: "rgb(255, 255, 255)", image: "linear-gradient(rgb(255, 255, 255), rgb(245, 245, 245))" }];
+  assert.equal(checkContrastElement(textEl({ bgStack: lightGradient })).status, "pass");
+  // The text colour lies between the two ends: somewhere on the way it vanishes.
+  const through = [{ color: "", image: "linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))" }];
+  const mid = checkContrastElement(textEl({ fg: "rgb(128, 128, 128)", bgStack: through }));
+  assert.equal(mid.status, "fail");
+  assert.equal(mid.ratio, 1);
+  const photo = [{ color: "", image: 'url("https://example.test/hero.jpg")' }, { color: "rgb(255, 255, 255)", image: "none" }];
+  const over = checkContrastElement(textEl({ bgStack: photo }));
+  assert.equal(over.status, "manual");
+  assert.match(over.detail, /background image/);
+  // A picture hidden behind a solid colour does not matter.
+  const covered = [{ color: "rgb(255, 255, 255)", image: "none" }, { color: "", image: 'url("x.jpg")' }];
+  assert.equal(checkContrastElement(textEl({ bgStack: covered })).status, "pass");
+});
+
+test("element opacity fades the text before the ratio", () => {
+  assert.equal(checkContrastElement(textEl({ opacity: 0.35 })).status, "fail");
+  assert.equal(checkContrastElement(textEl({ opacity: 1 })).status, "pass");
+});
+
+test("glow means a coloured or light shadow, not an ordinary dark drop shadow", () => {
+  assert.equal(isGlowShadow("rgba(168, 85, 247, 0.9) 0px 0px 24px 0px", 10), true);
+  assert.equal(isGlowShadow("rgba(255, 255, 255, 0.6) 0px 0px 30px 0px", 10), true);
+  assert.equal(isGlowShadow("rgba(0, 0, 0, 0.1) 0px 4px 12px 0px", 10), false);
+  assert.equal(isGlowShadow("rgba(0, 0, 0, 0.1) 0px 10px 15px -3px, rgba(0, 0, 0, 0.1) 0px 4px 6px -4px", 10), false);
+  assert.equal(isGlowShadow("rgba(0, 0, 0, 0.1) 0px 1px 3px 0px, rgba(56, 189, 248, 0.8) 0px 0px 20px 0px", 10), true);
+  assert.equal(isGlowShadow("rgba(168, 85, 247, 0.9) 0px 2px 4px 0px", 10), false);
+  assert.equal(isGlowShadow("rgba(0, 0, 0, 0.3) 0px 1px 2px", 0), false);
+  assert.equal(isGlowShadow("rgba(56, 189, 248, 0.9) 0px 0px 24px", 0), true);
+  assert.equal(isGlowShadow("none", 10), false);
+  const snap = emptySnapshot();
+  snap.elements = [{ selector: "article.card", gradientText: false, boxShadow: "rgba(0, 0, 0, 0.1) 0px 4px 12px 0px", textShadow: "none" }];
+  assert.equal(checkDeslop(snap).find((r) => r.id === "deslop-03").status, "pass");
+  snap.elements = [{ selector: "div.promo", gradientText: false, boxShadow: "rgba(168, 85, 247, 0.9) 0px 0px 24px 0px", textShadow: "none" }];
+  assert.equal(checkDeslop(snap).find((r) => r.id === "deslop-03").status, "fail");
+  // Data from an older collector carries only the glow flag: still honoured.
+  snap.elements = [{ selector: "h1", glow: true, gradientText: false }];
+  assert.equal(checkDeslop(snap).find((r) => r.id === "deslop-03").status, "fail");
+});
+
+test("purple gradient stops written in oklch() are read", () => {
+  assert.equal(isPurpleGradient("linear-gradient(to right, oklch(0.558 0.288 302.321), oklch(0.541 0.281 293.009))"), true);
+  assert.equal(isPurpleGradient("linear-gradient(to right, oklch(0.723 0.219 149.579), oklch(0.627 0.194 149.214))"), false);
+  const snap = emptySnapshot();
+  snap.gradients = [{ selector: "div.hero", purple: false, value: "linear-gradient(to right, oklch(0.558 0.288 302.321), oklch(0.541 0.281 293.009))" }];
+  assert.equal(checkDeslop(snap).find((r) => r.id === "deslop-01").status, "fail");
+});
+
+test("Inter is matched as a font name, not as a part of another name", () => {
+  const status = (font) => { const s = emptySnapshot(); s.fonts = [font]; return checkDeslop(s).find((r) => r.id === "deslop-14").status; };
+  assert.equal(status("Inter, sans-serif"), "fail");
+  assert.equal(status('"Inter var", sans-serif'), "fail");
+  assert.equal(status('"Inter Tight", Arial'), "fail");
+  assert.equal(status("Interstate, Arial, sans-serif"), "pass");
+  assert.equal(status('"Winter Sans", serif'), "pass");
+  assert.equal(status("Georgia, Inter, serif"), "pass");
+});
+
+test("one card with an icon is not 'an icon box in every card'", () => {
+  const snap = emptySnapshot();
+  snap.cards = [{ selector: "article", iconBox: true }];
+  assert.equal(checkDeslop(snap).find((r) => r.id === "deslop-17").status, "pass");
+  snap.cards = [{ selector: "article", iconBox: true }, { selector: "article", iconBox: true }];
+  assert.equal(checkDeslop(snap).find((r) => r.id === "deslop-17").status, "fail");
+});
+
+test("a run with unchecked text or a cut-off page is not a pass", () => {
+  const snapshot = emptySnapshot();
+  const good = textEl({});
+  const byId = (results, id) => results.filter((r) => r.id === id);
+  let results = buildResults({ snapshot, textEls: [good] });
+  assert.equal(results.some((r) => r.status === "fail"), false);
+  // One element in a colour format the script cannot read.
+  results = buildResults({ snapshot, textEls: [good, textEl({ fg: "lab(85 0 0)" })] });
+  const summary = byId(results, "contrast").find((r) => r.status === "fail");
+  assert.ok(summary, JSON.stringify(results));
+  assert.match(summary.detail, /1 of 2 text elements could not be checked/);
+  // The page had more elements than the collector reads.
+  results = buildResults({ snapshot: { ...snapshot, totals: { elements: MAX_ELEMENTS + 1, textElements: 10 } }, textEls: [good] });
+  assert.equal(byId(results, "coverage")[0].status, "fail");
+  results = buildResults({ snapshot: { ...snapshot, totals: { elements: 10, textElements: MAX_TEXT_ELEMENTS + 5 } }, textEls: [good] });
+  assert.equal(byId(results, "coverage")[0].status, "fail");
+  results = buildResults({ snapshot: { ...snapshot, totals: { elements: 700, textElements: 300 } }, textEls: [good] });
+  assert.equal(byId(results, "coverage").length, 0);
+  assert.ok(MAX_ELEMENTS >= 5000 && MAX_TEXT_ELEMENTS >= 5000);
 });

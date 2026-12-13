@@ -50,12 +50,17 @@ result):
   models' answers must stay under --max-self-enhancement-gap
   (default 0.15).
 - JUDGE-06 the split must hold at least --min-items items (default
-  50). A calibration verdict on fewer items is not evidence.
+  50). A calibration verdict on fewer items is not evidence. Every id
+  is counted once: a row that repeats an earlier id is a malformed row
+  and is left out, so a split cannot be padded with copies. Word
+  counts must be finite numbers, zero or more.
 
 Exit code 0 means the judge is calibrated on this split; 1 means it
 is not, or the input is unusable (a file that cannot be read, is not
 UTF-8 text, or holds a malformed row prints one line per problem).
-With --strict, warnings also fail.
+With --strict, warnings also fail. Exit code 2 means a bad option: a
+threshold outside the range its measure can take (rates 0 to 1,
+kappa -1 to 1, --min-items 1 or more).
 Standard library only.
 
 Interface for rag-eval.py (the RAG cluster's tighten #1): this script
@@ -96,7 +101,8 @@ def read_jsonl(path):
     rows = []
     problems = []
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        # utf-8-sig: a leading byte-order mark is not part of row 1.
+        with open(path, "r", encoding="utf-8-sig") as f:
             lines = f.readlines()
     except OSError as exc:
         return [], [(0, f"cannot read file: {exc}")]
@@ -105,13 +111,34 @@ def read_jsonl(path):
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
+        repeated = []
+
+        def _pairs(pairs, _repeated=repeated):
+            seen = {}
+            for key, value in pairs:
+                if key in seen:
+                    _repeated.append(key)
+                seen[key] = value
+            return seen
+
         try:
-            obj = json.loads(line)
+            obj = json.loads(line, object_pairs_hook=_pairs)
         except json.JSONDecodeError as exc:
             problems.append((i, f"not valid JSON: {exc}"))
             continue
+        except RecursionError:
+            # A line nested thousands deep is not a row; say so in one
+            # line instead of ending the run as an internal error.
+            problems.append((i, "not valid JSON: nested too deeply to read"))
+            continue
         if not isinstance(obj, dict):
             problems.append((i, "row is not a JSON object"))
+            continue
+        if repeated:
+            # JSON parsers keep the last value, so a row that says
+            # "judge": "b" and then "judge": "a" would count as an
+            # agreement without anyone having decided that.
+            problems.append((i, f"row gives the key {repeated[0]!r} more than once; one row is one labelled item"))
             continue
         rows.append((i, obj))
     return rows, problems
@@ -127,8 +154,14 @@ def validate_row(obj):
         if field in obj and not isinstance(obj[field], str):
             problems.append(f"'{field}' is not a string")
     for field in ("a_words", "b_words"):
-        if field in obj and not isinstance(obj[field], (int, float)):
-            problems.append(f"'{field}' is not a number")
+        if field in obj:
+            value = obj[field]
+            # A word count is a finite number, zero or more. True, NaN,
+            # Infinity and -5 are all "numbers" to Python and none of
+            # them is a length the verbosity check can compare.
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
+                problems.append(f"'{field}' is not a number of words (a finite number, zero or more)")
     return problems
 
 
@@ -285,8 +318,27 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
     """
     findings = []
     usable = []
+    first_seen = {}
     for line_no, obj in rows:
         problems = validate_row(obj)
+        if not problems:
+            # One row is one labelled item. The same id twice is the
+            # same item counted twice, which pads the split past
+            # --min-items and narrows the kappa interval for free.
+            # 7 and "7" name the same item, as in eval-check.py: a file
+            # that lists each item once under each form is the same
+            # items twice.
+            item_id = obj["id"]
+            if isinstance(item_id, int) and not isinstance(item_id, bool):
+                item_id = str(item_id)
+            try:
+                key = json.dumps(item_id, sort_keys=True)
+            except (TypeError, ValueError):
+                key = repr(item_id)
+            if key in first_seen:
+                problems = [f"duplicate id {obj['id']!r} (first seen on line {first_seen[key]}); every item is counted once"]
+            else:
+                first_seen[key] = line_no
         if problems:
             for msg in problems:
                 findings.append({
@@ -609,6 +661,34 @@ def self_test():
     return findings, summary, failed, warned
 
 
+def _number_in(low, high):
+    """argparse type: a threshold inside the range its measure can
+    take. A flip-rate ceiling of 7 can never be exceeded and NaN
+    compares false with everything, so either would switch a check
+    off without saying so."""
+    def parse(text):
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+        if not (low <= value <= high):
+            raise argparse.ArgumentTypeError(
+                f"{text!r} is not a number between {low:g} and {high:g}")
+        return value
+    return parse
+
+
+def _count_of_one_or_more(text):
+    """argparse type for --min-items: a whole number of 1 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {value}")
+    return value
+
+
 def main(argv=None):
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
@@ -621,15 +701,15 @@ def main(argv=None):
     )
     parser.add_argument("path", nargs="?", default=None,
                         help="JSONL calibration file (default: none, use --self-test)")
-    parser.add_argument("--min-kappa", type=float, default=0.6,
+    parser.add_argument("--min-kappa", type=_number_in(-1.0, 1.0), default=0.6,
                         help="pre-registered kappa floor (default 0.6)")
-    parser.add_argument("--max-flip-rate", type=float, default=0.10,
+    parser.add_argument("--max-flip-rate", type=_number_in(0.0, 1.0), default=0.10,
                         help="pre-registered flip-rate ceiling (default 0.10)")
-    parser.add_argument("--max-verbosity-win-rate", type=float, default=0.65,
+    parser.add_argument("--max-verbosity-win-rate", type=_number_in(0.0, 1.0), default=0.65,
                         help="pre-registered verbosity win-rate ceiling (default 0.65)")
-    parser.add_argument("--max-self-enhancement-gap", type=float, default=0.15,
+    parser.add_argument("--max-self-enhancement-gap", type=_number_in(0.0, 1.0), default=0.15,
                         help="pre-registered self-enhancement gap ceiling (default 0.15)")
-    parser.add_argument("--min-items", type=int, default=50,
+    parser.add_argument("--min-items", type=_count_of_one_or_more, default=50,
                         help="pre-registered minimum calibration items (default 50)")
     parser.add_argument("--strict", action="store_true", help="warnings also fail the run")
     parser.add_argument("--json", action="store_true", help="print findings as JSON instead of text")

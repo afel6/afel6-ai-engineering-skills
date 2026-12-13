@@ -40,18 +40,34 @@ let someone pick a passing threshold after seeing the results, which
 is exactly what the skill forbids.
 
 Checks:
-- LOAD-01 FAIL: zero requests recorded (the empty-evaluation lesson).
-- LOAD-02 FAIL: p99 absent, so only a mean is reported at best.
-- LOAD-03 FAIL: declared thresholds missing or incomplete.
+- LOAD-01 FAIL: zero requests recorded (the empty-evaluation lesson),
+  a request count that is not a whole number, or a file that cannot
+  be read.
+- LOAD-02 FAIL: p99 absent, so only a mean is reported at best; or a
+  negative latency, a p99 of 0, or percentiles out of order
+  (p50 above p99, p99 above p99.9).
+- LOAD-03 FAIL: declared thresholds missing or incomplete, a
+  p99_ms_max that is not above 0, or a max_error_rate outside 0 to
+  below 1 (5 written for 5 percent can never fire).
 - LOAD-04 FAIL: error rate above the declared maximum, or the error
-  count missing so the rate cannot be computed.
+  count missing so the rate cannot be computed; or error figures that
+  cannot be true: a negative or fractional count, more errors than
+  requests, a rate outside 0 to 1, or a count and a rate that
+  disagree by more than 0.0005 and 5 percent of the larger.
 - LOAD-05 FAIL: p99 above the declared maximum.
 - LOAD-06 WARN: p99.9 absent, so the tail beyond p99 is unmeasured.
-- LOAD-07 WARN: duration missing, so the run length is unknown.
-- LOAD-08 PASS: headline summary, with the request count beside it.
+- LOAD-07 WARN: duration missing, so the run length is unknown;
+  FAIL when the duration is zero or negative.
+- LOAD-08 PASS or INFO: headline summary, with the request count beside
+  it. It is printed as PASS when no check failed on the file, and as
+  INFO when one did: the figures of a failed run are never labelled
+  PASS.
 
 Exit code 0 means no failing check; 1 means at least one check
-failed. With --strict, warnings also fail. Standard library only.
+failed, which includes a result file that cannot be read (LOAD-01).
+2 means no result file was given or the path does not exist. 3 means
+the script itself crashed. With --strict, warnings also fail.
+Standard library only.
 
 A gate needs evidence: a run with zero requests and a threshold set
 fails the gate instead of passing silently, because no evidence cannot
@@ -88,8 +104,11 @@ def _number(value):
     """Return value as a float when it is a real number, else None."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)) and math.isfinite(value):
-        return float(value)
+    try:
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            return float(value)
+    except OverflowError:  # an integer too large for a float
+        return None
     return None
 
 
@@ -117,6 +136,7 @@ def parse_result(obj):
         "requests": None, "errors": None, "error_rate": None,
         "p50_ms": None, "p99_ms": None, "p999_ms": None,
         "mean_ms": None, "duration_s": None, "thresholds": None,
+        "error_rate_stated": None,
     }
     problems = []
     if not isinstance(obj, dict):
@@ -156,6 +176,7 @@ def parse_result(obj):
 
     if data["duration_s"] is None:
         data["duration_s"] = _number(obj.get("duration_s"))
+    data["error_rate_stated"] = data["error_rate"]
     if data["error_rate"] is None and data["requests"] and data["errors"] is not None:
         data["error_rate"] = data["errors"] / data["requests"]
 
@@ -190,6 +211,22 @@ def evaluate(data, filename):
             "p99_ms": data["p99_ms"],
             "thresholds": data["thresholds"],
         }
+    if n_requests != int(n_requests):
+        findings.append({
+            "id": "LOAD-01",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": f"request count {n_requests:g} is not a whole number, so no verdict can rest on this run",
+            "evidence": f"requests: {n_requests:g}",
+            "remediation": "Record the number of requests the run sent, a whole number. A rate or a share pasted into the count field is not a count.",
+        })
+        return findings, {
+            "n_requests": 0,
+            "error_rate": None,
+            "p99_ms": data["p99_ms"],
+            "thresholds": data["thresholds"],
+        }
 
     # LOAD-02: p99 absent — a mean hides the tail.
     if data["p99_ms"] is None:
@@ -206,6 +243,45 @@ def evaluate(data, filename):
             "evidence": evidence,
             "remediation": "Report p50, p99 and p99.9 from the load tool output, and never report a mean alone.",
         })
+
+    latencies = [(name, data[key]) for name, key in
+                 (("p50", "p50_ms"), ("mean", "mean_ms"), ("p99", "p99_ms"), ("p99.9", "p999_ms"))
+                 if data[key] is not None]
+    negative = [f"{name} {value:g}" for name, value in latencies if value < 0]
+    if negative:
+        findings.append({
+            "id": "LOAD-02",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": f"negative latency recorded: {', '.join(negative)} ms",
+            "evidence": f"scored on {n_scored} requests",
+            "remediation": "A request cannot take less than no time: check the result file against the load tool's own output.",
+        })
+    elif data["p99_ms"] == 0:
+        findings.append({
+            "id": "LOAD-02",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": f"p99 is 0 ms on {n_scored} requests, so nothing was timed",
+            "evidence": f"p50: {data['p50_ms']}, p99: {data['p99_ms']}, p99.9: {data['p999_ms']}",
+            "remediation": "Check the load tool recorded response times, and that the percentiles were copied from its output.",
+        })
+    else:
+        ordered = [(name, data[key]) for name, key in
+                   (("p50", "p50_ms"), ("p99", "p99_ms"), ("p99.9", "p999_ms")) if data[key] is not None]
+        wrong = [f"{a} {av:g} is above {b} {bv:g}" for (a, av), (b, bv) in zip(ordered, ordered[1:]) if av > bv]
+        if wrong:
+            findings.append({
+                "id": "LOAD-02",
+                "severity": "FAIL",
+                "file": filename,
+                "line": 0,
+                "message": f"latency percentiles are out of order: {'; '.join(wrong)} ms",
+                "evidence": f"scored on {n_scored} requests",
+                "remediation": "A higher percentile cannot be faster than a lower one: check the fields were not swapped or taken from different runs.",
+            })
 
     # LOAD-03: thresholds missing or incomplete — pre-registration.
     thresholds = data["thresholds"]
@@ -235,6 +311,60 @@ def evaluate(data, filename):
             "message": f"thresholds incomplete, missing: {', '.join(missing)}",
             "evidence": f"thresholds: {thresholds}",
             "remediation": "Declare both p99_ms_max and max_error_rate before the run; a half-declared gate is no gate.",
+        })
+
+    if p99_max is not None and p99_max <= 0:
+        findings.append({
+            "id": "LOAD-03",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": f"threshold p99_ms_max is {p99_max:g}, not a latency above 0 ms",
+            "evidence": f"thresholds: {thresholds}",
+            "remediation": "Declare p99_ms_max as the slowest acceptable p99 in milliseconds.",
+        })
+        p99_max = None
+    if err_max is not None and not 0 <= err_max < 1:
+        findings.append({
+            "id": "LOAD-03",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": f"threshold max_error_rate is {err_max:g}, not a rate from 0 to below 1, so the error gate can never fire",
+            "evidence": f"thresholds: {thresholds}",
+            "remediation": "Declare max_error_rate as a fraction of requests: 0.05 is 5 percent, 0.001 is 0.1 percent.",
+        })
+        err_max = None
+
+    # LOAD-04: the error figures must be possible and must agree with
+    # each other before they are compared with the declared maximum.
+    errors, stated = data["errors"], data["error_rate_stated"]
+    error_problems = []
+    if errors is not None and errors < 0:
+        error_problems.append(f"error count {errors:g} is negative")
+    elif errors is not None and errors != int(errors):
+        error_problems.append(f"error count {errors:g} is not a whole number")
+    elif errors is not None and errors > n_requests:
+        error_problems.append(f"more errors than requests: {errors:g} errors on {n_scored} requests")
+    if stated is not None and not 0 <= stated <= 1:
+        error_problems.append(f"error rate {stated:g} is not a fraction from 0 to 1 (0.009 is 0.9 percent)")
+    if not error_problems and errors is not None and stated is not None:
+        computed = errors / n_requests
+        if abs(computed - stated) > max(0.0005, 0.05 * max(computed, stated)):
+            error_problems.append(
+                f"error count and error rate disagree: {errors:g} errors on {n_scored} requests "
+                f"is {computed:.4f}, but the stated rate is {stated:.4f}")
+            # Judge the gate on the worse of the two figures.
+            data["error_rate"] = max(computed, stated)
+    for problem in error_problems:
+        findings.append({
+            "id": "LOAD-04",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": problem,
+            "evidence": f"errors: {errors}, error_rate: {stated}, requests: {n_scored}",
+            "remediation": "Copy the error count and the error rate from the load tool's own output; they must describe the same run.",
         })
 
     # LOAD-04: error rate above the declared maximum, or uncomputable.
@@ -295,6 +425,17 @@ def evaluate(data, filename):
             "remediation": "Record duration_s in the result file, so a 60-second burst cannot be mistaken for a 60-minute load test.",
         })
 
+    elif data["duration_s"] <= 0:
+        findings.append({
+            "id": "LOAD-07",
+            "severity": "FAIL",
+            "file": filename,
+            "line": 0,
+            "message": f"duration is {data['duration_s']:g} seconds, which is not a run length",
+            "evidence": f"scored on {n_scored} requests",
+            "remediation": "Record how long the run lasted, in seconds, from the load tool's output.",
+        })
+
     summary = {
         "n_requests": n_scored,
         "error_rate": data["error_rate"],
@@ -303,15 +444,21 @@ def evaluate(data, filename):
     }
 
     # LOAD-08: the headline summary, with the request count beside it.
+    # On a file with a failed check the line is INFO, never PASS: a line
+    # reading "PASS ... p99 12639.7 ms" beside a failed p99 threshold
+    # would be read as a pass.
     if data["p99_ms"] is not None and data["error_rate"] is not None:
+        run_failed = any(f["severity"] == "FAIL" for f in findings)
         findings.append({
             "id": "LOAD-08",
-            "severity": "PASS",
+            "severity": "INFO" if run_failed else "PASS",
             "file": filename,
             "line": 0,
             "message": f"p99 {data['p99_ms']:.1f} ms, error rate {data['error_rate']:.4f} on {n_scored} requests",
             "evidence": f"p50: {data['p50_ms']}, p99.9: {data['p999_ms']}, mean: {data['mean_ms']}",
-            "remediation": "No action. Compare against the previous run on the same load shape before claiming an improvement.",
+            "remediation": ("These are the figures of a run that failed a check above. Fix the failing check first."
+                            if run_failed else
+                            "No action. Compare against the previous run on the same load shape before claiming an improvement."),
         })
     return findings, summary
 
@@ -394,7 +541,7 @@ def self_test():
 
 
 def print_text(findings, summary, scanned, unreadable):
-    order = {"FAIL": 0, "WARN": 1, "PASS": 2}
+    order = {"FAIL": 0, "WARN": 1, "PASS": 2, "INFO": 2}
     for f in sorted(findings, key=lambda x: (order[x["severity"]], x["id"], x["line"])):
         loc = f["file"] if f["line"] == 0 else f"{f['file']}:{f['line']}"
         print(f"{f['severity']}  {f['id']}  {loc}  {f['message']}")
@@ -420,6 +567,21 @@ def print_text(findings, summary, scanned, unreadable):
     print("traffic, a deploy, or a dependency outage — see load-testing/SKILL.md.")
     print("A passing run means only that the implemented checks passed. It is not")
     print("proof the system holds up under real traffic.")
+
+
+def unique_keys(pairs):
+    """object_pairs_hook for json: refuse the same key twice in one object.
+
+    A JSON reader keeps the last of two equal keys without a word, so a
+    file could state a failing value first and a passing value second
+    and be judged on the second alone.
+    """
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in one JSON object: the file states it twice, keep one")
+        obj[key] = value
+    return obj
 
 
 def main(argv=None):
@@ -457,8 +619,10 @@ def main(argv=None):
     filename = os.path.basename(path)
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
-            obj = json.load(f)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            obj = json.load(f, object_pairs_hook=unique_keys)
+    except (OSError, ValueError, RecursionError) as exc:  # ValueError: bad UTF-8, bad JSON, duplicate key
+        if isinstance(exc, RecursionError):
+            exc = "the JSON is nested too deeply"
         findings = [{
             "id": "LOAD-01",
             "severity": "FAIL",

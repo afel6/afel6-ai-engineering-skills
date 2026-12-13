@@ -19,10 +19,11 @@ result: the example claims here prove nothing about your project.
 
 ## Try it
 
-Run from this directory, so the example commands find their files:
+Run it on the example claims. Each command runs in the folder of the
+claims file, so this works from any folder:
 
 ```bash
-python3 verify-template.py example-claims.json
+python3 verify-template.py example-claims.json     # python on Windows
 ```
 
 You should see three PASS lines and `3 of 3 claims passed`, and the
@@ -30,6 +31,10 @@ run exits 0. To see a failure, change the total in
 `example-data.json` from 60 to 61 and run it again: claim V-01 fails,
 the run prints `2 of 3 claims passed`, and it exits with exit 1.
 Change it back before you copy anything.
+
+Two options: `--timeout SECONDS` sets how long one claim's command may
+run (default 60), and `--json` prints the same results as one JSON
+object instead of text. The exit code is the same with either.
 
 ## Adapt it
 
@@ -48,23 +53,45 @@ Change it back before you copy anything.
 
 ## Claims file format
 
-JSON or JSONL. JSON accepts a list of claims or `{"claims": [...]}`.
-JSONL accepts one claim object per line. Each claim has an `id`, a
-`statement` in plain words, and a `command` — an argv list, or a
-string split on whitespace. Exit 0 means the claim holds. Two
-optional fields: `contains`, a substring that must appear in the
-command's standard output, and `cwd`, a directory relative to the
-claims file for the command to run in.
+JSON or JSONL, saved as UTF-8 (a byte order mark is accepted). JSON
+accepts a list of claims or `{"claims": [...]}`. JSONL accepts one
+claim object per line. Each claim has an `id` (text or a whole number,
+unique in the file), a `statement` in plain words, and a `command`: an
+argv list, or a string that is split into words. Exit 0 means the
+claim holds. Two optional fields: `contains`, a non-empty substring
+that must appear in the command's standard output or standard error,
+and `cwd`, a directory relative to the claims file for the command to
+run in. Any other key is refused, so a misspelt `contains` cannot
+switch its check off without a word.
+
+Three rules about commands:
+
+- Start a Python command with the word `{python}`. It stands for the
+  Python that runs the template, so the claim also runs where
+  `python3` is not a command (a stock Windows install has `python`).
+- No shell is run. A command string that uses `|`, `&&`, `||`, `;`,
+  `<` or `>` outside quotes fails without being run, because the words
+  after the operator would reach the first program as plain arguments.
+  When you need a shell, name it in an argv list:
+  `["sh", "-c", "a | b"]`.
+- A command that only prints or returns (`echo`, `printf`, `true`)
+  fails: it restates the number and recomputes nothing. Commands get
+  no input: their standard input is empty.
 
 ## Exit codes
 
 - 0: every claim passed.
 - 1: at least one claim failed. Fix the failing claims before you
-  release.
-- 2: the claims file itself is unusable — missing, malformed, zero
-  claims, duplicate ids, or a claim missing its id, statement or
-  command. A claims file with zero claims fails on purpose: a check
-  that runs on nothing proves nothing.
+  release. The line of a failed claim says why: the command's exit
+  code with the last 200 characters of its error, or, when the
+  `contains` text was not found, the last 200 characters the command
+  printed (or that it printed nothing).
+- 2: the claims file itself is unusable: missing, not UTF-8,
+  malformed, zero claims, duplicate ids, an unknown key, or a claim
+  whose `id`, `statement`, `command`, `contains` or `cwd` is missing,
+  empty or of the wrong type. `--timeout` with a value that is not a
+  number above 0 also exits 2. A claims file with zero claims fails on
+  purpose: a check that runs on nothing proves nothing.
 
 ## What the template does not do
 

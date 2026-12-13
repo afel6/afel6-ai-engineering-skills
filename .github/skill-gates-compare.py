@@ -40,12 +40,24 @@ class Unusable(Exception):
     pass
 
 
+def shown(raw, limit=80):
+    """The line for an error message, cut so a huge line cannot flood the build output."""
+    return repr(raw if len(raw) <= limit else raw[:limit] + "...")
+
+
 def read_known(path, gate):
+    # utf-8-sig: a byte order mark that a Windows editor adds is not part of
+    # the first line. newline="": the file's own line ends are kept, and are
+    # split below on CR and LF only, so a form feed or U+2028 inside a
+    # comment does not start a new line (str.splitlines would split there).
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            lines = f.read().splitlines()
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            text = f.read()
     except OSError as err:
         raise Unusable("cannot read %s: %s" % (path, err))
+    except UnicodeDecodeError:
+        raise Unusable("%s is not UTF-8 text; save it as UTF-8" % path)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     seen = set()
     for number, raw in enumerate(lines, 1):
         line = raw.split("#", 1)[0].strip()
@@ -53,7 +65,7 @@ def read_known(path, gate):
             continue
         parts = line.split()
         if len(parts) != 2 or parts[0] not in GATES:
-            raise Unusable("%s line %d is not 'gate skill': %r" % (path, number, raw))
+            raise Unusable("%s line %d is not 'gate skill': %s" % (path, number, shown(raw)))
         if tuple(parts) in seen:
             raise Unusable("%s line %d repeats %r" % (path, number, line))
         seen.add(tuple(parts))
