@@ -102,6 +102,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 CHECKS = {
     "HAR-01": ("WARN", "CLAUDE.md exists and is non-empty"),
@@ -690,11 +691,38 @@ def find_hook_evidence(root, hook_names=()):
     return None
 
 
+def _parse_xml_without_dtd(data):
+    """Parse XML bytes into an element tree, as ElementTree does, but
+    raise ValueError at a DOCTYPE, an entity declaration or an external
+    entity reference, so no entity is expanded or fetched."""
+    parser = expat.ParserCreate(namespace_separator="}")
+    builder = ET.TreeBuilder()
+
+    def expanded_name(raw):
+        return "{" + raw if "}" in raw else raw
+
+    def refuse(*_args):
+        raise ValueError("XML with a DTD or entities is not read")
+
+    parser.StartElementHandler = lambda tag, attrs: builder.start(
+        expanded_name(tag), {expanded_name(key): value for key, value in attrs.items()})
+    parser.EndElementHandler = lambda tag: builder.end(expanded_name(tag))
+    parser.CharacterDataHandler = builder.data
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    parser.UnparsedEntityDeclHandler = refuse
+    parser.ExternalEntityRefHandler = refuse
+    parser.Parse(data, True)
+    return builder.close()
+
+
 def _junit_cases(content):
     """Read a JUnit XML result into its test cases, or None when the
     content is not a JUnit document that parses (then the plain-text
-    reading applies). Each case is (passed, text): a <testcase> with a
-    name passes when it has no <failure>, <error> or <skipped> child -
+    reading applies). A DOCTYPE or entity declaration, or a declared
+    encoding Python cannot read, also gives None. Each case is
+    (passed, text): a <testcase> with a name passes when it has no
+    <failure>, <error> or <skipped> child -
     that is how JUnit records a pass, with no "pass" word anywhere - and
     its text is the classname and name line followed by everything the
     case printed (system-out, system-err), so the case names the test
@@ -702,8 +730,8 @@ def _junit_cases(content):
     if "<testcase" not in content:
         return None
     try:
-        tree = ET.fromstring(content.lstrip("\ufeff").encode("utf-8"))
-    except (ET.ParseError, ValueError):
+        tree = _parse_xml_without_dtd(content.lstrip("\ufeff").encode("utf-8"))
+    except (expat.ExpatError, ValueError, LookupError):
         return None
     cases = []
     for case in tree.iter("testcase"):

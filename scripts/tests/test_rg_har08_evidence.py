@@ -8,14 +8,20 @@ earned no credit. A4: a standard passing JUnit <testcase> (no
 no "pass" word, so it never earned HAR-08; a failed, errored or skipped
 case must still earn nothing.
 """
+import importlib.util
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
 
 SCRIPT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "harness-audit.py"))
+
+_spec = importlib.util.spec_from_file_location("harness_audit_rg_har08", SCRIPT)
+audit = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(audit)
 
 
 def settings(hooks):
@@ -120,6 +126,42 @@ class JUnitResult(unittest.TestCase):
     def test_passing_case_with_allow_decision_does_not_count(self):
         body = '    <system-out>pre-tool-guard permissionDecision=allow rm -rf /tmp/x</system-out>\n'
         sev, out = har08({".claude/settings.json": ONE, "reports/test-results.xml": junit(body)})
+        self.assertEqual(sev, "FAIL", out)
+
+
+class JUnitReaderRefusesDTD(unittest.TestCase):
+    """The JUnit reader builds the element tree without reading a DTD: a
+    DOCTYPE or entity declaration, or an encoding Python cannot read,
+    makes it give None, so the file gets the plain-text reading."""
+
+    def test_normal_junit_cases_are_read(self):
+        failed = ('  <testcase classname="tests.test_other" name="test_other_thing">\n'
+                  '    <failure message="assert">expected exit 2</failure>\n'
+                  '  </testcase>\n')
+        self.assertEqual(audit._junit_cases(junit(DENIAL_OUT, failed)), [
+            (True, "tests.test_hooks test_blocks_rm_rf\n\n    pre-tool-guard denied: rm -rf /\n  "),
+            (False, "tests.test_other test_other_thing\n\n    expected exit 2\n  "),
+        ])
+
+    def test_dtd_with_entity_chain_and_external_entity_earns_nothing(self):
+        with tempfile.TemporaryDirectory() as outside:
+            path = os.path.join(outside, "entity.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("pre-tool-guard denied: rm -rf /\n")
+            chain = "".join(f'  <!ENTITY l{i} "{f"&l{i - 1};" * 10}">\n' for i in range(1, 4))
+            doctype = ('<!DOCTYPE testsuite [\n  <!ENTITY hook "pre-tool-guard">\n'
+                       '  <!ENTITY act " denied: rm -rf /">\n  <!ENTITY l0 "&hook;&act;&#10;">\n'
+                       + chain + f'  <!ENTITY ext SYSTEM "{pathlib.Path(path).as_uri()}">\n]>\n')
+            xml = junit("    <system-out>&ext;&l3;</system-out>\n").replace("?>\n", "?>\n" + doctype, 1)
+            self.assertIsNone(audit._junit_cases(xml))
+            sev, out = har08({".claude/settings.json": ONE, "reports/test-results.xml": xml})
+        self.assertEqual(sev, "FAIL", out)
+
+    def test_unknown_declared_encoding_falls_back_to_plain_text(self):
+        xml = junit(DENIAL_OUT).replace('<?xml version="1.0"?>', '<?xml version="1.0" encoding="foo"?>', 1)
+        self.assertIsNone(audit._junit_cases(xml))
+        # No pass word in the case, so the plain-text reading gives no credit.
+        sev, out = har08({".claude/settings.json": ONE, "reports/test-results.xml": xml})
         self.assertEqual(sev, "FAIL", out)
 
 
