@@ -31,9 +31,9 @@ HANG_LIMIT = 300  # only catches a hang
 
 
 def posix_bash():
-    """bash that can run install.sh, or None. On Windows, bash.exe in System32
-    or WindowsApps is the WSL launcher: with no Linux installed (a GitHub
-    Windows runner) it only says so and exits 1, so it does not count."""
+    """bash that can run install.sh, as a full path, or None. On Windows,
+    bash.exe in System32 or WindowsApps is the WSL launcher: with no Linux
+    installed it only says so and exits 1, so it does not count."""
     bash = shutil.which("bash")
     if bash and os.name == "nt":
         folder = os.path.normcase(os.path.dirname(bash))
@@ -391,7 +391,9 @@ class TestGuardRealRepo(unittest.TestCase):
 
     @unittest.skipUnless(BASH, "no POSIX bash (missing, or only the WSL launcher)")
     def test_guard_install_sh_runs_from_another_folder_and_keeps_the_exit_code(self):
-        # Forward slashes: Git Bash on Windows drops the backslashes of a path it is given.
+        # BASH is a full path: for a bare "bash" Windows looks in System32 before PATH, and
+        # the bash.exe there is the WSL launcher (the failure on the GitHub Windows runner).
+        # Forward slashes: Git Bash drops the backslashes of a Windows path it is given.
         target = (self.work / "from sh").as_posix()
         for args, want in ((["--target", target, "--skills", "ship-and-signal"], 0),
                            (["--target", target, "--skills", "ship-and-signal"], 1),
