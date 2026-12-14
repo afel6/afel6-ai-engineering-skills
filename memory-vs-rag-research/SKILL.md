@@ -1,6 +1,6 @@
 ---
 name: memory-vs-rag-research
-description: "Use when weighing research-scale alternatives to RAG that put knowledge inside a model: a trained memory model beside a frozen or closed LLM (MeMo) or a knowledge graph loaded into attention (AtlasKV), and how to trial either against a keyword floor and your RAG pipeline. Needs fine-tuning or encoder work. Not for everyday retrieval fixes (rag-quality, rag-patterns) or GraphRAG (rag-patterns)."
+description: "Use when weighing research-scale alternatives to RAG that put knowledge inside a model: a trained memory model beside a frozen or closed LLM (MeMo) or a knowledge graph loaded into attention (AtlasKV), and how to trial either against a keyword floor and your RAG pipeline. Needs fine-tuning or encoder work. Not for retrieval fixes (rag-quality, rag-patterns) or GraphRAG (graphrag-knowledge-graph)."
 ---
 
 # Memory vs RAG Research

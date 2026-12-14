@@ -6,7 +6,7 @@
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-blue.svg)](install.py)
 [![Muse](https://img.shields.io/badge/Muse-compatible-green.svg)](install.py)
 
-34 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
+40 skills for building AI systems that are measured, safe and shippable. Each skill is a folder with a `SKILL.md`: YAML frontmatter (`name` and `description`) and a Markdown playbook a coding agent reads and follows. Some skills bundle a checker script, and the installer copies it in with the skill. No vendor lock-in and no guarantees: checklists and methods you can check.
 
 Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum engineer who builds AI agents, RAG systems, full-stack apps, and engineering software.
 
@@ -16,10 +16,14 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | --- | --- | --- |
 | `rag-quality` | Measure, gate and debug a running RAG system: golden sets, Recall@k, citation checks, McNemar, CI gates, tenant-isolation tests. | Production Critical |
 | `rag-patterns` | Choose the simplest retrieval design that fixes a measured failure, from BM25 up to agentic, multimodal and section-tree retrieval for long structured documents. | Intermediate |
+| `graphrag-knowledge-graph` | Build, update and evaluate a GraphRAG knowledge graph once `rag-patterns` has chosen one: schema-led entity and relation extraction with gleaning, entity resolution, Leiden communities with cited summaries, local, global and DRIFT search, incremental updates with chunk-level provenance, indexing cost, and evals against plain vector RAG. | Advanced |
+| `permission-aware-retrieval` | Show each user only what they may read in RAG and search: ACLs and tenant on every chunk, group sync and staleness windows, pre- vs post-filter trimming, per-tenant namespaces, no leak through citations, caches, embeddings or logs, an audit log and adversarial permission tests. | Production Critical |
 | `document-ingestion-and-ocr` | Ingest PDFs and scans you can trust: layout parsing, multi-column reading order, table cells, figure captions, OCR confidence floors. | Intermediate |
+| `structured-extraction` | Pull typed fields from text, email, transcripts or OCR output with an LLM: schema first, null vs absent, structured outputs and their limits, bounded repair, a source quote per value, review routing, chunk merge, field-level F1 gated in CI. | Intermediate |
 | `memory-vs-rag-research` | Weigh research-scale alternatives to RAG (a MeMo memory model, AtlasKV) and trial them fairly against a RAG baseline. Opt-in, not for everyday retrieval fixes. | Research |
 | `agent-frameworks` | Choose how to build an agent: LangGraph, CrewAI, AutoGen/AG2, OpenAI Agents SDK, Google ADK, Claude Agent SDK and others, or plain code with tool calling. | Intermediate |
 | `agent-production` | Harden a tool-using agent: state machine and step caps, least-privilege tools, approval gates, budgets, idempotent retries, human handoff. | Production Critical |
+| `agent-workflow-orchestration` | Run LLM calls, tools, human approvals and agents as a durable workflow: workflow or agent, the five composable patterns, checkpoints and replay, idempotency keys, bounded retries with jitter, timeouts, sagas, human-wait timeouts, fan-out and loop caps, dead letters, and an engine chosen by need. | Advanced |
 | `agent-harness-safety` | Enforce an agent's rules in code: PreToolUse deny hooks, host allowlists, per-agent credentials, single-use approvals, MCP pinning, an audit log. | Production Critical |
 | `workload-authorization-grants` | Let an autonomous agent sign in to an MCP server or API as itself: WAG grants exchanged for scoped tokens with no refresh token, the ten Managed Agents checks, Claude Tag gateway and token-endpoint rules. | Advanced |
 | `agent-harness-audit` | Audit how a coding agent is set up (8 pillars) or how your own harness is built (7 subsystems), plus per-model harness profiles. | Advanced |
@@ -33,6 +37,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `how-to-build-a-skill` | Build or review a skill against one executable standard: provenance for every claim, a source type beside every token figure, no forbidden figure, a checker that can fail and survives non-ASCII input, regression tests, docs that match the code, Windows-safe scripts, stated licences and an install proof. | Intermediate |
 | `evals-and-testing` | Judge whether a change made an LLM, RAG or agent product better: frozen golden set, paired comparison, exact McNemar, CI regression gate. | Production Critical |
 | `judge-calibration` | Calibrate an LLM judge on 50+ human-labelled items (Cohen's kappa, position, length and self-preference bias) before trusting its scores. | Advanced |
+| `voice-interfaces` | Build and test voice interfaces, English first: cascaded STT-LLM-TTS or speech-to-speech, VAD, endpointing and barge-in, a per-stage latency budget at p50 and p95, ASR chosen by WER measured on your own accent, noise, channel (8 kHz telephony vs wideband) and domain slices under a declared normaliser, SSML and pronunciation lexicons, read-back of critical entities, telephony, captions, consent and recording disclosure, and a regression gate; Arabic (dialects, Arabic normalisation, CER, right-to-left transcripts) and other languages as locales. | Advanced |
 | `otel-genai-tracing` | Trace LLM calls, retrieval, tools and agents with the OpenTelemetry GenAI conventions: content off, allow-list redaction, sampling that keeps errors. | Intermediate |
 | `prompt-compilation-and-post-training` | Pick the next lever for a plateaued LLM system, cheapest first: harness tuning, a self-grading edit loop, DSPy/GEPA, LoRA, RLVR with GRPO. | Advanced |
 | `token-economics-and-caching` | Estimate and cut what an LLM feature costs: cost per completed task, prompt-cache break-even, token budgets, fallback routing, savings proven from logs. | Intermediate |
@@ -40,6 +45,7 @@ Made by **Raouf** ([afel6](https://github.com/afel6)), a computer and petroleum 
 | `system-design-fundamentals` | Choose the scaling mechanism that fixes a measured bottleneck: load balancer, CDN, cache, rate limit, replicas, sharding, queues, circuit breakers, SLO alerts. | Intermediate |
 | `database-design` | Design and review PostgreSQL schemas, migrations, queries, pools and transactions: lock-safe DDL, EXPLAIN, PgBouncer modes, isolation and retries, RLS. | Intermediate |
 | `data-pipelines` | Build batch or webhook ingests others can trust: source contracts, idempotent loads, schema evolution, safe backfills, quality checks, a run manifest. | Intermediate |
+| `data-dashboards` | Design and review dashboards people act on: decision and audience first, a metrics catalogue with owners, rates with numerator and denominator, latency percentiles, time zones and partial periods, freshness on the page, SLO thresholds, accessible charts, tenant filters, LLM cost and quality panels. | Intermediate |
 | `air-gapped-deployment` | Run an AI system offline or local-first: VRAM sizing, a quantization chosen by eval, verified offline transfers, egress blocking, a network-off proof. | Advanced |
 | `vibecode-security` | Set up and audit a web app an AI assistant built: secrets, network exposure and dependencies before you build; auth, RLS/IDOR, raw SQL, injection and leak tests before it ships. | Foundation, Production Critical |
 | `launch-security-checklist` | Make the go/no-go call for a public launch: every item ticked or waived with an approver and an expiry, plus the two-tenant storage test. | Production Critical |
@@ -148,6 +154,22 @@ hand.
   build" section of `vibecode-security` first.
 - You want to know if a number can be trusted: `evals-and-testing` for the
   method, `judge-calibration` before you trust any automated judge.
+- You chose Graph RAG and must build, update or evaluate the graph:
+  `graphrag-knowledge-graph` (choosing it is `rag-patterns`).
+- Users or tenants of a RAG or search system may read different documents:
+  `permission-aware-retrieval`, then `rag-quality` to measure recall inside
+  the permitted set.
+- You need typed records out of documents, emails or transcripts (invoices,
+  contracts, forms): `structured-extraction`, after
+  `document-ingestion-and-ocr` for PDFs and scans, with `evals-and-testing`
+  to compare two runs.
+- You are building or reviewing a dashboard people act on (product, ops or
+  LLM metrics): `data-dashboards`, with `otel-genai-tracing` to emit the
+  metrics and `token-economics-and-caching` for cost per task.
+- Your product listens or speaks: `voice-interfaces` to choose the architecture,
+  budget latency per stage, pick ASR on normalised per-slice WER and confirm
+  critical values by read-back, then `evals-and-testing` to decide whether a
+  change helped.
 
 **Agent and harness skills: which one, when**
 
@@ -161,6 +183,7 @@ hand.
 | Improving a harness that repeats the same task and can be graded | `prompt-compilation-and-post-training`, rungs 0 and 1: write the scoring set first, let a small editor propose edits, keep only the winner; or `recursive-improvement-loop` when running a deterministic-patch, reversible-staging Propose–Probe–Compose loop with a per-domain experience library (grounded in Harness²) |
 | Enforcing what an agent may do, in code | `agent-harness-safety` |
 | A model changes live structured state | `deterministic-agent-harness` |
+| Model calls, tools, human approvals or whole agents run as steps that must survive a crash, a retry or a long wait without doing anything twice | `agent-workflow-orchestration`: pick the pattern, make each step durable (keys, bounded retries with jitter, timeouts, sagas, human-wait timeouts, caps, a dead letter), choose an engine by need, check the spec with `workflow-check.py` |
 | A harness built for an older model is slow or costly on a newer one | `unhobbling-agent-harnesses`: run the prompt and harness audits, cut one anti-pattern at a time, keep approvals and hard limits, prove each cut on paired runs |
 | The model is called after every tool step only to pick an obvious next action | `executable-decision-graphs`: receipt-guarded graphs and certified callback substitution, judged on whole-task tokens |
 | An agent signs in to an MCP server or API as itself, for no single user | `workload-authorization-grants`: WAG grants, the ten Managed Agents checks, Claude Tag tokens |
@@ -173,15 +196,19 @@ coding needs no harness.
 
 **Recommended sequences**
 
-- Building an agent: `agent-frameworks` → `agent-harness-audit` →
+- Building an agent: `agent-frameworks` → `agent-workflow-orchestration`
+  when the agent runs as steps of a longer workflow → `agent-harness-audit` →
   `harness-prompt` (one long task or a whole app) → `agent-harness-safety` →
   `agent-production` → `evals-and-testing` → `otel-genai-tracing` →
   `prompt-compilation-and-post-training` to keep improving it, and
   `unhobbling-agent-harnesses` each time the model changes.
 - Shipping a RAG system: `document-ingestion-and-ocr` → `rag-patterns`
-  (section-tree retrieval for long, structured documents) → `rag-quality` →
-  `evals-and-testing` → `judge-calibration` before trusting an automated
-  judge → `token-economics-and-caching` → `launch-security-checklist`.
+  (section-tree retrieval for long, structured documents) →
+  `graphrag-knowledge-graph` when `rag-patterns` picks Graph RAG →
+  `rag-quality` → `permission-aware-retrieval` when users may read different
+  documents → `evals-and-testing` → `judge-calibration` before trusting an
+  automated judge → `token-economics-and-caching` →
+  `launch-security-checklist`.
   `memory-vs-rag-research` only when you are ready to fine-tune or train an
   encoder and a RAG baseline is already measured.
 - Hardening an application: `vibecode-security` → `launch-security-checklist`
@@ -201,12 +228,17 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 | `vibecode-security` | `scripts/audit-vibecode.py` |
 | `rag-quality` | `scripts/rag-eval.py`, `rag-quality/scripts/verify_claims.py` |
 | `rag-patterns` | `scripts/rag-route-check.py` |
+| `graphrag-knowledge-graph` | `scripts/graph-rag-check.py` |
+| `permission-aware-retrieval` | `scripts/acl-retrieval-check.py` |
 | `document-ingestion-and-ocr` | `scripts/doc-layout-check.py` |
+| `structured-extraction` | `scripts/extraction-eval.py` |
 | `memory-vs-rag-research` | `scripts/memory-eval.py` (a baseline runner with no pass/fail verdict) |
 | `evals-and-testing` | `scripts/eval-check.py` |
 | `judge-calibration` | `scripts/judge-eval.py` |
+| `voice-interfaces` | `scripts/voice-eval.py` |
 | `agent-harness-audit` | `scripts/harness-audit.py` |
 | `agent-harness-safety` | `scripts/pre-tool-guard.py` (a PreToolUse hook; see below) |
+| `agent-workflow-orchestration` | `scripts/workflow-check.py` |
 | `harness-prompt` | `scripts/harness-prompt-lint.py`, `scripts/harness-orchestrate.py` |
 | `recursive-improvement-loop` | `scripts/recursive-improvement-check.py` |
 | `deterministic-agent-harness` | `scripts/patch-harness-check.py` |
@@ -216,6 +248,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 | `token-economics-and-caching` | `scripts/cost-check.py` |
 | `air-gapped-deployment` | `scripts/airgap-check.py` |
 | `data-pipelines` | `scripts/pipeline-check.py` |
+| `data-dashboards` | `scripts/dashboard-check.py` |
 | `database-design` | `scripts/db-check.py` |
 | `safe-deployment` | `scripts/deploy-check.py` |
 | `load-testing` | `scripts/loadtest-check.py` |
@@ -227,7 +260,7 @@ A skill that only tells you what good looks like cannot catch an agent that did 
 
 [scripts/README.md](scripts/README.md) maps every skill to its checks, with a maturity label (Beta or Experimental), what each check covers and what still needs a human. Skills with no script are listed there too.
 
-**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 2797 tests when 0.27.4 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
+**Tests.** The regression suite in [scripts/tests/](scripts/tests/) held 3364 tests when 0.28.0 was cut. It covers every script, the installer, and the structure of every skill folder: frontmatter present, `name` equal to the folder and to `skill.yaml`, the description equal to `skill.yaml`'s, and bundled paths written as `${CLAUDE_SKILL_DIR}/...`. Run it from the repo root:
 
 ```bash
 python -m unittest discover -s scripts/tests     # python3 on macOS and Linux

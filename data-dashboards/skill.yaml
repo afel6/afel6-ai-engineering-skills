@@ -1,0 +1,5 @@
+name: "data-dashboards"
+title: "Data Dashboards"
+description: "Use when designing or reviewing dashboards people act on: decision and audience first, a metrics catalogue, explicit rate parts, latency percentiles, time zones, partial periods, freshness, SLO thresholds, accessible charts, tenant filters, LLM cost and quality panels. Not for emitting metrics (otel-genai-tracing), cost-per-task math (token-economics-and-caching) or chart code (a dataviz skill)."
+category: "Work and knowledge"
+include_in_prompt: true

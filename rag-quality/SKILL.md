@@ -5,7 +5,7 @@ description: "Use when measuring, gating or debugging an existing RAG system: go
 
 # RAG Quality
 
-Keeps a RAG system measured and honest: ingestion, retrieval, grounded generation, evaluation, regression gates, tenant safety and failure diagnosis. To choose the retrieval pattern itself, use rag-patterns.
+Keeps a RAG system measured and honest: ingestion, retrieval, grounded generation, evaluation, regression gates, tenant safety and failure diagnosis. To choose the retrieval pattern itself, use rag-patterns. Typed fields extracted from documents into records, and their field-level F1, belong to `structured-extraction`.
 
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
@@ -26,7 +26,7 @@ Read references/worked-example.md when you want one project's numbers run throug
 
 ## Retrieve so the right passages win
 
-- Choosing the retrieval pattern (keyword, dense, hybrid, section tree and so on) is rag-patterns' job; this skill measures whichever one runs, and when a question names an exact identifier, check that keyword retrieval finds it.
+- Choosing the retrieval pattern (keyword, dense, hybrid, section tree and so on) is rag-patterns' job; this skill measures whichever one runs, and when a question names an exact identifier, check that keyword retrieval finds it. Comparing a GraphRAG index with plain vector RAG before adopting it, and checking a graph export, is graphrag-knowledge-graph's job.
 - Apply metadata filters before ranking, never after, so a filter cannot silently drop the best passage.
 - Test every relevance filter both ways and keep the numbers, because a filter that helps one query set can hurt another. A relevance filter such as a ticker filter is a claim that needs evidence. An authorization filter such as a tenant filter is not — it is unconditional and never traded for recall.
 - Rerank the top candidates with a cross encoder or a language model judge when the first stage returns plausible but wrong passages.
@@ -87,6 +87,7 @@ Read references/worked-example.md when you want one project's numbers run throug
 
 - Enforce tenant filtering inside retrieval, at the query level, so a query for one tenant can never return another tenant's passages.
 - Test tenant isolation with attack tests that try to cross tenants, and keep them in the test suite.
+- The permission model those tests probe (ACLs on every chunk, permission sync, cache scope, the audit record and seven adversarial test classes) is in `permission-aware-retrieval`.
 - Carry one two-tenant example through the whole pipeline: Tenant A's invoice INV-1042 and Tenant B's invoice INV-2077 both contain the sentence "Payment terms: net 30." A query from Tenant A returns only INV-1042, never INV-2077, and a citation to INV-1042 belongs to Tenant A. The identical text is the test: if the system ever returns the wrong invoice, the tenant filter failed, however good the recall number looks.
 - Redact personal data from retrieved snippets before they reach the model, and test the redaction with examples that contain names, dates of birth and record numbers.
 - Keep all patient or customer data synthetic in a system built for synthetic data, and fail the build when a real record is detected.

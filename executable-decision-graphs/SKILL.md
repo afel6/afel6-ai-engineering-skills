@@ -1,6 +1,6 @@
 ---
 name: executable-decision-graphs
-description: "Use when a tool-calling harness calls a slow model after each tool step only to pick the next routine action: Executable Decision Graphs (literal arguments, receipt guards), Guarded Decision Reuse, Certified Callback Substitution, whole-task Substitution Paradox accounting. Not for engineer-written workflows or state machines (agent-production) or prompt-cache cost (token-economics-and-caching)."
+description: "Use when a tool-calling harness calls a slow model after each tool step only to pick the next routine action: Executable Decision Graphs (literal arguments, receipt guards), Guarded Decision Reuse, Certified Callback Substitution, whole-task Substitution Paradox accounting. Not for engineer-written durable workflows (agent-workflow-orchestration) or prompt-cache cost (token-economics-and-caching)."
 ---
 
 # Executable Decision Graphs
@@ -72,7 +72,7 @@ Read references/evidence.md for every figure, its table, its split and the revie
 
 ## Where this skill stops
 
-- Static workflows and state machines an engineer writes belong to agent-production (the explicit state machine) and agent-frameworks (workflow, graph or plain code); here the model writes the graph at run time, with literal arguments and receipt guards.
+- Static workflows and state machines an engineer writes belong to agent-production (the explicit state machine) and agent-frameworks (workflow, graph or plain code), and workflows whose steps must survive a crash, a retry or a long wait to agent-workflow-orchestration; here the model writes the graph at run time, with literal arguments and receipt guards.
 - Pricing, prompt-cache stability, budgets and routing belong to token-economics-and-caching; this skill omits whole callbacks and accounts for that.
 - Running a long task under a plan, checks and a handoff belongs to harness-prompt; the offline self-grading edit loop to prompt-compilation-and-post-training (rungs 0 and 1); cutting scaffolding a newer model no longer needs to unhobbling-agent-harnesses.
 

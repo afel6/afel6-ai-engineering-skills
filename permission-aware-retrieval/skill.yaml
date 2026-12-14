@@ -1,0 +1,5 @@
+name: "permission-aware-retrieval"
+title: "Permission-Aware Retrieval"
+description: "Use when a RAG or search system must show each user only what they may read: ACLs and tenant on every chunk, group sync, pre- vs post-filter trimming, per-tenant namespaces, no leak via citations, caches, embeddings or logs, an audit log and adversarial permission tests. Not for retrieval quality (rag-quality), assistant layers (product-ai-architecture) or Postgres RLS (database-design)."
+category: "Work and knowledge"
+include_in_prompt: true

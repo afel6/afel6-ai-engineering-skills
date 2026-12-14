@@ -5,7 +5,7 @@ description: "Use when ingesting PDFs or scanned pages into a search or RAG inde
 
 # Document Ingestion and OCR
 
-This skill checks that an ingested PDF or scanned page can be trusted before its text enters an index: layout parsing, multi-column reading order, tables by cell boxes, figure-caption links and OCR confidence. An ingested document is guilty until its layout checks pass.
+This skill checks that an ingested PDF or scanned page can be trusted before its text enters an index: layout parsing, multi-column reading order, tables by cell boxes, figure-caption links and OCR confidence. An ingested document is guilty until its layout checks pass. Typed fields pulled out of the checked text with an LLM (an invoice total, a contract date) belong to `structured-extraction`.
 
 ## Get a layout.json with boxes
 

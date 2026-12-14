@@ -130,7 +130,7 @@ Start from the queries, not the tables. A schema that fits the writes and fights
 
 - Indexing types, replication lag, sharding keys and consistent hashing at the concept level live in system-design-fundamentals; this skill uses them and does not repeat them.
 - Migration deployment, rollout, rollback verification and deploy order live in safe-deployment; this skill covers what a migration contains, not how it ships.
-- Tenant-filtered retrieval and citation mechanics live in rag-quality; this skill applies its tenant rule to row-level security and does not repeat its retrieval checks.
+- Tenant-filtered retrieval and citation mechanics live in rag-quality, and the retrieval permission model (ACLs on chunks, trimming, cache scope) in permission-aware-retrieval; this skill writes the RLS policies they rely on and does not repeat their retrieval checks.
 - Guarded SQL access from an agent, including the read-only runner, lives in agent-production.
 - Choosing a database engine, Postgres versus MySQL versus a document store versus a key-value store, is not covered here. This skill assumes PostgreSQL and says so in its description; references/db-check.md says which script checks still hold on SQLite. An engine choice needs its own comparison with measured workloads.
 - Backup, point-in-time recovery, and high-availability failover are not covered here. They are operational concerns with their own runbooks, and a schema skill that pretends to cover them would do both jobs badly.

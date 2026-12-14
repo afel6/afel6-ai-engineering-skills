@@ -1,0 +1,5 @@
+name: "voice-interfaces"
+title: "Voice Interfaces"
+description: "Use when building or testing a voice interface, English first: cascaded vs speech-to-speech, turn-taking, barge-in, per-stage latency budgets, ASR picked by normalised WER on your audio slices, SSML, read-back, telephony, captions, consent; Arabic and other locales supported. Not for A/B significance (evals-and-testing), the agent itself (agent-production) or Twilio/Whisper setup (vendor skills)."
+category: "Work and knowledge"
+include_in_prompt: true

@@ -1,0 +1,27 @@
+{
+  "exported_at": "2026-12-01T11:00:00Z",
+  "staleness_window_seconds": 900,
+  "principals": {
+    "user:alice": {"tenant": "t-acme", "groups": ["group:acme-finance", "group:acme-staff"]},
+    "user:bob": {"tenant": "t-acme", "groups": ["group:acme-staff"]},
+    "user:carol": {"tenant": "t-globex", "groups": ["group:globex-staff"]}
+  },
+  "documents": [
+    {"id": "d-payroll", "tenant": "t-acme", "allow": ["group:acme-finance"], "deny": [], "acl_version": 4,
+     "acl_changed_at": "2026-12-01T10:00:00Z", "acl_synced_at": "2026-12-01T10:02:00Z"},
+    {"id": "d-handbook", "tenant": "t-acme", "allow": ["group:acme-staff"], "deny": ["user:mallory"],
+     "acl_version": "v12", "acl_changed_at": "2026-11-28T09:00:00Z", "acl_synced_at": "2026-11-28T09:00:40Z"},
+    {"id": "d-roadmap", "tenant": "t-globex", "allow": ["group:globex-staff"], "acl_version": 1,
+     "acl_changed_at": "2026-12-01T08:00:00+01:00", "acl_synced_at": "2026-12-01T07:05:00Z"}
+  ],
+  "chunks": [
+    {"id": "d-payroll#0", "document": "d-payroll", "tenant": "t-acme", "allow": ["group:acme-finance"],
+     "deny": [], "acl_version": 4, "namespace": "ns-acme"},
+    {"id": "d-handbook#0", "document": "d-handbook", "tenant": "t-acme", "allow": ["group:acme-staff"],
+     "deny": ["user:mallory"], "acl_version": "v12", "namespace": "ns-acme"},
+    {"id": "d-handbook#1", "document": "d-handbook", "tenant": "t-acme", "allow": ["group:acme-staff"],
+     "deny": ["user:mallory"], "acl_version": "v12", "namespace": "ns-acme"},
+    {"id": "d-roadmap#0", "document": "d-roadmap", "tenant": "t-globex", "allow": ["group:globex-staff"],
+     "acl_version": 1, "namespace": "ns-globex"}
+  ]
+}

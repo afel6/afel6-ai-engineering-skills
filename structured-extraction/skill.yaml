@@ -1,0 +1,5 @@
+name: "structured-extraction"
+title: "Structured Extraction"
+description: "Use when an LLM pulls typed fields from text, emails, transcripts or OCR output: schema-first design, null vs absent, structured outputs and their limits, bounded repair, a source quote per field, review routing, chunk merging, field-level F1 in CI. Not for PDF layout or OCR (document-ingestion-and-ocr), A/B significance (evals-and-testing) or writes to live state (deterministic-agent-harness)."
+category: "Work and knowledge"
+include_in_prompt: true

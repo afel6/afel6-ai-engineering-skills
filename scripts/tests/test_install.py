@@ -28,6 +28,8 @@ HELPER_MAP = {  # script -> files it needs, repo-relative
     "scripts/rag-eval.py": ["scripts/unicode_tokens.py", "scripts/judge-eval.py"],
     "scripts/memory-eval.py": ["scripts/unicode_tokens.py"],
     "scripts/patch-harness-check.py": ["examples/deterministic-agent-harness/atomic_commit.py"],
+    "scripts/graph-rag-check.py": ["scripts/graph_rag_selftest.py"],
+    "scripts/voice-eval.py": ["scripts/voice_text.py"],
 }
 REF = "${CLAUDE_SKILL_DIR}/"
 REF_RE = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/([^\s\"'`<>()\[\]{}|,;]+)")
