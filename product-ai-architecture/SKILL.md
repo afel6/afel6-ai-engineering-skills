@@ -44,7 +44,7 @@ For retrieval tuning, use the rag-quality skill.
 
 - **Add RBAC:**
   - Map identity-provider groups to roles.
-  - Pass the user's roles or groups into retrieval as a filter, so restricted passages are never fetched.
+  - Pass the user's roles or groups into retrieval as a filter, so restricted passages are never fetched (how, and the leak channels beyond the top-k list: `permission-aware-retrieval`).
   - Check permission again at each tool call; do not trust the first check.
 - **Sign users in:**
   - Use OIDC/OAuth with short-lived tokens.

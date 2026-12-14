@@ -1,5 +1,5 @@
 name: "agent-production"
 title: "Agent Production"
-description: "Use when hardening a tool-using AI agent for production: explicit state machine and step caps, least-privilege tools, approval gates, tracing a bad answer to one stage, token/cost/latency budgets, idempotent write retries and human handoff. Not for hook-level enforcement (agent-harness-safety), framework choice (agent-frameworks) or span layout (otel-genai-tracing)."
+description: "Use when hardening a tool-using AI agent for production: explicit state machine and step caps, least-privilege tools, approval gates, tracing a bad answer to one stage, token/cost/latency budgets, idempotent write retries and human handoff. Not for durable workflows (agent-workflow-orchestration), hooks (agent-harness-safety), framework choice (agent-frameworks) or spans (otel-genai-tracing)."
 category: "Work and knowledge"
 include_in_prompt: true

@@ -1,6 +1,6 @@
 ---
 name: agent-production
-description: "Use when hardening a tool-using AI agent for production: explicit state machine and step caps, least-privilege tools, approval gates, tracing a bad answer to one stage, token/cost/latency budgets, idempotent write retries and human handoff. Not for hook-level enforcement (agent-harness-safety), framework choice (agent-frameworks) or span layout (otel-genai-tracing)."
+description: "Use when hardening a tool-using AI agent for production: explicit state machine and step caps, least-privilege tools, approval gates, tracing a bad answer to one stage, token/cost/latency budgets, idempotent write retries and human handoff. Not for durable workflows (agent-workflow-orchestration), hooks (agent-harness-safety), framework choice (agent-frameworks) or spans (otel-genai-tracing)."
 ---
 
 # Agent Production
@@ -63,6 +63,8 @@ Read references/worked-example.md when you want one project's measured budgets a
 - Compare every prompt or model change on cost and latency as well as quality.
 
 ## Voice and streaming agents: measure responsiveness
+
+The voice layer itself (endpointing, ASR chosen by measured WER, read-back of critical values, telephony, captions) is in voice-interfaces; this section covers responsiveness only.
 
 - Measure time to first token: from the end of the user's utterance to the first audible output (voice), or to the first streamed token (text). Report p50 and p95 with the run id.
 - Measure on the deployment target, under the users' network conditions, not on a developer machine.

@@ -1,6 +1,6 @@
 """Windows cp1252 console-encoding regression tests across every CLI checker.
 
-Runs each of the 24 CLI scripts under PYTHONIOENCODING=cp1252 with a path or
+Runs each of the 30 CLI scripts under PYTHONIOENCODING=cp1252 with a path or
 payload containing non-ASCII Unicode characters (em-dash, Arabic, CJK) and
 asserts that no script crashes with UnicodeEncodeError or an unhandled
 traceback.
@@ -16,13 +16,17 @@ import unittest
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 CLI_SCRIPTS = [
+    "scripts/acl-retrieval-check.py",
     "scripts/airgap-check.py",
     "scripts/audit-vibecode.py",
     "scripts/cost-check.py",
+    "scripts/dashboard-check.py",
     "scripts/db-check.py",
     "scripts/deploy-check.py",
     "scripts/doc-layout-check.py",
     "scripts/eval-check.py",
+    "scripts/extraction-eval.py",
+    "scripts/graph-rag-check.py",
     "scripts/harness-audit.py",
     "scripts/harness-orchestrate.py",
     "scripts/harness-prompt-lint.py",
@@ -39,6 +43,8 @@ CLI_SCRIPTS = [
     "scripts/recursive-improvement-check.py",
     "scripts/skill-build-check.py",
     "scripts/terse-chat-check.py",
+    "scripts/voice-eval.py",
+    "scripts/workflow-check.py",
     "rag-quality/scripts/verify_claims.py",
 ]
 
@@ -82,6 +88,13 @@ class ConsoleUtf8Cp1252Test(unittest.TestCase):
                     elif rel.endswith("eval-check.py"):
                         proc = subprocess.run(
                             [sys.executable, script, sample_path, sample_path],
+                            capture_output=True,
+                            env=env,
+                            timeout=30,
+                        )
+                    elif rel.endswith("extraction-eval.py"):
+                        proc = subprocess.run(
+                            [sys.executable, script, "--schema", sample_path, sample_path, sample_path],
                             capture_output=True,
                             env=env,
                             timeout=30,

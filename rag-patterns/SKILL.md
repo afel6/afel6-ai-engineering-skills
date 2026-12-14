@@ -75,6 +75,7 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Add connections between people, places and ideas across documents, so the system follows relationships instead of matching single passages.
 - Pick it when the answer needs relationships across documents, such as who did what with whom.
 - Pay for building and maintaining a graph, and for keeping it in step with the documents.
+- Build, update and evaluate the graph with graphrag-knowledge-graph once this pattern is chosen.
 
 ## Corrective
 

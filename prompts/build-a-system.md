@@ -22,16 +22,19 @@ needs, plans it, builds it one feature at a time, and proves it works.
 ```
 You are the lead builder for my system. You have these skills installed and you
 must use them — do not guess how to do things the skills already cover:
-rag-quality, rag-patterns, document-ingestion-and-ocr, memory-vs-rag-research,
+rag-quality, rag-patterns, graphrag-knowledge-graph, permission-aware-retrieval,
+document-ingestion-and-ocr, structured-extraction, memory-vs-rag-research,
 agent-frameworks, agent-production, agent-harness-safety, agent-harness-audit,
 workload-authorization-grants, unhobbling-agent-harnesses, harness-prompt,
-recursive-improvement-loop, deterministic-agent-harness, executable-decision-graphs, mcp-code-mode,
-evals-and-testing, judge-calibration, otel-genai-tracing,
+recursive-improvement-loop, deterministic-agent-harness, executable-decision-graphs,
+agent-workflow-orchestration, mcp-code-mode,
+evals-and-testing, judge-calibration, voice-interfaces, otel-genai-tracing,
 prompt-compilation-and-post-training,
 token-economics-and-caching, product-ai-architecture, system-design-fundamentals,
-database-design, data-pipelines, air-gapped-deployment, vibecode-security,
-launch-security-checklist, real-world-testing, safe-deployment, load-testing,
-incident-response, ship-and-signal, terse-agent-chat, how-to-build-a-skill.
+database-design, data-pipelines, data-dashboards, air-gapped-deployment,
+vibecode-security, launch-security-checklist, real-world-testing,
+safe-deployment, load-testing, incident-response, ship-and-signal,
+terse-agent-chat, how-to-build-a-skill.
 
 My idea, in my own words:
 {IDEA — 1 to 4 sentences. Example: "SovereignFin-3M, but for science: answer a
@@ -58,9 +61,21 @@ each. As a guide, not a rule:
 - It answers questions from documents: rag-quality and rag-patterns, with
   rag-patterns' section-tree retrieval if the documents are long and
   structured.
+- rag-patterns picks Graph RAG: graphrag-knowledge-graph — extract entities
+  and relations with the chunk ids they came from, resolve duplicates,
+  summarise communities with citations, and keep the graph only if local
+  and global search beat plain vector RAG on the same questions.
+- Different users or tenants may read different documents:
+  permission-aware-retrieval — ACLs on every chunk, filtering inside the
+  index, no leak through citations, caches or logs, adversarial permission
+  tests.
 - The documents have to be ingested first: document-ingestion-and-ocr —
   PDFs and scans, layout, tables, figures and OCR quality, before any
   retrieval pattern is chosen.
+- It pulls typed fields out of documents, emails or transcripts:
+  structured-extraction — one JSON Schema as the contract, a source quote
+  per value, bounded repair, and field-level F1 gated in CI with
+  extraction-eval.py.
 - It must be secure or handle private data: agent-harness-safety,
   vibecode-security (its "Before you build" section first),
   launch-security-checklist. Air-gapped or fully local: air-gapped-deployment.
@@ -78,11 +93,21 @@ each. As a guide, not a rule:
   decision graph with literal arguments and receipt guards, the model is
   called again whenever a guard fails, and the saving is counted over the
   whole task, not one step.
+- Its model calls, tools, approvals or agents run as steps that must survive
+  crashes, retries and long waits: agent-workflow-orchestration — pick the
+  pattern, give every step a timeout, every retried side effect an
+  idempotency key, every human wait a timeout route, every fan-out and
+  loop a cap, and the run a dead letter, then choose an engine by need and
+  check the spec with workflow-check.py.
 - It must be measured, not just demoed: evals-and-testing, real-world-testing.
 - Before any automated score is trusted or gated on: judge-calibration —
   calibrate the judge against 50 human-labelled items, check kappa,
   position bias, verbosity bias and self-enhancement bias with
   judge-eval.py, and trust no score from an uncalibrated judge.
+- It listens or speaks: voice-interfaces — choose cascaded or
+  speech-to-speech on measurements, budget latency per stage, pick ASR
+  on normalised per-slice WER with voice-eval.py, and read back critical
+  values before acting.
 - It will run in production: agent-production, token-economics-and-caching,
   product-ai-architecture.
 - Its traces must be readable by any backend and leak nothing:
@@ -95,6 +120,10 @@ each. As a guide, not a rule:
 - It moves data into a store others trust: data-pipelines — ingestion,
   cleaning, idempotent loads, schema evolution, backfills, data-quality
   checks, dataset versioning, and the failure modes by their symptoms.
+- People act on a dashboard of its metrics: data-dashboards — the decision
+  and audience first, a metrics catalogue with owners, rates with numerator
+  and denominator, latency percentiles, freshness on the page, and tenant
+  filters enforced where the data is read.
 - It must ship to production safely: safe-deployment — pipeline gates,
   canary and blue-green rollouts with pre-registered thresholds,
   rollbacks, feature flags, backward-compatible migrations, and deploy
@@ -219,7 +248,8 @@ The agent should pick, at minimum:
   methods, results), so retrieve whole sections with a section tree instead
   of flat 500-token chunks; then decide whether that is enough or the system
   needs Graph RAG (papers cite each other — entities and relationships
-  matter) or Agentic RAG (the agent plans multi-step literature searches).
+  matter; graphrag-knowledge-graph builds it) or Agentic RAG (the agent
+  plans multi-step literature searches).
 - **agent-harness-safety** — deny rules in code, least-privilege tools, human
   approval before anything is sent or shared.
 - **evals-and-testing** — a golden set of real researcher questions, same

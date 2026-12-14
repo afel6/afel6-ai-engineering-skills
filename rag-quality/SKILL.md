@@ -87,6 +87,7 @@ Read references/worked-example.md when you want one project's numbers run throug
 
 - Enforce tenant filtering inside retrieval, at the query level, so a query for one tenant can never return another tenant's passages.
 - Test tenant isolation with attack tests that try to cross tenants, and keep them in the test suite.
+- The permission model those tests probe (ACLs on every chunk, permission sync, cache scope, the audit record and seven adversarial test classes) is in `permission-aware-retrieval`.
 - Carry one two-tenant example through the whole pipeline: Tenant A's invoice INV-1042 and Tenant B's invoice INV-2077 both contain the sentence "Payment terms: net 30." A query from Tenant A returns only INV-1042, never INV-2077, and a citation to INV-1042 belongs to Tenant A. The identical text is the test: if the system ever returns the wrong invoice, the tenant filter failed, however good the recall number looks.
 - Redact personal data from retrieved snippets before they reach the model, and test the redaction with examples that contain names, dates of birth and record numbers.
 - Keep all patient or customer data synthetic in a system built for synthetic data, and fail the build when a real record is detected.
