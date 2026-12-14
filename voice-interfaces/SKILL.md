@@ -13,6 +13,7 @@ Scripts need Python 3.10+ (`python`, or `py -3` on Windows; `python3` where `pyt
 
 - Whether a change is a real win on paired cases: `evals-and-testing`. An LLM that grades transcripts or answers: `judge-calibration`.
 - The agent behind the voice (state machine, tools, approvals, human handoff, barge-in metrics): `agent-production`.
+- End-to-end voice latency (end of speech to first audio, p50 and p95) and its per-stage budget and `VOI-09` gate: here; `agent-production`'s time to first token is the same number for voice and uses this budget.
 - Per-stage spans and redaction in traces: `otel-genai-tracing`. Cost per call or per task: `token-economics-and-caching`.
 - Manual QA on real phones (incoming calls, Bluetooth, dropped network): `real-world-testing`.
 - Vendor setup wins in a vendor's skill: a telephony skill for numbers, SIP and call recording; a Twilio skill for TwiML, Media Streams or ConversationRelay; a Whisper skill for installing and decoding Whisper; a Synthflow skill for Synthflow agents. This skill decides what to build, measure and gate, whatever vendor you use.
@@ -42,7 +43,7 @@ Details: `references/asr-and-normalisation.md`.
 
 ## 4. Normalise before you score
 
-- Declare the normaliser per language, apply it to references and hypotheses alike, and print it beside every score. The English `standard` profile casefolds, drops fillers, expands the general contractions of Whisper's table, turns spelled numbers into digits, splits digits, and removes punctuation; it also folds the Arabic-script spelling variants and digits of code-switched words, which leaves Latin text unchanged.
+- Declare the normaliser per language, apply it to references and hypotheses alike, and print it beside every score. The English `standard` profile casefolds, drops fillers, expands the general contractions of Whisper's table, turns spelled numbers into digits, splits digits, and removes punctuation; it also folds the Arabic-script spelling variants and digits of code-switched words, which leaves Latin text unchanged. Unlike Whisper's normaliser it keeps accents on Latin letters, so "café" against "cafe" is an error: give a second reference.
 - WER is the headline for English. Pool edits over a slice; never average per-utterance rates. Give a second reference where two writings are both right.
 
 ## 5. TTS that says values right
@@ -93,4 +94,4 @@ python "${CLAUDE_SKILL_DIR}/scripts/voice-eval.py" pairs.jsonl --config eval-con
 python "${CLAUDE_SKILL_DIR}/scripts/voice-eval.py" --self-test
 ```
 
-It prints the profile per language, WER and CER overall, per language and per slice, latency percentiles per stage, then runs `VOI-01`–`VOI-09`: a declared profile for every language (`VOI-01`), a normalisation named beside every reported figure and CER beside Arabic WER (`VOI-02`), reported figures recomputed (`VOI-03`), required slices present (`VOI-04`), WER and CER limits (`VOI-05`), right-to-left display strings (`VOI-06`–`VOI-08`, Arabic or right-to-left text only), and the latency budget (`VOI-09`). Exit `0` no failing check (`--strict` also fails warnings), `1` a check failed, `2` bad usage or an unreadable or malformed file, one line and no traceback. Formats, defaults and what it cannot check: `references/eval-set-and-checker.md`.
+It prints the profile per language, WER and CER overall, per language and per slice, latency percentiles per stage, then runs `VOI-01`–`VOI-09`: a declared profile for every language (`VOI-01`), a normalisation named beside every reported figure and CER beside Arabic WER (`VOI-02`), reported figures recomputed (`VOI-03`), required slices present (`VOI-04`), WER and CER limits (`VOI-05`), right-to-left display strings (`VOI-06`–`VOI-08`, Arabic or right-to-left text, or a line with an RLO override), and the latency budget (`VOI-09`). Exit `0` no failing check (`--strict` also fails warnings), `1` a check failed, `2` bad usage or an unreadable or malformed file, one line and no traceback. Formats, defaults and what it cannot check: `references/eval-set-and-checker.md`.

@@ -14,7 +14,7 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 - One JSON Schema file for the record is the contract: the request to the model wraps a copy of it with an evidence list (minus the constraints the provider refuses), and the validator and the evaluator read it as it is. Version it; a gold set names the schema version it was labelled against.
 - Give each field one type and one canonical form, written in its `description`: dates as RFC 3339 `full-date` strings, money as a number plus a currency-code field, a quantity as a number plus a unit field (never `"12 kg"` in a number), closed `enum` lists for categories.
 - Decide null against absent once, and write it down. The default here: every field is `required`, and `null` means "the source does not state it". Then an absent key is a broken output, not an answer. A schema that lets keys be omitted must say what absence means, and the gold set must use the same meaning.
-- Keep optional and union-typed fields few: providers cap them, and each one is a state the gold set must cover. On Claude every nullable field (`"type": [X, "null"]`) counts toward the 16 union-typed parameters a request allows; past 16, split the record across requests, or make low-value fields optional (24 allowed) and write that absent means "not stated".
+- Keep optional and union-typed fields few: providers cap them, and each one is a state the gold set must cover. On Claude every nullable field (`"type": [X, "null"]`) counts toward the 16 union-typed parameters a request allows; past 16, split the record across requests, or make low-value fields optional and non-nullable (left out of `required`, `"type": "string"` with no `"null"`; 24 optional allowed) and write that absent means "not stated". An optional field that keeps `"null"` still counts toward the 16.
 
 ## 2. Get schema-shaped output
 
@@ -55,14 +55,14 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 
 ## 8. Handle personal data
 
-- Extract only fields with a stated purpose; mask personal data in logs, traces and review screens that do not need it.
+- Extract only fields with a stated purpose; mask personal data in logs, traces and review screens that do not need it. The evaluator's findings quote value and quote excerpts; run it with `--redact` in CI, so a log shows only each value's type and length.
 - Keep personal data out of the schema (names, `enum`, `const`, `pattern`): Anthropic caches compiled schemas apart from the prompt and says not to put PHI in them. Store the gold set under the same access rules as production data, or redact it.
 
 ## 9. Run the evaluator
 
 ```bash
 python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json
-python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json --normalize vendor=case,space --min-f1 0.9 --min-f1 total=0.98 --min-record-accuracy 0.8 --require-evidence --json
+python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json --normalize vendor=case,space --min-f1 0.9 --min-f1 total=0.98 --min-record-accuracy 0.8 --require-evidence --redact --json
 python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json --per-record candidate.jsonl
 python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" --self-test
 ```
@@ -74,6 +74,6 @@ On Windows run `python` (or `py -3`); on macOS and Linux use `python3` where `py
 - `EXT-06` per-field precision, recall and F1 with the declared `--normalize` rules, null against absent reported, gated by `--min-f1`. `EXT-07` record accuracy meets `--min-record-accuracy`.
 - `EXT-08` each evidence quote occurs in the gold record's source text, gated by `--min-grounded` (house default 1.0 when quotes are given). `EXT-09` with `--require-evidence`, every stated value has a quote.
 
-`--per-record` writes one `{"id", "correct"}` line per gold record for the paired comparison; `--strict` also fails the run on warnings.
+`--per-record` writes one `{"id", "correct"}` line per gold record for the paired comparison and refuses a path that is one of the inputs; `--strict` also fails the run on warnings; `--redact` hides values and quotes in findings.
 
-Not checked by the script: whether a quote supports its value, whether the gold labels are right, whether the normalisation rules hide a real error, and fields nested in objects beyond whole-value equality. Exit `0`: no failing check. `1`: a check failed. `2`: bad usage, or an unreadable, empty or malformed input, as one line on stderr with no traceback.
+Not checked by the script: whether a quote supports its value, whether the gold labels are right, whether the normalisation rules hide a real error, and fields nested in objects beyond whole-value equality. Exit `0`: no failing check. `1`: a check failed. `2`: bad usage, an unreadable, empty or malformed input, or a `--per-record` file that is an input or cannot be written, as one line on stderr with no traceback. A reply given as `raw` is judged, never refused, and a prediction nested more than 100 levels deep is an `EXT-03` finding.

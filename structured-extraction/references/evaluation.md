@@ -2,7 +2,7 @@
 
 ```bash
 python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json
-python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json --normalize vendor=case,space --normalize issued=date --min-f1 0.9 --min-f1 total=0.98 --min-valid 0.99 --min-record-accuracy 0.8 --min-grounded 1 --require-evidence --strict --json
+python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json --normalize vendor=case,space --normalize issued=date --min-f1 0.9 --min-f1 total=0.98 --min-valid 0.99 --min-record-accuracy 0.8 --min-grounded 1 --require-evidence --redact --strict --json
 python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" gold.jsonl pred.jsonl --schema schema.json --per-record candidate.jsonl
 python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" --self-test
 ```
@@ -18,14 +18,14 @@ python "${CLAUDE_SKILL_DIR}/scripts/extraction-eval.py" --self-test
 
 ## Input files
 
-All three files are UTF-8 (a byte-order mark is accepted). The two JSONL files hold one JSON object per line; blank lines are skipped. JSON is read strictly: numbers are exact decimals (so a 5,000-digit integer or `1e400` keeps its value), and `NaN`, `Infinity`, a number whose exponent is too large for Python's `decimal` type (such as `1e99999999999999999999`) and a key repeated in one object are refused.
+All three files are UTF-8 (a byte-order mark is accepted). The two JSONL files hold one JSON object per line; blank lines are skipped. JSON is read strictly: numbers are exact decimals (so a 5,000-digit integer or `1e400` keeps its value), and `NaN`, `Infinity`, a number whose exponent is too large for Python's `decimal` type (such as `1e99999999999999999999`) and a key repeated in one object are refused. A predictions line is read the same way, so a `record` written with `NaN`, a repeated key or nesting deeper than the JSON reader allows stops the run with exit 2: write prediction lines with `json.dumps(..., allow_nan=False)`, or put the reply text in `raw`, where a parse failure is an `EXT-03` finding.
 
 | File | Keys | Rules |
 | --- | --- | --- |
-| gold | `id`, `record`, optional `source` | `id` is a non-empty string or a whole number of at most 100,000 digits (`41`, `41.0`, `4.1e1` and `"41"` name one record, and so do `1e2` and `"100"`) and appears once; `record` is an object; `source`, when present, is the text the record came from (a string) |
+| gold | `id`, `record`, optional `source` | `id` is a non-empty string or a whole number of at most 100,000 digits (`41`, `41.0`, `4.1e1` and `"41"` name one record, and so do `1e2` and `"100"`, and `0`, `-0` and `-0.0`) and appears once; `record` is an object; `source`, when present, is the text the record came from (a string) |
 | predictions | `id`, exactly one of `record` or `raw`, optional `evidence` | `record` is the parsed output (any JSON value; `null` for a failed call); `raw` is the reply text, parsed here; `evidence` maps a field name to a quote or a list of quotes |
 
-Keys not in this table are not read and are named under "Not checked". Exit 2 with one line: a missing, unreadable, empty or non-UTF-8 file, a line that is not one JSON object, a bad or repeated `id`, a gold `record` that is not an object, a prediction with both or neither of `record` and `raw`, a `raw` that is not a string. What a model wrote (inside `record`, `raw` and `evidence`) is judged by the checks, never refused.
+Keys not in this table are not read and are named under "Not checked". Exit 2 with one line: a missing, unreadable, empty or non-UTF-8 file, a line that is not one JSON object, a bad or repeated `id`, a gold `record` that is not an object, a prediction with both or neither of `record` and `raw`, a `raw` that is not a string, and a gold record or schema nested too deeply to evaluate. Once its line is read, what a model wrote (inside `record`, `raw` and `evidence`) is judged by the checks, never refused: a prediction that nests arrays and objects more than 100 levels deep (the record itself is level 1) is an `EXT-03` finding scored as an empty record, and evidence nested that deep is an `EXT-08` finding with no quote read.
 
 ## Schema subset
 
@@ -62,25 +62,27 @@ Declared per field before the run, applied to string values and to string items 
 | --- | --- | --- |
 | `EXT-01` | FAIL | every gold record is valid against the schema |
 | `EXT-02` | FAIL / WARN | every gold id has a prediction (FAIL); a prediction id with no gold record is not scored (WARN) |
-| `EXT-03` | WARN per record | the prediction is one JSON object: `raw` parses, `record` is an object, not `null` |
+| `EXT-03` | WARN per record | the prediction is one JSON object: `raw` parses, `record` is an object, not `null`, nested at most 100 levels deep |
 | `EXT-04` | WARN per violation | the prediction is valid against the schema |
 | `EXT-05` | FAIL | schema-valid rate is at least `--min-valid` (house default 1.0: a pipeline loads only valid records) |
 | `EXT-06` | FAIL / WARN | each field's F1 is at least `--min-f1` (FAIL; `--min-f1 RATE` sets every field, `--min-f1 FIELD=RATE` overrides it for one field; a gated field with no stated value anywhere fails, because its F1 is undefined); each field with null/absent mismatches (WARN) |
 | `EXT-07` | FAIL | record accuracy is at least `--min-record-accuracy` |
-| `EXT-08` | FAIL / WARN / SKIP | each quote, after both sides are put in Unicode NFC form and whitespace is collapsed (format characters such as U+200F stay exact), occurs in the gold `source` (WARN per quote; an empty quote or one that is not a string counts as not found); the grounded rate is at least `--min-grounded` (FAIL; house default 1.0 once a quote is checked; an explicit `--min-grounded` with no quote checked fails); evidence that is not an object or names a field the schema lacks (WARN); evidence on a record whose gold row has no `source` is not checked (SKIP) |
+| `EXT-08` | FAIL / WARN / SKIP | each quote, after both sides are put in Unicode NFC form and whitespace is collapsed (format characters such as U+200F stay exact), occurs in the gold `source` (WARN per quote; an empty quote or one that is not a string counts as not found); the grounded rate is at least `--min-grounded` (FAIL; house default 1.0 once a quote is checked; an explicit `--min-grounded` with no quote checked fails); evidence that is not an object, nests more than 100 levels deep or names a field the schema lacks (WARN); evidence on a record whose gold row has no `source` is not checked (SKIP) |
 | `EXT-09` | FAIL | with `--require-evidence`, every field a valid prediction states (not `null`, absent or `[]`) has at least one non-empty quote |
 
-`--strict` also fails the run on any WARN, so it fails on every invalid prediction, ungrounded quote and null/absent mismatch whatever the rate gates say. `--per-record FILE` writes one `{"id": ..., "correct": true|false}` line per gold record (correct as in record accuracy), the per-row input of `evals-and-testing`'s paired comparison.
+`--strict` also fails the run on any WARN, so it fails on every invalid prediction, ungrounded quote and null/absent mismatch whatever the rate gates say. `--per-record FILE` writes one `{"id": ..., "correct": true|false}` line per gold record (correct as in record accuracy), the per-row input of `evals-and-testing`'s paired comparison. It is written to a new file in the same folder and then moved over FILE, so a failed write leaves an older FILE whole; a FILE that is the gold, predictions or schema file (by path or as the same file on disk) or a folder stops the run with exit 2 before anything is read.
 
 ## Output and exit codes
 
 Text output: one line per finding (`FAIL  EXT-06  pred.jsonl  field 'total': F1 0.9412 is below 0.98`), a table of TP, FP, FN, precision, recall, F1 and null/absent mismatches per field, a totals line, the "Not checked" lines and `N failed, N warnings, N skipped.` `--json` prints the `gold`, `pred` and `schema` paths, `records`, `predictions`, `valid`, `valid_rate`, `records_correct`, `record_accuracy`, `quotes_checked`, `quotes_grounded`, `grounded_rate`, `records_without_source`, `fields`, `findings` (id, severity, file, line, message, evidence, remediation), `failed`, `warnings`, `skipped` and `not_checked`.
 
+Findings quote up to 60 characters of gold and predicted values and of evidence quotes, in the text output and in the `message` and `evidence` of `--json`. With `--redact`, each shown value or quote is replaced by its JSON type and size (`<string, 10 chars>`, `<array, 3 items>`, `<object, 2 keys>`, `<number>`); ids, field names and key names are still shown.
+
 | Exit | Meaning |
 | --- | --- |
 | `0` | no failing check |
 | `1` | a check failed, or with `--strict` a warning was raised |
-| `2` | bad usage, an unusable input file, a schema outside the subset, an unwritable `--per-record` file or an internal error: one line on stderr, no traceback |
+| `2` | bad usage, an unusable input file, a schema outside the subset, a `--per-record` file that is an input, a folder or unwritable, or an internal error: one line on stderr, no traceback |
 
 `--self-test` runs built-in good and planted-fault cases and prints one count line.
 
@@ -88,6 +90,7 @@ Text output: one line per finding (`FAIL  EXT-06  pred.jsonl  field 'total': F1 
 
 - Commit the gold set, the schema and the gate command together. Set every threshold before the first run of a change and never lower one in the same pull request that needs it lowered.
 - Gate the fields that cost money or trust when wrong (amounts, identifiers, dates) with their own `--min-f1`, the rest with one shared value; keep `--min-valid` and the grounding gate at their house defaults for release runs.
+- Add `--redact` when build logs are read by more people than the gold set: without it, findings copy value and quote excerpts into the log.
 - To decide whether a new prompt, schema or model is better, write `--per-record` files for the old and the new run on the same gold set and compare them with `evals-and-testing` (paired, exact McNemar); a higher F1 on one run is not that answer.
 
 ## Not checked by the script

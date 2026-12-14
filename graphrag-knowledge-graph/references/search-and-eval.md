@@ -43,4 +43,4 @@ Sections 6 and 8 of the skill in detail. Reported results here are the sources' 
 
 ## Eval file for the checker
 
-Write one question per line with its scope and each system's answer and citations; the format is in export-format.md. The checker tests that both scopes are present, that citations point at live chunks or existing summaries, and that the comparison is paired. It does not score the answers.
+Write one question per line with its scope and each system's answer and citations; the format is in export-format.md. GraphRAG's own answers cite `[Data: Sources (...), Reports (...), Entities (...)]` by short id: map them to `cited_chunks` and `cited_summaries` as export-format.md says, or a grounded answer fails `GRG-10`. The checker tests that both scopes are present, that citations point at live chunks or existing summaries, and that the comparison is paired. It does not score the answers.

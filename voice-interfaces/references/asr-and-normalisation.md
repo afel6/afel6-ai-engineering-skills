@@ -45,7 +45,7 @@ The checker applies Unicode NFC first and splits on white space at the end, alwa
 | `split_digits` | Puts a space between adjacent digits, so 555-1212, "five five five one two one two" and 5551212 all score digit by digit, and "twenty twenty six" equals 2026. | You want a whole number to count as one word; say so beside the score. |
 | `strip_punctuation` | Every punctuation character (Unicode category P) becomes a word break. | You score punctuation; do that as its own metric. |
 
-How it differs from Whisper's English normaliser (`whisper/normalizers/english.py`, read for this skill): Whisper also removes bracketed text, standardises British and American spellings and keeps decimal points and currency symbols beside digits, and it joins successive single digits into one number where this profile splits every number into digits. Quote either one by name; never compare a figure from one with a figure from the other.
+How it differs from Whisper's English normaliser (`whisper/normalizers/english.py`, read for this skill): Whisper also removes bracketed text, standardises British and American spellings and keeps decimal points and currency symbols beside digits; it removes accents from Latin letters, where this profile keeps them (Whisper's `remove_symbols_and_diacritics` in `whisper/normalizers/basic.py`, which `english.py` calls with `keep=".%$¢€£"`, applies NFKD, drops every nonspacing mark and maps a few letters by hand, ß to ss and æ to ae among them, so "café" equals "cafe"); and it joins successive single digits into one number where this profile splits every number into digits. Quote either one by name; never compare a figure from one with a figure from the other.
 
 ## What the English profile cannot fix
 
@@ -53,6 +53,7 @@ How it differs from Whisper's English normaliser (`whisper/normalizers/english.p
 - Currency, percent and units: "$5" against "five dollars", "50%" against "fifty percent".
 - "oh" read as zero in "five oh one": it stays a word.
 - British and American spellings, and compound words ("e-mail", "email"): give a second reference.
+- Accents on Latin letters in names and loanwords ("José" against "Jose", "café" against "cafe"): each is a word error, as it is not under Whisper's normaliser; give a second reference.
 
 Give a second reference wherever two writings are both right; the checker scores the closest one.
 

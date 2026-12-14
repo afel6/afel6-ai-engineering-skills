@@ -41,7 +41,7 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 ## 5. Build communities and summaries
 
 - Cluster with hierarchical Leiden, not Louvain: Leiden guarantees connected communities, while Louvain can return badly connected or even disconnected ones (Traag and colleagues). Fix the seed and record the maximum cluster size, so a rebuild is comparable.
-- Level 0 is the root level. Each lower level splits its parent, and an entity sits in one community per level.
+- Level 0 is the root level. Each lower level splits its parent, and an entity sits in at most one community per level: a community under the maximum cluster size is not split, so its entities have none at deeper levels, and `use_lcc` leaves entities outside the largest connected component in none.
 - Summarise bottom-up. Each summary names the member entities it draws on, cites their chunk ids and records the graph version it was built from.
 
 ## 6. Answer with the right search mode

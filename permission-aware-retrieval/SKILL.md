@@ -63,15 +63,15 @@ python "${CLAUDE_SKILL_DIR}/scripts/acl-retrieval-check.py" <manifest.json> --st
 python "${CLAUDE_SKILL_DIR}/scripts/acl-retrieval-check.py" --self-test
 ```
 
-Python 3.10+, standard library only. On Windows call it with `python` (a stock install has no `python3`); elsewhere use `python3` if `python` is missing. The window and the rate above are illustrative own settings, not recommendations. Inputs are in `references/input-format.md`. Checks (`PAR-01`–`PAR-09`):
+Python 3.10+, standard library only. On Windows call it with `python` (a stock install has no `python3`); elsewhere use `python3` if `python` is missing. The window and the rate above are illustrative own settings, not recommendations. Inputs, and a worked example that passes, are in `references/input-format.md`. Checks (`PAR-01`–`PAR-09`):
 
-- `PAR-01` every document and chunk carries tenant, ACL and ACL version; chunks point at real documents; ids are unique; a namespace holds one tenant.
+- `PAR-01` every document and chunk carries tenant, ACL and ACL version; chunks point at real documents; ids are unique; a namespace holds one tenant; a principal id that is also a group id is a warning.
 - `PAR-02` no chunk is wider than its document. `PAR-03` chunk and document ACL versions match.
 - `PAR-04` every returned, cited, context or suggested id is readable by the principal, and every cited id comes from the returned set; any leak fails.
 - `PAR-05` post-filter queries record `k` and `trimmed`; the k-shortfall is reported, and fails above `--max-shortfall-rate`.
 - `PAR-06` cache keys carry the tenant and the permission scope (no ACL or index version is a warning), and no key is shared across tenants or permission sets.
 - `PAR-07` no ACL change took longer than the stated window to reach the index.
-- `PAR-08` audit-log fields are present and `considered` is not below the ids returned and trimmed; retrieved text anywhere in an entry is a warning.
+- `PAR-08` audit-log fields are present and `considered` is not below the ids returned and trimmed; retrieved text under a known field name, at any depth, is a warning.
 - `PAR-09` every adversarial class has a test and every test passed.
 
 Exit `0` no check failed (`--strict` also fails warnings), `1` a check failed, `2` bad usage or unreadable or malformed input, as one line with no traceback.

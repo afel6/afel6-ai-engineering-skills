@@ -1174,6 +1174,14 @@ material without naming its author.
   were opened on 13 December 2026 (the current release then was
   PostgreSQL 19). The pages do not say whose rights a REFRESH runs
   with, so the skill makes no claim about it.
+- **Snowflake documentation, "CREATE MATERIALIZED VIEW"** — the syntax
+  takes `[ [ WITH ] ROW ACCESS POLICY <policy_name> ON ( <col_name> ... ) ]`,
+  described as the row access policy to set on the materialized view;
+  used to scope the PostgreSQL rule that row-level security does not
+  cover a materialized view.
+  https://docs.snowflake.com/en/sql-reference/sql/create-materialized-view
+  Cited in: `data-dashboards`. Status: **verified** — opened on
+  14 December 2026. The limitations section it links to was not opened.
 - **Prometheus documentation, "Histograms and summaries"** — quantiles
   from a summary cannot be aggregated and averaging them gives
   statistically nonsensical values; histograms aggregate with
@@ -1499,8 +1507,9 @@ material without naming its author.
   https://www.postgresql.org/docs/current/ddl-rowsecurity.html — default
   deny when RLS is on and no policy exists; superusers, BYPASSRLS roles and
   table owners without FORCE ROW LEVEL SECURITY bypass it. Cited in:
-  `permission-aware-retrieval` (references/query-enforcement.md). Status:
-  **verified** — page (PostgreSQL 19) opened on 13 December 2026.
+  `permission-aware-retrieval` (references/query-enforcement.md) and
+  `data-dashboards` (SKILL.md, references/charts-access-performance.md).
+  Status: **verified** — page (PostgreSQL 19) opened on 13 December 2026.
 - **Qdrant documentation, Configure Multitenancy** —
   https://qdrant.tech/documentation/guides/multitenancy/ — one collection
   partitioned by a payload field with an `is_tenant` keyword index;
@@ -1553,9 +1562,22 @@ material without naming its author.
   workflows/create_communities.py (`id` a new UUID, `community`,
   `parent` and `children` integers, `entity_ids` from `entities.id`) and
   workflows/generate_text_embeddings.py (text unit text, entity title and
-  description, community report full content).
+  description, community report full content). Also read, in
+  packages/graphrag/graphrag, for how
+  answers and reports cite records: prompts/query (local, global map,
+  basic and DRIFT search: `[Data: Sources (..), Reports (..)]`, at most
+  five ids and `+more`), prompts/index/community_report.py,
+  query/indexer_adapters.py and query/input/loaders/dfs.py (short ids:
+  `community` for reports, `human_readable_id` for entities,
+  relationships and claims, the row index for text units),
+  query/context_builder/source_context.py and community_context.py,
+  query/structured_search/base.py (`context_data`),
+  data_model/schemas.py, and
+  index/operations/summarize_communities/build_mixed_context.py (a
+  context too long is replaced by sub-community reports).
   Cited in: `graphrag-knowledge-graph`. Status: **verified** — every page
-  and file named here read on 13 December 2026; the config page gives no
+  and file named here read on 13 December 2026, the files added for
+  citations on 14 December 2026; the config page gives no
   default values, so the skill quotes none. No code is copied.
 - **Moving to GraphRAG 1.0 – Streamlining ergonomics for developers and
   users** — Nathan Evans, Alonso Guevara Fernández and Joshua Bradley,
@@ -1607,6 +1629,28 @@ material without naming its author.
   (SKILL.md, references/build-and-update.md). Status: **verified** — page
   read on 13 December 2026; it states no licence, and the skill gives no
   install command.
+- **graspologic, partition reference (`hierarchical_leiden`)** —
+  https://graspologic-org.github.io/graspologic/reference/reference/partition.html,
+  the documentation of the hierarchical Leiden that GraphRAG runs through
+  `graspologic_native` (graphs/hierarchical_leiden.py in
+  microsoft/graphrag). The source for a cluster being split again only
+  when its membership reaches `max_cluster_size`, so a smaller community
+  has no children and its entities no community at deeper levels.
+  Licence: MIT (https://github.com/graspologic-org/graspologic). Cited
+  in: `graphrag-knowledge-graph` (SKILL.md). Status: **verified** — page
+  and repository read on 14 December 2026; GraphRAG's own wrapper has no
+  docstring on `max_cluster_size`, so its meaning is taken from this
+  page. No code is copied.
+- **Unicode Character Database, DerivedCoreProperties.txt (Unicode
+  18.0.0)** — https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt.
+  The source for the Default_Ignorable_Code_Point ranges (4,174 code
+  points) that `scripts/graph-rag-check.py` prints as escapes in text
+  output, beside the Cc, Cf, Zl and Zp categories. Cited in:
+  `graphrag-knowledge-graph` (scripts/graph-rag-check.py,
+  references/export-format.md). Status: **verified** — the
+  Default_Ignorable_Code_Point section read on 14 December 2026 (file
+  dated 7 August 2026); the script's ranges match 4,174 code points
+  under Python 3.12. No data file is copied.
 - **Anthropic, "Building effective agents"** — Erik S. and Barry Zhang,
   19 December 2024. Link:
   https://www.anthropic.com/engineering/building-effective-agents. The
@@ -1632,6 +1676,22 @@ material without naming its author.
   references/durable-execution.md, references/engines.md). Status:
   **verified** — the four pages read on 13 December 2026; the retry page
   does not mention jitter.
+- **Temporal SDK documentation: replay-safe workflow APIs and Reset** —
+  Links: https://docs.temporal.io/develop/python/workflows/basics,
+  https://python.temporal.io/temporalio.workflow._context.html,
+  https://docs.temporal.io/develop/java/workflows/basics,
+  https://docs.temporal.io/workflow-execution/event. `workflow.now()` in
+  place of `datetime.now()` (the time of the last Workflow Task,
+  consistent across replays), `workflow.uuid4()` in place of
+  `uuid.uuid4()` ("a deterministically-seeded v4 UUID"),
+  `Workflow.currentTimeMillis()` and `Workflow.randomUUID()` as the Java
+  SDK's replay-safe replacements, and a Reset that creates a new Workflow
+  Execution with the same Workflow ID. Cited in:
+  `agent-workflow-orchestration` (SKILL.md, references/workflow-spec.md,
+  references/durable-execution.md). Status: **verified** — the four pages
+  read on 14 December 2026; the Java page presents `Workflow.randomUUID()`
+  among "replay-safe alternatives" without calling it deterministic by
+  name, and the Reset section does not mention the Run ID.
 - **LangGraph documentation: interrupts and checkpointers** — Links:
   https://docs.langchain.com/oss/python/langgraph/interrupts,
   https://docs.langchain.com/oss/python/langgraph/checkpointers.
@@ -1671,6 +1731,21 @@ material without naming its author.
   in: `agent-workflow-orchestration` (SKILL.md,
   references/durable-execution.md, references/engines.md). Status:
   **verified** — the five pages read on 13 December 2026.
+- **AWS documentation: Step Functions redrive, SQS dead-letter queues**
+  — Links:
+  https://docs.aws.amazon.com/step-functions/latest/dg/redrive-executions.html,
+  https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html,
+  https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/dead-letter-queues-alarms-cloudwatch.html.
+  A redrive continues a failed Standard Workflow execution from the
+  failed step with the same input, state machine definition and
+  execution ARN, within 14 days of its close, and resets retry counts to
+  0; a standard queue keeps a message's original enqueue time when it
+  moves it to a dead-letter queue, so the dead-letter queue's retention
+  should be longer than the source's; a CloudWatch alarm on
+  `ApproximateNumberOfMessagesVisible` watches the dead-letter queue.
+  Cited in: `agent-workflow-orchestration`
+  (references/durable-execution.md). Status: **verified** — the three
+  pages read on 14 December 2026.
 - **Inngest documentation: error handling, step.waitForEvent, how
   functions are executed** — Links:
   https://www.inngest.com/docs/guides/error-handling,
@@ -1939,11 +2014,24 @@ material without naming its author.
   outputs that may not match the schema, enum casing that is not
   guaranteed, the `reasoning_extraction` refusal note, map types that
   come back as `{}`, incompatibility with Citations (a 400) and with
-  prefilling, and PHI kept out of schema definitions. Cited in:
+  prefilling, and PHI kept out of schema definitions; also the ten
+  supported string formats, `additionalProperties` that must be `false`
+  on every object, `enum` and `const` of strings, numbers, booleans or
+  null only, `anyOf` refused beside `type` or `properties`, and every
+  parameter not listed in `required` counted as optional while every
+  `anyOf` or type array counts as a union type. Cited in:
   `structured-extraction` (SKILL.md, references/schema-and-output.md,
   references/provenance-and-review.md). Status: **verified** — the page
   read on 13 December 2026, and its limits sections again on
-  14 December 2026.
+  14 December 2026 (JSON Schema limitations and Explicit limits read
+  twice that day).
+- **Anthropic, Effort** — Link:
+  https://platform.claude.com/docs/en/build-with-claude/effort. The
+  source for `output_config.effort` on a Messages request and for
+  `medium` as the default effort of Claude Opus 5.5 (`high` on most other
+  models). Cited in: `structured-extraction`
+  (references/schema-and-output.md). Status: **verified** — the page read
+  on 14 December 2026.
 - **Anthropic, Define tools (Forcing tool use) and Citations** — Links:
   https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
   and https://platform.claude.com/docs/en/build-with-claude/citations.
@@ -2062,7 +2150,11 @@ material without naming its author.
   can't and let's first, then n't, 're, 's, 'd, 'll, 't, 've, 'm), the
   removal of commas between digits, spelled numbers turned into digits
   with successive single digits joined into one number, and British and
-  American spellings standardised. Cited in: `voice-interfaces`
+  American spellings standardised; `EnglishTextNormalizer` calls
+  `remove_symbols_and_diacritics` with `keep=".%$¢€£"`, so accents on
+  Latin letters are dropped (café becomes cafe) and `ADDITIONAL_DIACRITICS`
+  maps ß to ss, æ to ae and ø to o (both files re-read on the main branch
+  on 14 December 2026). Cited in: `voice-interfaces`
   (SKILL.md, references/asr-and-normalisation.md, references/arabic.md,
   scripts/voice_text.py). Status: **verified** — `basic.py` and the
   licence read on the main branch on 13 December 2026 and `english.py`

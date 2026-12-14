@@ -1,6 +1,6 @@
 # Showing Arabic transcripts: bidirectional text
 
-This file applies only where Arabic, or other right-to-left text, is actually shown. An English-only product needs none of it, and the checker reads a display string only when its pair is Arabic, its `display_dir` is `rtl`, or it holds a right-to-left letter.
+This file applies only where Arabic, or other right-to-left text, is actually shown. An English-only product needs none of it, and the checker reads a display string only when its pair is Arabic, its `display_dir` is `rtl`, it holds a right-to-left letter, or it holds an RLO override, which draws even Latin letters and digits right to left (`Order <RLO>1234<PDF>` shows 4321).
 
 Arabic runs right-to-left; Latin words, digits and most code run left-to-right. Every screen and every plain-text channel that shows a transcript has to resolve the two, and the Unicode Bidirectional Algorithm (UAX #9, read in its Unicode 18.0.0 revision) decides how. Know the few rules that cause most transcript bugs.
 

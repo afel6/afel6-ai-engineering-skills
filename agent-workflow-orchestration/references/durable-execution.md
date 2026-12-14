@@ -11,7 +11,7 @@ Each rule names the failure it prevents and the primitive that implements it. En
 ## Deterministic orchestration and replay
 
 - Failure prevented: a resumed run takes a different branch than the first run because the code read the clock, a random value or a model answer outside a step, and the engine stops it with a non-determinism error or, worse, carries on.
-- Rule: the workflow function only decides; every call to the outside world (model, tool, database, clock, random) is a step whose recorded result replay reads back. Temporal's docs list LLM invocations among the operations that belong in activities; Inngest warns that code outside a step can run again each time the handler replays.
+- Rule: the workflow function only decides; every call to the outside world (model, tool, database, clock, random) is a step whose recorded result replay reads back, except an engine's replay-safe helper such as Temporal's `workflow.now()` or `workflow.uuid4()`. Temporal's docs list LLM invocations among the operations that belong in activities; Inngest warns that code outside a step can run again each time the handler replays.
 - Version changes: Temporal recommends Worker Versioning, with patching as the other route; test a change by replaying recorded histories before you deploy it.
 
 ## Idempotency keys
@@ -46,7 +46,10 @@ Each rule names the failure it prevents and the primitive that implements it. En
 ## Fan-out caps, poison messages and dead letters
 
 - Cap concurrency at what the slowest downstream takes, usually the model's rate limit (WFO-09). A Step Functions Map state's `MaxConcurrency` of 0 means no limit; Inngest and Hatchet limit concurrency per key, so one tenant cannot take every slot.
-- A poison message fails every attempt. After the retry budget, move it with its input and last error to the `dead_letter` (WFO-12), alert, and replay it by hand after the fix; Inngest's `onFailure` handler and Step Functions' `Catch` are the hooks for that route.
+- A poison message fails every attempt. After the retry budget, move it to the `dead_letter` (WFO-12) and replay it by hand after the fix; Inngest's `onFailure` handler and Step Functions' `Catch` are the hooks for that route.
+- The dead-letter record holds what a person needs to fix and replay the run: the run id, the step id, the input, the attempt count, and the first and the last error. The first error often names the cause; the last is the one the retry budget ended on.
+- Replay with the original ids, so every idempotency key resolves as before and the target deduplicates what already happened; a fresh run id re-sends every side effect. Step Functions' redrive continues a failed Standard Workflow execution from the failed step with the same input and the same execution ARN, within 14 days of its close, and restarts the retry counts at 0. A Temporal Reset creates a new Workflow Execution with the same Workflow ID, so build the keys from the Workflow ID.
+- Alert on the dead letter's depth and on the age of its oldest item, and keep items longer than the source keeps them. On Amazon SQS, alarm on the dead-letter queue's `ApproximateNumberOfMessagesVisible`, and set its retention above the source queue's: a standard queue keeps a message's original enqueue time when it moves the message, so the clock does not restart.
 
 ## Loop caps
 
@@ -60,7 +63,7 @@ Run each on the engine you chose, in staging, and keep the evidence:
 2. Make the model return invalid output: the schema check stops it, the retry budget runs, then the fallback route takes over.
 3. Let a human wait time out: the run takes the escalation route and approves nothing.
 4. Fail a late step for good: the compensations run in reverse order; fail one compensation once and see it retried to success.
-5. Feed a poison input: the run lands in the dead letter with its input and error, and a replay after the fix completes it.
+5. Feed a poison input: the run lands in the dead letter with its input, attempt count and first and last error, the depth alert fires, and a replay after the fix, under the original ids, completes it while the target shows each effect once.
 6. Deploy changed workflow code while a run waits: the waiting run finishes correctly on its version.
 7. Fan out well past the cap: concurrency never exceeds the cap, and rate-limit errors are retried with jitter.
 8. Make the evaluator never pass: the loop stops at `max_iterations` and returns the best draft with a flag.

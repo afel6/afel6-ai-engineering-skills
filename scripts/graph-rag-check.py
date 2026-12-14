@@ -12,7 +12,7 @@ references/export-format.md. Checks:
     GRG-04  warning: two entities share a type and a normalised name and
             neither lists the other in distinct_from
     GRG-05  members are entities, no community is empty or lists a member
-            twice, one community per entity per level (an entity in no
+            twice, at most one community per entity per level (an entity in no
             level-0 community: warning)
     GRG-06  level 0 has no parent; any other level has a parent one level up
             whose members include its own
@@ -59,6 +59,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True  # no __pycache__ beside an installed copy
+
 EXIT_OK = 0
 EXIT_FAIL = 1
 EXIT_ERROR = 2
@@ -78,8 +80,14 @@ TATWEEL = "ـ"
 # after any other, where they carry the word (a Devanagari or Thai vowel sign).
 DROP_MARKS_AFTER = ("LATIN", "GREEK", "CYRILLIC", "ARABIC", "HEBREW")
 MAX_MESSAGE = 1000  # characters; a longer message keeps its start and its end
-# line breaks, terminal controls, and the bidi and zero-width controls that can reorder or hide text
-CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+# Text output escapes these: controls, format characters (bidi, zero-width, tags) and line and paragraph
+# separators, which can break a line, reorder it or hide text in it.
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# Default_Ignorable_Code_Point, Unicode 18.0 DerivedCoreProperties.txt (4,174 code points): also shown as
+# nothing, such as the combining grapheme joiner, variation selectors and the unassigned tag characters.
+IGNORABLE_RE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+                          "\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+                          "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
 SHORT = reprlib.Repr()  # evidence stays short and shallow, whatever the input holds
 SHORT.maxstring = SHORT.maxother = 80
 
@@ -104,7 +112,7 @@ REMEDIATION = {
     "GRG-02": "Keep the chunk ids each record came from; on a delete, remove the chunk id and drop records left with none.",
     "GRG-03": "Repoint the relation to the surviving entity after a merge, or drop it with the entity it named.",
     "GRG-04": "Resolve the pair: merge it and log the merge, or mark each with distinct_from and say why.",
-    "GRG-05": "Rebuild community membership from the current entities; one community per entity per level.",
+    "GRG-05": "Rebuild community membership from the current entities; at most one community per entity per level.",
     "GRG-06": "Rebuild the hierarchy: a parent one level up whose members include every member of its child.",
     "GRG-07": "Regenerate the summary from the community's own members and cite their live chunk ids.",
     "GRG-08": "Re-summarise the community after the update and stamp the summary with the version it was built from.",
@@ -162,10 +170,23 @@ def json_lines(text: str, label: str) -> list[tuple[int, Any]]:
     return rows
 
 
+def shortened(message: str) -> str:
+    """A value from the input can be any length: a long message keeps its start and its end."""
+    if len(message) <= MAX_MESSAGE:
+        return message
+    return f"{message[:MAX_MESSAGE // 2]} ... {message[-MAX_MESSAGE // 2:]}"
+
+
+def shown(text: str) -> str:
+    """Text output: each hidden character is printed as its escape, such as \\u202e, so a line stays one line."""
+    if text.isascii() and text.isprintable():
+        return text
+    return "".join(ascii(ch)[1:-1] if unicodedata.category(ch) in HIDDEN_CATEGORIES or IGNORABLE_RE.match(ch)
+                   else ch for ch in text)
+
+
 def finding(cid: str, severity: str, file: str, line: int, message: str, evidence: str = "") -> dict[str, Any]:
-    if len(message) > MAX_MESSAGE:  # a value from the export can be any length
-        message = f"{message[:MAX_MESSAGE // 2]} ... {message[-MAX_MESSAGE // 2:]}"
-    return {"id": cid, "severity": severity, "file": file, "line": line, "message": message,
+    return {"id": cid, "severity": severity, "file": file, "line": line, "message": shortened(message),
             "evidence": evidence, "remediation": REMEDIATION[cid]}
 
 
@@ -695,12 +716,11 @@ def print_report(found: list, skipped: list[str], export: dict, eval_file: str |
         return EXIT_FAIL if failed else EXIT_OK
     for f in found:
         where = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
-        message = CONTROL_RE.sub(lambda m: ascii(m.group())[1:-1], f["message"])  # one line per finding
-        print(f"{f['severity']}  {f['id']}  {where}  {message}")
+        print(shown(f"{f['severity']}  {f['id']}  {where}  {f['message']}"))
     if failed:
         return EXIT_FAIL
     tail = f"; not checked: {', '.join(skipped)}" if skipped else ""
-    print(f"graph-rag-check OK - {export['file']} (GRG-01..GRG-11: no failing check, {warnings} warnings{tail})")
+    print(shown(f"graph-rag-check OK - {export['file']} (GRG-01..GRG-11: no failing check, {warnings} warnings{tail})"))
     return EXIT_OK
 
 
@@ -716,7 +736,6 @@ def self_test_case(cases: Any, change: Any) -> set[str]:
 
 
 def run_self_test() -> int:
-    sys.dont_write_bytecode = True  # no __pycache__ beside an installed copy
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import graph_rag_selftest as cases
@@ -744,7 +763,7 @@ def run_self_test() -> int:
 
 class OneLineParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # one line instead of usage plus error
-        sys.stderr.write(f"error: {message} (see --help)\n")
+        sys.stderr.write(f"error: {shown(shortened(message))} (see --help)\n")
         raise SystemExit(EXIT_ERROR)
 
 
@@ -783,7 +802,7 @@ def main(argv: list[str] | None = None) -> int:
         export = load_export(Path(args.export))
         evaluation = load_eval(Path(args.eval)) if args.eval else None
     except InputError as exc:
-        sys.stderr.write(f"error: {exc}\n")
+        sys.stderr.write(f"error: {shown(shortened(str(exc)))}\n")
         return EXIT_ERROR
     found, skipped = run_checks(export, evaluation)
     return print_report(found, skipped, export, evaluation[0] if evaluation else None, args)

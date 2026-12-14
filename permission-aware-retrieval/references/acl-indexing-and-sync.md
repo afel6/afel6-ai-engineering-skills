@@ -45,6 +45,11 @@ Resolve the user's groups, including nested groups, at query time from the ident
 from a membership cache with its own stated staleness window. If the lookup fails, return nothing:
 an empty group list is not "no restriction".
 
+User and group ids share the one `allow` list, so keep them distinct: a user whose id equals a
+group's id reads everything that group may read. Exports that use names or emails rather than
+opaque ids collide most easily (a `finance` service account beside a `finance` group); give each
+kind a prefix such as `user:` and `group:`.
+
 Large group lists hit engine limits: Azure's security-filter pattern notes a cap on values in one
 `search.in` call, and Pinecone's multitenancy page advises against filters on large lists of user
 ids. Use groups, not users, in filters; split very large lists as the engine's docs describe.

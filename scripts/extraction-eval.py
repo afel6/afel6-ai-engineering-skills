@@ -5,7 +5,7 @@ Usage:
     python extraction-eval.py gold.jsonl pred.jsonl --schema schema.json
         [--normalize FIELD=RULES] [--min-f1 [FIELD=]RATE] [--min-valid RATE]
         [--min-record-accuracy RATE] [--min-grounded RATE] [--require-evidence]
-        [--per-record FILE] [--strict] [--json]
+        [--per-record FILE] [--redact] [--strict] [--json]
     python extraction-eval.py --self-test
 
 gold.jsonl holds {"id", "record", "source"} lines; pred.jsonl holds {"id", "record"
@@ -13,18 +13,22 @@ or "raw", "evidence"} lines; schema.json is the JSON Schema of one record. The
 schema subset, the checks EXT-01 to EXT-09 and every scoring and normalisation
 rule are in structured-extraction/references/evaluation.md. --per-record FILE
 writes {"id", "correct"} per gold record for evals-and-testing's eval-check.py.
+--redact shows each value and quote in a finding as its JSON type and length.
 
 Exit codes: 0 no failing check; 1 a check failed (with --strict, a warning too);
 2 bad usage, a missing, unreadable, empty or malformed input, a schema outside
-the subset, or an internal error, as one line on stderr. Standard library only.
+the subset, a --per-record file that is an input or cannot be written, or an
+internal error, as one line on stderr. Standard library only.
 """
 
 import argparse
+import contextvars
 import datetime
 import json
 import os
 import re
 import sys
+import tempfile
 import unicodedata
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -36,6 +40,9 @@ SHOW_CHARS = 60              # longest value quoted in a message
 RULES = ("unicode", "space", "case", "date", "number")   # applied in this order
 MAX_ID_DIGITS = 100_000      # a whole-number id longer than this is refused, not written out
 LEAP_YEAR_FOR_0000 = 2000    # RFC 3339 allows year 0000, a leap year; Python dates start at 1
+MAX_NESTING = 100            # a prediction nested deeper is an EXT-03 finding, so no check recurses past it
+SCHEMA_KEYS = "schema keys"  # memo entry: canonical enum and const values, read once per run
+REDACT = contextvars.ContextVar("redact", default=False)   # --redact, set for one run
 REF_PREFIX = "#/$defs/"
 TYPES = {"string", "number", "integer", "boolean", "null", "array", "object"}
 KEYWORDS = {"type", "enum", "const", "anyOf", "$ref", "properties", "required",
@@ -88,7 +95,7 @@ def _number(text):
     try:
         return Decimal(text)
     except InvalidOperation:
-        raise ValueError(f"number {text[:20]} has an exponent beyond what an exact decimal holds") from None
+        raise ValueError("a number has an exponent beyond what an exact decimal holds") from None
 
 
 def loads(text):
@@ -139,6 +146,8 @@ def record_id(row, where):
     if isinstance(value, str) and value != "":
         return value
     if isinstance(value, Decimal) and value == value.to_integral_value():
+        if value == 0:
+            return "0"   # 0, -0, -0.0 and 0e5 name one record
         if value.adjusted() >= MAX_ID_DIGITS:
             raise InputError(f"{where}: \"id\" has more than {MAX_ID_DIGITS} digits")
         return f"{value.to_integral_value():f}"   # 1e2, 100.0 and "100" name one record
@@ -286,8 +295,33 @@ def json_text(value):
 def show(value):
     if value is ABSENT:
         return "absent"
+    if REDACT.get():
+        return redacted(value)
     text = json_text(value)
     return text if len(text) <= SHOW_CHARS else text[:SHOW_CHARS] + "..."
+
+
+def redacted(value):
+    """What --redact prints for a value: its JSON type and size, never its text."""
+    if isinstance(value, str):
+        return f"<string, {len(value)} chars>"
+    if isinstance(value, list):
+        return f"<array, {len(value)} items>"
+    if isinstance(value, dict):
+        return f"<object, {len(value)} keys>"
+    return f"<{kind_of(value)}>"
+
+
+def nests_deeper(value, limit):
+    """True when arrays and objects nest more than limit levels (value itself is level 1); no recursion."""
+    stack = [(value, 1)]
+    while stack:
+        item, level = stack.pop()
+        if isinstance(item, (list, dict)):
+            if level > limit:
+                return True
+            stack.extend((child, level + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return False
 
 
 def kind_of(value):
@@ -377,8 +411,9 @@ def validate(value, node, defs, path="$", memo=None):
     Results are kept per (node, value, path), so anyOf branches that lead to the
     same $defs entry are read once: time grows with the schema, not its branchings.
     Meeting a pair again while it is still being read is a $ref or anyOf cycle.
+    memo[SCHEMA_KEYS] holds each enum's and const's canonical form for the whole run.
     """
-    memo = {} if memo is None else memo
+    memo = {SCHEMA_KEYS: {}} if memo is None else memo
     key = (id(node), id(value), path)
     if key not in memo:
         memo[key] = None
@@ -398,11 +433,23 @@ def _validate(value, node, defs, path, memo):
         names = node["type"] if isinstance(node["type"], list) else [node["type"]]
         if not any(is_type(value, n) for n in names):
             return errors + [(path, f"is {kind_of(value)}, the schema wants {' or '.join(names)}")]
-    if "enum" in node and canon(value) not in {canon(v) for v in node["enum"]}:
+    if "enum" in node and canon(value) not in schema_key(node, "enum", memo[SCHEMA_KEYS]):
         errors.append((path, f"{show(value)} is not one of the enum values"))
-    if "const" in node and canon(value) != canon(node["const"]):
+    if "const" in node and canon(value) != schema_key(node, "const", memo[SCHEMA_KEYS]):
         errors.append((path, f"{show(value)} is not the const value"))
     return errors + _scalar_rules(value, node, path) + _container_rules(value, node, defs, path, memo)
+
+
+def schema_key(node, keyword, keys):
+    """canon() of node["const"], or the set of canon() of node["enum"], made once per node.
+
+    keys lives as long as the run's schema, so id(node) names one node throughout.
+    """
+    key = (id(node), keyword)
+    if key not in keys:
+        value = node[keyword]
+        keys[key] = frozenset(canon(v) for v in value) if keyword == "enum" else canon(value)
+    return keys[key]
 
 
 def iso_date(text):
@@ -489,6 +536,10 @@ def parse_prediction(entry, where, findings):
         what = "no record (null)" if value is None else f"a JSON {kind_of(value)}, not an object"
         findings.append(finding("EXT-03", "WARN", where, f"the prediction is {what}"))
         return None
+    if nests_deeper(value, MAX_NESTING):
+        findings.append(finding("EXT-03", "WARN", where,
+                                f"the prediction nests arrays and objects more than {MAX_NESTING} levels deep"))
+        return None
     return value
 
 
@@ -502,7 +553,7 @@ def score_one(key, gold, entry, ctx, findings):
     record = parse_prediction(entry, where, findings)
     if record is None:
         return {}, False
-    errors = validate(record, ctx["schema"], ctx["defs"])
+    errors = validate(record, ctx["schema"], ctx["defs"], memo={SCHEMA_KEYS: ctx["schema_keys"]})
     for path, problem in errors:
         findings.append(finding("EXT-04", "WARN", where, f"record {key!r}: {path} {problem}"))
     return (record, True) if not errors else ({}, False)
@@ -523,6 +574,10 @@ def check_evidence(key, gold, entry, record, ctx, findings, totals):
     where = (ctx["pred_name"], entry["line"]) if entry else None
     if not isinstance(evidence, dict):
         findings.append(finding("EXT-08", "WARN", where, f"record {key!r}: evidence is not an object; no quote was read"))
+        evidence = {}
+    elif nests_deeper(evidence, MAX_NESTING):
+        findings.append(finding("EXT-08", "WARN", where, f"record {key!r}: evidence nests arrays and objects "
+                                f"more than {MAX_NESTING} levels deep; no quote was read"))
         evidence = {}
     fields = ctx["schema"]["properties"]
     for name in sorted(set(evidence) - set(fields)):
@@ -553,8 +608,9 @@ def score_records(gold, preds, ctx, findings):
     stats = {f: Counter() for f in fields}
     totals = Counter()
     per_record = []
+    ctx = {**ctx, "schema_keys": {}}   # enum and const keys, made once for every record of this run
     for key, g in gold.items():
-        for path, problem in validate(g["record"], ctx["schema"], ctx["defs"]):
+        for path, problem in validate(g["record"], ctx["schema"], ctx["defs"], memo={SCHEMA_KEYS: ctx["schema_keys"]}):
             findings.append(finding("EXT-01", "FAIL", (ctx["gold_name"], g["line"]), f"gold record {key!r}: {path} {problem}"))
         entry = preds.get(key)
         record, valid = score_one(key, g, entry, ctx, findings)
@@ -645,13 +701,47 @@ def evaluate(gold, preds, ctx):
     return result, per_record
 
 
-def write_per_record(path, per_record):
-    """One {"id", "correct"} line per gold record: the input of evals-and-testing's eval-check.py."""
+def _same_file(path, other):
+    """True when both paths name one file: one normalised path, or one file on disk (a link)."""
+    if os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.realpath(other)):
+        return True
     try:
-        with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("".join(json.dumps(row) + "\n" for row in per_record))   # ASCII: any id survives
+        return os.path.samefile(path, other)
+    except OSError:   # one of them does not exist, so they are not one file
+        return False
+
+
+def check_per_record(args):
+    """Refuse a --per-record path that would overwrite an input or is a folder, before any work."""
+    for label, path in (("gold", args.gold), ("predictions", args.pred), ("schema", args.schema)):
+        if _same_file(args.per_record, path):
+            raise InputError(f"--per-record {args.per_record}: is the {label} input; name another file")
+    if os.path.isdir(args.per_record):
+        raise InputError(f"--per-record {args.per_record}: is a folder, not a file")
+
+
+def write_per_record(path, per_record):
+    """One {"id", "correct"} line per gold record: the input of evals-and-testing's eval-check.py.
+
+    Written to a new file beside path and moved over it, so a failed write leaves any old file whole.
+    """
+    text = "".join(json.dumps(row) + "\n" for row in per_record)   # ASCII: any id survives
+    try:
+        handle, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)),
+                                        prefix=f".{os.path.basename(path)}.", suffix=".tmp")
     except OSError as exc:
         raise InputError(f"--per-record {path}: cannot be written ({exc.strerror or exc})") from None
+    try:
+        with open(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+        os.replace(temp, path)
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        try:
+            os.remove(temp)
+        except OSError:
+            reason += f"; remove the partial file {temp}"
+        raise InputError(f"--per-record {path}: cannot be written ({reason})") from None
 
 
 def _rate_value(text, option):
@@ -820,6 +910,8 @@ def build_parser():
     parser.add_argument("--require-evidence", action="store_true", help="every stated predicted value needs a quote")
     parser.add_argument("--per-record", metavar="FILE",
                         help="write one {\"id\", \"correct\"} JSON line per gold record, for a paired comparison")
+    parser.add_argument("--redact", action="store_true",
+                        help="show each value and quote in findings as its JSON type and length, never its text")
     parser.add_argument("--strict", action="store_true", help="warnings fail the run too")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     parser.add_argument("--self-test", action="store_true", help="run the built-in cases and print a count")
@@ -843,6 +935,16 @@ def _utf8_console():
 
 
 def run(args):
+    if args.per_record:
+        check_per_record(args)
+    redact = REDACT.set(args.redact)
+    try:
+        return _run(args)
+    finally:
+        REDACT.reset(redact)
+
+
+def _run(args):
     schema, defs, formats = load_schema(args.schema)
     ctx = make_context(args, schema, defs)
     gold, unread_gold = load_gold(args.gold)

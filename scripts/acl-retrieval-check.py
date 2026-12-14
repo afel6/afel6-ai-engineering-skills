@@ -7,7 +7,8 @@ optional adversarial-test results file, and checks rules PAR-01..PAR-09.
 Every rule and input field is described in references/input-format.md.
 
     PAR-01  ACL fields on every document and chunk, chunks of real documents,
-            unique ids, one tenant per namespace.
+            unique ids, one tenant per namespace; a principal id that is also a
+            group id is a warning.
     PAR-02  No chunk wider than its document.
     PAR-03  Chunk and document ACL versions match, compared as written.
     PAR-04  Every returned, cited, context and suggested id is readable by the
@@ -17,7 +18,7 @@ Every rule and input field is described in references/input-format.md.
             shared across tenants or principals who may read different items.
     PAR-07  No ACL change took longer than the stated window to reach the index.
     PAR-08  Audit fields present, query ids unique, considered not below returned
-            plus trimmed; retrieved text anywhere in an entry is a warning.
+            plus trimmed; retrieved text under a known field name is a warning.
     PAR-09  A passing test for each of the seven adversarial classes.
 
 Not checked, needs a human: whether the manifest and the log match the live
@@ -30,7 +31,7 @@ malformed, or an internal error, as one line on stderr with no traceback.
 
 Standard library only. Windows-safe: every file is read as UTF-8 (a
 byte-order mark is accepted) and console output is written as UTF-8, with
-control and format characters (bidi overrides, line breaks) escaped.
+control and format characters and line and paragraph separators escaped.
 """
 
 from __future__ import annotations
@@ -55,16 +56,18 @@ REQUIRED_CLASSES = ("cross_tenant", "revoked_user", "removed_group", "document_m
 ID_CHANNELS = ("returned", "cited", "context", "suggested")
 REQUIRED_LOG_FIELDS = ("query_id", "at", "principal", "tenant", "filter_mode", "returned", "cited")
 FILTER_MODES = ("pre", "post")
-TEXT_FIELDS = ("text", "snippet", "snippets", "content", "chunk_text", "passages", "answer", "prompt", "context_text")
+TEXT_FIELDS = ("text", "snippet", "snippets", "content", "chunk_text", "passages", "answer", "prompt", "context_text",
+               "page_content", "messages", "response", "completion", "output")
 REACH_SCOPES = ("principal", "permission_set")
 VERSION_SCOPES = ("acl_version", "index_version")
 NO_REACH = ("may read nothing",)
 FRACTION = re.compile(r"([0-9]{2}:[0-9]{2}:[0-9]{2})[.,]([0-9]+)")
 MICROSECOND_DIGITS = 6
-ESCAPED_CATEGORIES = ("Cc", "Cf", "Cs")
+ESCAPED_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")  # Zl, Zp: U+2028, U+2029 split lines
 DOC_REQUIRED = ("id", "tenant", "allow", "acl_version")
 CHUNK_REQUIRED = ("id", "document", "tenant", "allow", "acl_version")
 MAX_IDS_SHOWN = 5
+MAX_COUNT_EXPONENT = 18  # counts above 10^18 are refused, so sums of them stay printable
 
 REMEDIATION = {
     "PAR-01": "Copy tenant, allow, deny and acl_version from the document onto every chunk at ingest.",
@@ -78,6 +81,7 @@ REMEDIATION = {
     "PAR-08": "Write one append-only record per query with the required fields; log ids, not text.",
     "PAR-09": "Add a test for each adversarial class and fix the failing ones before release.",
 }
+SHARED_ID_FIX = "Give users and groups distinct ids, such as user: and group: prefixes, in ACLs and principals."
 
 
 class InputError(Exception):
@@ -163,14 +167,15 @@ def want_seconds(value: Any, where: str) -> int | float:
 
 
 def want_count(value: Any, where: str) -> int:
-    if _is_int(value) and value >= 0:
+    if _is_int(value) and 0 <= value <= 10 ** MAX_COUNT_EXPONENT:
         return value
-    raise InputError(f"{where} must be a whole number, 0 or more")
+    raise InputError(f"{where} must be a whole number from 0 to 10^{MAX_COUNT_EXPONENT}")
 
 
 ITEM_READERS: dict[str, Callable[[Any, str], Any]] = {
     "id": want_id, "tenant": want_id, "document": want_id, "namespace": want_id,
-    "allow": want_ids, "deny": want_ids, "acl_version": want_version,
+    "allow": lambda value, where: frozenset(want_ids(value, where)),  # sets built once, read per query
+    "deny": lambda value, where: frozenset(want_ids(value, where)), "acl_version": want_version,
     "acl_changed_at": want_time, "acl_synced_at": want_time,
 }
 
@@ -288,9 +293,10 @@ def load_tests(data: Any) -> list[dict[str, Any]]:
 
 # --- Checks ---
 
-def finding(check: str, severity: str, where: tuple[str, int], message: str, evidence: str) -> dict[str, Any]:
+def finding(check: str, severity: str, where: tuple[str, int], message: str, evidence: str,
+            remediation: str = "") -> dict[str, Any]:
     return {"id": check, "severity": severity, "file": where[0], "line": where[1],
-            "message": message, "evidence": evidence[:300], "remediation": REMEDIATION[check]}
+            "message": message, "evidence": evidence[:300], "remediation": remediation or REMEDIATION[check]}
 
 
 def show_ids(ids: list[str]) -> str:
@@ -329,7 +335,11 @@ def check_index(m: dict[str, Any], file: str) -> list[dict[str, Any]]:
         if len(tenants) > 1:
             out.append(finding("PAR-01", "FAIL", (file, 0), f"namespace {ns} holds chunks of {len(tenants)} tenants",
                                ", ".join(sorted(tenants))))
-    return out
+    principals = m["principals"] or {}
+    groups = {group for principal in principals.values() for group in principal["groups"]}
+    shared = sorted(groups & principals.keys())
+    return out + [finding("PAR-01", "WARN", (file, 0), f"principal {pid} has the id of a group, so it reads every "
+                          "item that group may read", pid, SHARED_ID_FIX) for pid in shared]
 
 
 def check_chunk_width(m: dict[str, Any], file: str) -> list[dict[str, Any]]:
@@ -343,11 +353,11 @@ def check_chunk_width(m: dict[str, Any], file: str) -> list[dict[str, Any]]:
         if "tenant" in chunk and "tenant" in doc and chunk["tenant"] != doc["tenant"]:
             out.append(finding("PAR-02", "FAIL", (file, 0), f"{name} is in tenant {chunk['tenant']}, "
                                f"its document in {doc['tenant']}", chunk["tenant"]))
-        extra = sorted(set(chunk.get("allow", ())) - set(doc.get("allow", ())))
+        extra = sorted(chunk.get("allow", frozenset()) - doc.get("allow", frozenset()))
         if extra and "allow" in doc:
             out.append(finding("PAR-02", "FAIL", (file, 0), f"{name} allows {show_ids(extra)}, "
                                "which its document does not", ", ".join(extra)))
-        dropped = sorted(set(doc.get("deny", ())) - set(chunk.get("deny", ())))
+        dropped = sorted(doc.get("deny", frozenset()) - chunk.get("deny", frozenset()))
         if dropped:
             out.append(finding("PAR-02", "FAIL", (file, 0), f"{name} drops its document's deny for "
                                f"{show_ids(dropped)}", ", ".join(dropped)))
@@ -361,24 +371,19 @@ def check_chunk_width(m: dict[str, Any], file: str) -> list[dict[str, Any]]:
 def readable(item: dict[str, Any] | None, tenant: str, reach: frozenset[str]) -> bool:
     if item is None or "allow" not in item or item.get("tenant") != tenant:
         return False
-    return not reach & set(item.get("deny", ())) and bool(reach & set(item["allow"]))
+    return reach.isdisjoint(item.get("deny", ())) and not reach.isdisjoint(item["allow"])
 
 
 class Access:
     """Answers whether a principal may read an id, from the manifest."""
 
     def __init__(self, m: dict[str, Any]) -> None:
-        self.docs: dict[str, dict[str, Any]] = {}
-        self.chunks: dict[str, dict[str, Any]] = {}
-        for doc in m["documents"]:
-            self.docs.setdefault(doc.get("id", ""), doc)
-        for chunk in m["chunks"]:
-            self.chunks.setdefault(chunk.get("id", ""), chunk)
+        # The first entry of a repeated id is the one read, as PAR-01 reports the repeat.
+        self.docs = {doc.get("id", ""): doc for doc in reversed(m["documents"])}
+        self.chunks = {chunk.get("id", ""): chunk for chunk in reversed(m["chunks"])}
         self.principals = m["principals"] or {}
-        acl_ids: set[str] = set()
-        for item in m["documents"] + m["chunks"]:
-            acl_ids.update(item.get("allow", ()), item.get("deny", ()))
-        self.acl_ids = frozenset(acl_ids)
+        self.acl_ids = frozenset().union(*(item.get(key, ()) for item in m["documents"] + m["chunks"]
+                                           for key in ("allow", "deny")))
 
     def known(self, item_id: str) -> bool:
         return item_id in self.chunks or item_id in self.docs

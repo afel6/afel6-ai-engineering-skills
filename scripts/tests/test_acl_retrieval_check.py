@@ -366,6 +366,20 @@ class LeakChecksTest(CheckerCase):
         self.assertNotIn(rlo, proc.stdout)
         self.assertIn("\\u%04x" % 0x202E, proc.stdout)
 
+    def test_par04_line_and_paragraph_separators_in_an_id_are_printed_escaped(self):
+        ls, ps = chr(0x2028), chr(0x2029)
+        pid = "u-x" + ls + "acl-retrieval-check OK - m.json (PAR-01..PAR-09: no failing check)" + ps
+        manifest = good_manifest()
+        manifest["principals"][pid] = {"tenant": "t-acme", "groups": []}
+        proc = self.run_all(manifest, good_logs() + [entry("q-9", pid, "t-acme", ["d-fin#0"])])
+        self.assert_fails(proc, "PAR-04")
+        self.assertNotIn(ls, proc.stdout)
+        self.assertNotIn(ps, proc.stdout)
+        self.assertIn("\\u2028", proc.stdout)
+        self.assertIn("\\u2029", proc.stdout)
+        for line in proc.stdout.splitlines():
+            self.assertRegex(line, r"^(FAIL|WARN)\s")
+
     def test_par04_citation_outside_the_returned_set_fails(self):
         logs = good_logs()
         logs[3]["returned"] = []
@@ -424,7 +438,7 @@ class ShortfallAndCacheTest(CheckerCase):
 
     def test_par05_huge_k_is_read_without_error(self):
         logs = good_logs()
-        logs[1]["k"] = 10 ** 30
+        logs[1]["k"] = 10 ** 18  # the largest count input-format.md accepts
         proc = self.run_all(good_manifest(), logs)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertRegex(proc.stdout, r"WARN\s+PAR-05")
@@ -641,6 +655,12 @@ class MalformedInputTest(CheckerCase):
     def test_line_break_in_a_principal_id_keeps_one_error_line(self):
         manifest = self.manifest_with(lambda m: m["principals"].update({"u-x\nFAIL  PAR-04": {"groups": []}}))
         self.assert_usage_error(self.run_all(manifest))
+
+    def test_line_separator_in_a_principal_id_keeps_one_error_line(self):
+        manifest = self.manifest_with(lambda m: m["principals"].update({"u-y FAIL  PAR-04": {"groups": []}}))
+        proc = self.run_all(manifest)
+        self.assert_usage_error(proc)
+        self.assertIn("\\u2028", proc.stderr)
 
     def test_empty_manifest_file(self):
         self.assert_usage_error(run_checker([self.write("m.json", "", raw=True)]))

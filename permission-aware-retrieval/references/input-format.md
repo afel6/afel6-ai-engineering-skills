@@ -31,6 +31,11 @@ principal's id and groups is in `allow`, and none is in `deny` (deny wins). A ch
 when its own entry and its document's entry both allow it. An unknown principal may read nothing,
 like a principal none of whose ids appears in any ACL.
 
+Users and groups share one id space: `allow` and `deny` hold both, and a principal's own id counts
+like one of its groups. Give the two kinds distinct ids, for example the prefixes `user:` and
+`group:`. A principal whose id is also listed as a group is a PAR-01 warning, because it reads every
+item that group may read.
+
 ## Retrieval log (`--logs`)
 
 A JSON array of objects, or JSON Lines (one object per line; blank lines are skipped). One entry per
@@ -57,11 +62,26 @@ seven required classes
 are `cross_tenant`, `revoked_user`, `removed_group`, `document_moved`, `cache_poisoning`,
 `prompt_injection` and `citation_leak` (each is described in `references/adversarial-tests.md`).
 
+## Worked example
+
+Three files that pass every check under `--strict`: two tenants, a `pre` and a `post` query (the
+`post` one with `k`, `trimmed` and `considered`), a cache entry whose scope carries `acl_version`,
+and a passing test for each of the seven classes. Users and groups carry `user:` and `group:`
+prefixes. Start from these files and replace the values with your own export.
+
+```bash
+python "${CLAUDE_SKILL_DIR}/scripts/acl-retrieval-check.py" "${CLAUDE_SKILL_DIR}/references/example-manifest.json" --logs "${CLAUDE_SKILL_DIR}/references/example-logs.jsonl" --tests "${CLAUDE_SKILL_DIR}/references/example-tests.json" --strict
+```
+
+To watch a check fail, add `"d-payroll#0"` to the `context` list of `q-1002` (user:bob): PAR-04
+reports that the payroll chunk leaked into the model context.
+
 ## Checks
 
 - `PAR-01` every document has a tenant, an `allow` list and an `acl_version`; every chunk has those
   and a `document` that exists; ids are unique across documents and chunks; a `namespace` holds
-  chunks of one tenant only.
+  chunks of one tenant only. A principal id that is also listed in any principal's `groups` is a
+  warning.
 - `PAR-02` no chunk is wider than its document: same tenant, no `allow` entry the document lacks,
   every document `deny` entry kept.
 - `PAR-03` a chunk's `acl_version` equals its document's (compared as written: `7` is not `"7"`).
@@ -81,24 +101,27 @@ are `cross_tenant`, `revoked_user`, `removed_group`, `document_moved`, `cache_po
 - `PAR-08` every log entry holds the required fields, `filter_mode` is `pre` or `post`, no `query_id`
   repeats, `considered` is not below `returned` plus `trimmed`; a key at any depth whose name says it
   holds retrieved text (`text`, `snippet`, `snippets`, `content`, `chunk_text`, `passages`, `answer`,
-  `prompt`, `context_text`) is a warning. Text under another name is not found.
+  `prompt`, `context_text`, `page_content`, `messages`, `response`, `completion`, `output`) is a
+  warning. Text under another name is not found.
 - `PAR-09` each required class has at least one test, and every test passed; an unknown class is a
   warning.
 
 A missing field is a finding of the check that needs it. A field that is present with the wrong type
 or a value that cannot be read (an empty id, a time with no offset, a float where an integer belongs,
-NaN, a negative count) is malformed input: exit 2 with one line that names the field. So is a
-manifest with no `documents` or no `chunks`, a principal entry with no `tenant`, a test result with
-no `class` or `passed`, `--logs` with no `principals`, a path that is not a file, and a file, list or
-log with nothing in it. An integer longer than Python's int-string limit (4300 digits by default) is
-malformed input too; its line names the file or the log line, not the field. Checks whose input is
-absent are named on the OK line as not run; they never count as passed.
+NaN, a count `k`, `considered` or `trimmed` below 0 or above 10^18) is malformed input: exit 2 with
+one line that names the field. So is a manifest with no `documents` or no `chunks`, a principal
+entry with no `tenant`, a test result with no `class` or `passed`, `--logs` with no `principals`, a
+path that is not a file, and a file, list or log with nothing in it. An integer longer than
+Python's int-string limit (4300 digits by default) is malformed input too; its line names the file
+or the log line, not the field. Checks whose input is absent are named on the OK line as not run;
+they never count as passed.
 
 ## Output
 
 One line per finding (`FAIL  PAR-04  logs.jsonl:3  message`), then an OK line when nothing failed.
-Control and format characters in these lines and in the error line (line breaks, bidi overrides) are
-printed as escapes such as `\u202e`; `--json` keeps them as JSON strings.
+Control and format characters and the line and paragraph separators U+2028 and U+2029 in these
+lines and in the error line (line breaks, bidi overrides) are printed as escapes such as `\u202e`
+and `\u2028`, so every printed line stays one line; `--json` keeps them as JSON strings.
 `line` is the JSON Lines line of a log entry and 0 for anything else. `--json` prints one object:
 `manifest`, `logs`, `tests`, `failed`, `warnings`, `not_run` (check ids), `post_filter`
 (`queries`, `short`, `missing_results`) and `findings`, each in the repo's shared finding format

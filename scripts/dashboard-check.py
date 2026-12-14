@@ -45,9 +45,10 @@ Usage:
 Exit codes:
     0  no check failed (warnings are printed).
     1  a check failed, a warning under --strict, or a self-test case failed.
-    2  bad usage, a missing, folder or unreadable path, a file that is not
-       UTF-8, malformed JSON or a malformed spec, or an internal error:
-       one line on stderr, no traceback.
+    2  bad usage, a missing, folder, special (a device or other path that
+       is not a regular file) or unreadable path, a file that is not UTF-8,
+       malformed JSON or a malformed spec, or an internal error: one line
+       on stderr, no traceback.
 
 It reads the spec, not the live dashboard: it cannot tell whether the
 numbers are right, whether the tenant filter holds, or whether anyone acts
@@ -70,8 +71,9 @@ MIN_GRAPHIC_CONTRAST = 3.0  # WCAG 2.2 success criterion 1.4.11 Non-text Contras
 MIN_TEXT_CONTRAST = 4.5  # WCAG 2.2 success criterion 1.4.3 Contrast (Minimum)
 SRGB_LINEAR_LIMIT = 0.04045  # WCAG 2.2 definition of relative luminance
 MAX_SHOWN_CHARS = 60  # longest value quoted in a message
+ESCAPED_CATEGORIES = ("Cc", "Cf", "Zl", "Zp")  # control, format, line and paragraph separators
 
-RATIO_UNITS = {"ratio"}
+RATIO_UNITS = {"ratio", "fraction", "share"}
 PERCENT_UNITS = {"percent", "%"}
 DURATION_UNITS = {
     "ns", "us", "µs", "μs", "ms", "s", "sec", "min", "h", "d",
@@ -146,8 +148,9 @@ def is_whole(value) -> bool:
 
 
 def visible(text: str) -> str:
-    """Escape control and format characters, so a bidi override cannot reorder a printed line."""
-    return "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c) in ("Cc", "Cf") else c
+    """Escape control, format and line or paragraph separator characters, so a spec cannot
+    reorder a printed line (a bidi override) or split it into a forged one (U+2028, U+2029)."""
+    return "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c) in ESCAPED_CATEGORIES else c
                    for c in text)
 
 
@@ -198,6 +201,8 @@ def load_spec(path: str):
         raise SpecError(f"no such file: {path}")
     if os.path.isdir(path):
         raise SpecError(f"{path} is a folder; give the spec file")
+    if not os.path.isfile(path):
+        raise SpecError(f"{path} is not a regular file")
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
     if text.startswith("\ufeff"):
@@ -290,8 +295,13 @@ def check_catalogue(s: Spec) -> list:
     return out
 
 
+def unit_of(metric: dict) -> str:
+    """The metric's unit, lower-cased, with the spaces around it removed."""
+    return lower(metric.get("unit")).strip()
+
+
 def is_ratio(metric: dict) -> bool:
-    return lower(metric.get("type")) == "ratio" or lower(metric.get("unit")) in RATIO_UNITS | PERCENT_UNITS
+    return lower(metric.get("type")) == "ratio" or unit_of(metric) in RATIO_UNITS | PERCENT_UNITS
 
 
 def check_ratio_parts(s: Spec) -> list:
@@ -310,7 +320,7 @@ def check_ratio_parts(s: Spec) -> list:
 
 
 def is_latency(metric: dict) -> bool:
-    return lower(metric.get("type")) == "latency" or lower(metric.get("unit")) in DURATION_UNITS
+    return lower(metric.get("type")) == "latency" or unit_of(metric) in DURATION_UNITS
 
 
 def is_percentile(aggregation) -> bool:
@@ -392,7 +402,7 @@ def check_thresholds(s: Spec) -> list:
         items, problems = panel_thresholds(panel)
         for bad in problems:
             out.append(finding("DSH-07", "FAIL", s.file, f"{name}: a threshold is not an object", shown(bad)))
-        unit = lower(s.panel_metric(panel).get("unit"))
+        unit = unit_of(s.panel_metric(panel))
         for item in items:
             severity, problem = threshold_problem(item, unit)
             if problem:

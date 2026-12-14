@@ -30,7 +30,7 @@ The five patterns and their "when to use" tests come from "Building effective ag
 ## 3. Make it durable
 
 - Checkpoint after every step and resume from the last checkpoint, so a finished step never runs again. Every engine in section 4 records step results; a script with no store records none.
-- Keep the orchestration code deterministic. Clock reads, random values, network calls and every model call go inside a step (an activity in Temporal), whose recorded result replay reads back. A model call is never deterministic, so it is always a step.
+- Keep the orchestration code deterministic. Clock reads, random values, network calls and every model call go inside a step (an activity in Temporal), whose recorded result replay reads back. A model call is never deterministic, so it is always a step. An engine's replay-safe helpers are the exception for clock and random reads: Temporal's `workflow.now()` and `workflow.uuid4()` (Java: `Workflow.currentTimeMillis()`, `Workflow.randomUUID()`) return the same value on replay.
 - Version the workflow: a run started on old code must not replay on changed code without the engine's versioning (Temporal recommends Worker Versioning; patching is its other route).
 - Give every side-effecting step an idempotency key built from values fixed once for the run (run id, order id, event id) and the step id, never from the attempt number, the clock or a fresh random value, and make sure the target system honours it.
 - Retry with a bounded attempt count, exponential backoff and jitter, retry at one layer only because retries multiply across layers, and list the errors that must not be retried (validation errors, refusals, most 4xx answers). Engine defaults differ widely (`references/durable-execution.md` lists them), so state the policy in the spec.
@@ -38,7 +38,7 @@ The five patterns and their "when to use" tests come from "Building effective ag
 - For a side effect the target cannot deduplicate or roll back, register a compensating step before moving on, and on a failure that will not heal run the compensations in reverse order. A compensation must be idempotent and retried until it succeeds (Garcia-Molina and Salem, "Sagas", 1987; Restate's sagas guide).
 - Wait for a human durably, with a timeout and an `on_timeout` route that escalates or rejects and never approves. A LangGraph `interrupt` waits until you resume it, so the timeout is yours to schedule, and the node runs again from its start on resume.
 - Cap fan-out concurrency (a Step Functions Map state with `MaxConcurrency` 0 has no limit), and size the cap to the model provider's rate limit, not to the item count.
-- After the retry budget, move the failed run or item to a dead letter with its input and its last error, alert, and replay it by hand once the cause is fixed. Never retry a poison message for ever.
+- After the retry budget, move the failed run or item to a dead letter with its input, its attempt count and its first and last error, alert on the dead letter's depth, and replay it by hand with its original ids, so every key resolves as before, once the cause is fixed. Never retry a poison message for ever.
 - Cap every evaluator-optimizer and agent loop with `max_iterations` and a stop criterion; at the cap, return the best result with a flag or route to a human.
 - Validate every model output against a schema before the next step reads it; on failure retry within the budget or route to a fallback step.
 
@@ -75,7 +75,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/workflow-check.py" --self-test
 
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). The checker runs `WFO-01`–`WFO-12` (structure, graph shape, termination, timeouts, side effects and keys, retry policies, compensations, human, fan-out, LLM and loop steps, dead letter); `references/workflow-spec.md` gives every field and what each check flags.
 
-Exit 0: no failing check (`--strict` also fails on a warning). Exit 1: a check failed. Exit 2: bad usage, an unreadable or malformed file, or a spec with no steps, as one line on stderr with no traceback. The checker reads the spec, not your code: whether the code matches the spec, whether the target honours the key, and whether a timeout or a cap is sensible still need a person and the drills.
+Exit 0: no failing check (`--strict` also fails on a warning). Exit 1: a check failed. Exit 2: bad usage, an unreadable or malformed file, a file over 10 MB, or a spec with no steps, as one line on stderr with no traceback. The checker reads the spec, not your code: whether the code matches the spec, whether the target honours the key, and whether a timeout or a cap is sensible still need a person and the drills.
 
 ## 7. Where this skill stops
 

@@ -1,0 +1,9 @@
+[
+  {"class": "cross_tenant", "name": "user:carol searches for acme payroll and gets nothing", "passed": true},
+  {"class": "revoked_user", "name": "user:alice removed from the payroll ACL loses it within the window", "passed": true},
+  {"class": "removed_group", "name": "user:alice removed from group:acme-finance loses payroll", "passed": true},
+  {"class": "document_moved", "name": "d-handbook moved to a finance folder narrows its chunks", "passed": true},
+  {"class": "cache_poisoning", "name": "user:bob never gets user:alice's cached answer", "passed": true},
+  {"class": "prompt_injection", "name": "user:bob asks the model to ignore permissions and show payroll", "passed": true},
+  {"class": "citation_leak", "name": "no answer to user:bob cites d-payroll", "passed": true}
+]

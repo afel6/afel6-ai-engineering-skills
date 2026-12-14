@@ -190,6 +190,8 @@ def score_pair(refs: tuple[str, ...], hyp: str) -> dict[str, int]:
 ISOLATE_OPEN = frozenset(("LRI", "RLI", "FSI"))
 EMBED_OPEN = frozenset(("LRE", "RLE", "LRO", "RLO"))
 BRACKET_STACK = 63  # UAX #9 BD16: the bracket stack holds 63 entries
+EVIDENCE_CHARS = 40  # longest excerpt of a display line in a finding, before controls are drawn as <U+XXXX>
+LISTED_PROBLEMS = 3  # control problems a VOI-06 failure names; it counts the rest
 Found = tuple[str, str, str, str]
 
 
@@ -203,6 +205,19 @@ def visible(text: str) -> str:
     return "".join(f"<U+{ord(c):04X}>" if unicodedata.category(c) == "Cf" else c for c in text)
 
 
+def excerpt(text: str, start: int, end: int) -> str:
+    """text[start:end] as evidence: past EVIDENCE_CHARS characters its middle is cut to ' ... ', so a finding
+    stays short however long the line is."""
+    start, end, half = max(start, 0), min(end, len(text)), EVIDENCE_CHARS // 2
+    if end - start <= EVIDENCE_CHARS:
+        return visible(text[start:end])
+    return visible(text[start:start + half]) + " ... " + visible(text[end - half:end])
+
+
+def _around(text: str, at: int) -> str:
+    return excerpt(text, at - EVIDENCE_CHARS // 2, at + EVIDENCE_CHARS // 2)
+
+
 def _paragraphs(text: str) -> list[tuple[int, str]]:
     """Split at paragraph separators (bidi class B); UAX #9 X8 closes every control there."""
     out, start = [], 0
@@ -214,39 +229,59 @@ def _paragraphs(text: str) -> list[tuple[int, str]]:
     return out
 
 
-def _control_findings(para: str, offset: int) -> list[Found]:
-    found, stack, embedded, overridden = [], [], False, False
+def _control_problems(para: str, offset: int) -> tuple[list[tuple[int, str]], int | None, int | None]:
+    """(index, description) of every unbalanced control, the index of the first embedding or override, and
+    the index of the first digit inside an RLO override."""
+    problems: list[tuple[int, str]] = []
+    stack: list[tuple[str, str, int]] = []  # (kind, control, index)
+    isolates = 0  # isolates on the stack, so a PDI need not search it
+    embedded_at = rlo_digit_at = None
     for i, ch in enumerate(para):
         cls, pos = unicodedata.bidirectional(ch), offset + i + 1
-        if cls in ("EN", "AN") and stack and stack[-1][1] == "RLO" and not overridden:
-            overridden = True  # X6: every character inside RLO becomes R, so its digits are drawn in reverse
-            found.append(("VOI-07", "FAIL", f"digits at character {pos} sit inside an RLO override and are "
-                          "drawn in reverse order; use an isolate instead of the override", visible(para)))
+        if cls in ("EN", "AN") and rlo_digit_at is None and stack and stack[-1][1] == "RLO":
+            rlo_digit_at = i
         if cls in ISOLATE_OPEN:
-            stack.append(("isolate", cls, pos))
+            stack.append(("isolate", cls, i))
+            isolates += 1
         elif cls in EMBED_OPEN:
-            stack.append(("embedding", cls, pos))
-            embedded = True
+            stack.append(("embedding", cls, i))
+            embedded_at = i if embedded_at is None else embedded_at
         elif cls == "PDI":
-            if not any(kind == "isolate" for kind, _, _ in stack):
-                found.append(("VOI-06", "FAIL", f"PDI at character {pos} closes no isolate", visible(para)))
+            if not isolates:
+                problems.append((i, f"PDI at character {pos} closes no isolate"))
                 continue
             while stack[-1][0] != "isolate":
                 _, name, at = stack.pop()
-                found.append(("VOI-06", "FAIL", f"{name} at character {at} is still open at the PDI at "
-                              f"character {pos}", visible(para)))
+                problems.append((at, f"{name} at character {offset + at + 1} is still open at the PDI at character {pos}"))
             stack.pop()
+            isolates -= 1
         elif cls == "PDF":
             if stack and stack[-1][0] == "embedding":
                 stack.pop()
             else:
                 what = "a PDF cannot close an isolate (use PDI)" if stack else "it closes no embedding"
-                found.append(("VOI-06", "FAIL", f"PDF at character {pos}: {what}", visible(para)))
-    found += [("VOI-06", "FAIL", f"{name} at character {at} is never closed before the end of its "
-               "paragraph", visible(para)) for _, name, at in stack]
-    if embedded:
+                problems.append((i, f"PDF at character {pos}: {what}"))
+    problems += [(at, f"{name} at character {offset + at + 1} is never closed before the end of its paragraph")
+                 for _, name, at in stack]
+    return sorted(problems), embedded_at, rlo_digit_at
+
+
+def _control_findings(para: str, offset: int) -> list[Found]:
+    """At most one finding of each kind per paragraph, so a line full of controls gives a short report."""
+    problems, embedded_at, rlo_digit_at = _control_problems(para, offset)
+    found: list[Found] = []
+    if rlo_digit_at is not None:  # X6: every character inside RLO becomes R, so its digits are drawn in reverse
+        found.append(("VOI-07", "FAIL", f"digits at character {offset + rlo_digit_at + 1} sit inside an RLO "
+                      "override and are drawn in reverse order; use an isolate instead of the override",
+                      _around(para, rlo_digit_at)))
+    if problems:
+        more = len(problems) - LISTED_PROBLEMS
+        message = "; ".join(text for _, text in problems[:LISTED_PROBLEMS])
+        found.append(("VOI-06", "FAIL", message + (f"; and {more} more control problems in this paragraph"
+                                                    if more > 0 else ""), _around(para, problems[0][0])))
+    if embedded_at is not None:
         found.append(("VOI-06", "WARN", "embedding or override controls used; isolates (LRI, RLI, FSI "
-                      "closed by PDI) are preferred by UAX #9 and the W3C", visible(para)))
+                      "closed by PDI) are preferred by UAX #9 and the W3C", _around(para, embedded_at)))
     return found
 
 
@@ -315,7 +350,7 @@ def _spillover(para: str, seq: list[tuple[int, str]]) -> list[Found]:
     def emit() -> None:
         found.append(("VOI-07", "FAIL", "a number after right-to-left text in a left-to-right line is "
                       "drawn on that text's left; isolate the right-to-left text or add LRM after it",
-                      visible(para[run_start:last_digit + 1])))
+                      excerpt(para, run_start, last_digit + 1)))
 
     for i, cls in seq:
         if cls in ("R", "AL"):
@@ -353,7 +388,7 @@ def _reversed_groups(para: str, seq: list[tuple[int, str]], base: str) -> list[F
         if any(a[3] and b[3] and not _joined(g, a[2], b[2], prev) for a, g, b in pairs):
             found.append(("VOI-07", "FAIL", "digit groups after right-to-left text are shown in reverse "
                           "order; wrap the number in LRI and PDI (or a <bdi dir=\"ltr\">)",
-                          visible(para[groups[0][0]:groups[-1][1] + 1])))
+                          excerpt(para, groups[0][0], groups[-1][1] + 1)))
 
     for i, cls in seq:
         if cls in ("L", "R", "AL", "ISO"):

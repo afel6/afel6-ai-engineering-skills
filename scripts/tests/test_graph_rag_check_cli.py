@@ -64,6 +64,13 @@ class ExitTwoTest(unittest.TestCase):
     def test_key_stated_twice_in_one_object(self):
         self.assert_exit_two('{"chunks": [{"id": "c1"}], "entities": [], "entities": []}')
 
+    def test_long_key_stated_twice_is_shortened_in_its_error_line(self):
+        key = "k" * 200_000
+        err = self.assert_exit_two('{"%s": 1, "%s": 2, "chunks": [], "entities": []}' % (key, key))
+        self.assertLess(len(err.strip()), 2_000)
+        self.assertTrue(err.startswith("error: "), err[:80])
+        self.assertIn("stated twice", err)
+
     def test_number_too_long_to_read(self):
         self.assert_exit_two('{"graph_version": ' + "9" * 5000 + ', "chunks": [], "entities": []}')
 
@@ -136,14 +143,33 @@ class HostileValueTest(unittest.TestCase):
         self.assertNotIn("\x1b", proc.stdout)
 
     def test_bidi_and_zero_width_controls_are_escaped_in_text_output(self):
-        hidden = "".join(map(chr, (0x202E, 0x2066, 0x2069, 0x200B, 0x200F, 0x061C, 0xFEFF)))
+        hidden = "".join(map(chr, (0x202E, 0x2066, 0x2069, 0x200B, 0x200F, 0x061C, 0xFEFF,
+                                   0xE0001, 0xE0049, 0xE0047, 0xE004E, 0xE007F, 0x00AD, 0x180E, 0x034F,
+                                   0xFFF9, 0xFFFA, 0xFFFB, 0x2028, 0x2029, 0xFE0F, 0xE0100)))
+        visible = ("café", "田中", "شركة")
         export = good_export()
-        export["relations"][0]["target"] = "e9" + hidden + "gnp.exe"
+        export["relations"][0]["target"] = "e9" + hidden + "gnp.exe " + " ".join(visible)
         with tempfile.TemporaryDirectory() as folder:
             proc = run_process([write_file(folder, "export.json", export)])
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual([ch for ch in hidden if ch in proc.stdout], [])
-        self.assertIn("\\u202e", proc.stdout)
+        for escape in ("\\u202e", "\\U000e0049", "\\u034f", "\\u2028"):
+            self.assertIn(escape, proc.stdout)
+        for word in visible:
+            self.assertIn(word, proc.stdout)
+
+    def test_hidden_characters_in_a_path_are_escaped_in_text_output(self):
+        hidden = "‮\U000e0041"
+        with tempfile.TemporaryDirectory() as folder:
+            sub = os.path.join(folder, "dir" + hidden)
+            os.mkdir(sub)
+            ok = run_process([write_file(sub, "export.json", good_export())])
+            missing = run_process([os.path.join(sub, "missing.json")])
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(missing.returncode, 2, missing.stdout)
+        for out in (ok.stdout, missing.stderr):
+            self.assertIn("\\u202e", out)
+            self.assertEqual([ch for ch in hidden if ch in out], [])
 
     def test_long_values_are_shortened_in_messages(self):
         rows = good_eval()
@@ -191,6 +217,15 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         for option in ("--eval", "--json", "--strict", "--self-test"):
             self.assertIn(option, proc.stdout)
+
+    def test_bad_option_is_escaped_and_shortened_in_its_error_line(self):
+        hidden = "‮\U000e0041"
+        proc = run_process(["--x" + hidden + "y" * 5_000])
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertLess(len(proc.stderr), 2_000)
+        self.assertIn("\\u202e", proc.stderr)
+        self.assertEqual([ch for ch in hidden if ch in proc.stderr], [])
 
     def test_text_output_ends_with_one_ok_line(self):
         with tempfile.TemporaryDirectory() as folder:

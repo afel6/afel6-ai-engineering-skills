@@ -14,6 +14,7 @@ for spaces between numbers, X8 for a paragraph end closing every control.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -64,6 +65,31 @@ class DisplayRules(unittest.TestCase):
         self.assertIn(("VOI-06", "WARN"), found)
         self.assertNotIn(("VOI-06", "FAIL"), found)
         self.assertIn(("VOI-06", "FAIL"), self.found("Name: " + RLE + "مرحبا"))
+
+    def test_findings_for_many_controls_grow_at_most_linearly(self):
+        # a short hostile line must not make the report grow with the square of its controls
+        def size(text):
+            return sum(len(msg) + len(evidence) for *_, msg, evidence in self.mod.check_display(text))
+
+        for shape in (lambda n: RLI * n, lambda n: PDI * n, lambda n: RLE * n + PDI * n):
+            with self.subTest(controls=shape(1)):
+                self.assertLessEqual(size("م" + shape(400)), 8 * size("م" + shape(50)))
+
+    def test_one_paragraph_gives_one_voi06_failure_that_counts_its_problems(self):
+        found = self.mod.check_display("م" + RLI * 5)
+        fails = [msg for cid, sev, msg, _ in found if (cid, sev) == ("VOI-06", "FAIL")]
+        self.assertEqual(len(fails), 1, found)
+        self.assertIn("character 2", fails[0])
+        self.assertIn("2 more", fails[0])
+
+    def test_evidence_is_an_excerpt_of_at_most_40_characters(self):
+        long_lines = ["م" + RLI * 200, "Reply from " + "م" * 300 + " - 5 replies", "رقمي " + "1 " * 300, "رقمي " + RLO + "1" * 300 + PDF]
+        for text in long_lines:
+            for cid, _, _, evidence in self.mod.check_display(text):
+                if cid != "VOI-08":  # its evidence is a count of letters
+                    with self.subTest(text=text[:12], check=cid):
+                        shown = evidence.replace(" ... ", "")
+                        self.assertLessEqual(len(re.sub(r"<U\+[0-9A-F]{4,6}>", "x", shown)), 40, evidence)
 
     # VOI-07, a number after right-to-left text in a left-to-right line
     def test_number_after_arabic_in_an_english_line_fails(self):
@@ -161,6 +187,16 @@ class DisplayCli(unittest.TestCase):
         self.assertEqual([f["line"] for f in hits], [2])
         self.assertIn("050 123 4567", hits[0]["evidence"])
 
+    def test_a_long_line_of_unbalanced_controls_gives_a_short_report(self):
+        # 100,000 open embeddings, then 100,000 PDIs that close no isolate: run_rows waits RUN_TIMEOUT_SECONDS
+        n = 100_000
+        proc, out = self.run_rows([{"ref": "نعم", "hyp": "نعم", "display": "نعم " + RLE * n + PDI * n}])
+        self.assertEqual(proc.returncode, 1)
+        fails = [f for f in out["findings"] if (f["id"], f["severity"]) == ("VOI-06", "FAIL")]
+        self.assertEqual(len(fails), 1)
+        self.assertIn(f"{2 * n - 3} more", fails[0]["message"])
+        self.assertLess(len(proc.stdout), 100_000)
+
     def test_warning_only_display_passes_unless_strict(self):
         rows = [{"ref": "نعم", "hyp": "نعم", "display": "OK شكرا جزيلا لك"}]
         proc, out = self.run_rows(rows)
@@ -181,6 +217,15 @@ class DisplayCli(unittest.TestCase):
         _, out = self.run_rows(rows)
         self.assertEqual(sorted({f["line"] for f in out["findings"]}), [2, 3, 4])
         self.assertEqual({f["id"] for f in out["findings"]}, {"VOI-07"})
+
+    def test_an_rlo_override_makes_an_english_line_read(self):
+        # X6: digits inside RLO are drawn in reverse with no right-to-left letter in the line; LRO changes nothing
+        rows = [{"ref": "a", "hyp": "a", "lang": "en", "display": "Order " + RLO + "1234" + PDF + " done"},
+                {"ref": "a", "hyp": "a", "lang": "en", "display": "Order " + LRO + "1234" + PDF + " done"}]
+        proc, out = self.run_rows(rows)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(("VOI-07", "FAIL", 1), {(f["id"], f["severity"], f["line"]) for f in out["findings"]})
+        self.assertEqual({f["line"] for f in out["findings"]}, {1})
 
     def test_english_only_display_strings_leave_the_display_checks_not_run(self):
         proc, out = self.run_rows([{"ref": "a", "hyp": "a", "lang": "en", "display": "Call 050 123 " + PDI}])

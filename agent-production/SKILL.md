@@ -67,6 +67,7 @@ Read references/worked-example.md when you want one project's measured budgets a
 The voice layer itself (endpointing, ASR chosen by measured WER, read-back of critical values, telephony, captions) is in voice-interfaces; this section covers responsiveness only.
 
 - Measure time to first token: from the end of the user's utterance to the first audible output (voice), or to the first streamed token (text). Report p50 and p95 with the run id.
+- For voice, that time is the end-to-end latency voice-interfaces budgets per stage and gates in CI: voice-interfaces wins on the budget and its limits; this section measures the same total and owns barge-in.
 - Measure on the deployment target, under the users' network conditions, not on a developer machine.
 - Where the user can interrupt, measure barge-in: detection latency (user starts speaking to agent stops), false barge-in rate (interruptions that were not the user, over all detected interruptions) and recovery time (agent stops to agent answers the interruption).
 - Write the p50 and p95 limits down before you measure. No default fits every product.

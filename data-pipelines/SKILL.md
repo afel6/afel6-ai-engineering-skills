@@ -9,7 +9,7 @@ This skill covers moving data from a source into a store other people or systems
 
 The worked checks use fictional data, and every number attached to them is illustrative, not measured. Copy the method, not the numbers. Read references/worked-example.md when the source can amend or restate earlier records, for the supersession rules and checks from one SEC-filings ingest.
 
-This skill does not repeat the other skills. For message queues, idempotency keys and eventual consistency, follow system-design-fundamentals. For measured evaluation of a change, follow evals-and-testing. For ingestion into a retrieval index, follow rag-quality, which covers chunking, metadata and tenant-filtered retrieval. This skill is the pipeline around those pieces: data in, data clean, data checked, data reproducible.
+This skill does not repeat the other skills. For message queues, idempotency keys and eventual consistency, follow system-design-fundamentals. For measured evaluation of a change, follow evals-and-testing. For ingestion into a retrieval index, follow rag-quality, which covers chunking, metadata and tenant-filtered retrieval. For model or tool calls inside a pipeline, such as per-row LLM enrichment, that must survive a crash, a retry or a long wait without repeating a side effect, follow agent-workflow-orchestration. For producing typed records from documents with an LLM (a schema, a source quote per value, field-level F1), follow structured-extraction; this skill loads what it produces. This skill is the pipeline around those pieces: data in, data clean, data checked, data reproducible.
 
 ## Decide the shape before you write the loader
 

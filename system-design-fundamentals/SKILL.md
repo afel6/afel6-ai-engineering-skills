@@ -5,7 +5,7 @@ description: "Use when choosing which scaling mechanism fixes a measured bottlen
 
 # System Design Fundamentals
 
-This skill picks the scaling mechanism that fixes a measured bottleneck, and says what it costs, how it fails and how to check it. For prompt caching and cost per invocation, follow token-economics-and-caching. For tracing a bad agent answer to its stage, follow agent-production. For the layered AI product around a model, follow product-ai-architecture. For measured evaluation of a change, follow evals-and-testing.
+This skill picks the scaling mechanism that fixes a measured bottleneck, and says what it costs, how it fails and how to check it. For prompt caching and cost per invocation, follow token-economics-and-caching. For tracing a bad agent answer to its stage, follow agent-production. For the layered AI product around a model, follow product-ai-architecture. For measured evaluation of a change, follow evals-and-testing. For model calls, tools or human approvals run as workflow steps that must survive a crash, a retry or a long wait without doing anything twice, follow agent-workflow-orchestration.
 
 ## Start from the bottleneck, not the user count
 

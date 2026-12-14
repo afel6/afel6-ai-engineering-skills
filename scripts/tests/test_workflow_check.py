@@ -19,6 +19,21 @@ import unittest
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKER = os.path.join(REPO_ROOT, "scripts", "workflow-check.py")
 RUN_TIMEOUT_SECONDS = 120
+SIZE_CAP_BYTES = 10 * 1024 * 1024  # workflow-spec.md: a file over 10 MB exits 2
+CHAIN_LOOP_STEPS = 30000  # a pass per loop edge over the whole chain would take far longer than the run timeout
+
+
+def loop_chain_spec(count):
+    """A start step, `count` loop steps in a row, each with a loop edge back, and a terminal step."""
+    steps = [{"id": "s0", "kind": "tool", "timeout_s": 1}]
+    edges = []
+    for i in range(1, count + 1):
+        prev = "s0" if i == 1 else "l%d" % (i - 1)
+        steps.append({"id": "l%d" % i, "kind": "loop", "timeout_s": 1, "max_iterations": 2, "stop_when": "ok"})
+        edges += [{"from": prev, "to": "l%d" % i}, {"from": "l%d" % i, "to": prev, "loop": True}]
+    steps.append({"id": "end", "kind": "tool", "timeout_s": 1, "terminal": True})
+    edges.append({"from": "l%d" % count, "to": "end"})
+    return {"start": "s0", "dead_letter": "dl", "steps": steps, "edges": edges}
 
 
 def load_checker():
@@ -152,11 +167,13 @@ class Wfo01StructureTest(CheckerUnitBase):
                 self.assertFails(spec, "WFO-01")
 
     def test_side_effect_misspelled_with_retries_and_no_key_fails(self):
-        spec = good_spec()
-        send = step(spec, "send_reply")
-        del send["side_effect"]
-        send.update(sideEffect=True, retry=dict(step(spec, "refund")["retry"]))
-        self.assertFails(spec, "WFO-01")
+        for bad in ("sideEffect", "side_effects", "has_side_effect", "isSideEffect"):
+            with self.subTest(key=bad):
+                spec = good_spec()
+                send = step(spec, "send_reply")
+                del send["side_effect"]
+                send.update({bad: True, "retry": dict(step(spec, "refund")["retry"])})
+                self.assertFails(spec, "WFO-01")
 
     def test_free_note_fields_on_a_step_pass(self):
         spec = good_spec()
@@ -215,6 +232,14 @@ class Wfo02GraphShapeTest(CheckerUnitBase):
         spec["edges"].append({"from": "refine", "to": "send_reply", "loop": True})
         self.assertNotIn("WFO-02", self.failing(spec))
         self.assertIn("WFO-02", self.warning(spec))
+
+    def test_loop_edge_on_a_cycle_through_another_loop_edge_is_no_warning(self):
+        spec = good_spec()
+        spec["steps"].append({"id": "check", "kind": "loop", "timeout_s": 60, "max_iterations": 2,
+                              "stop_when": "draft.ok"})
+        spec["edges"][2] = {"from": "draft", "to": "check"}
+        spec["edges"] += [{"from": "check", "to": "judge"}, {"from": "check", "to": "refine", "loop": True}]
+        self.assertEqual(self.findings(spec), [])
 
 
 class Wfo03ReachabilityTest(CheckerUnitBase):
@@ -288,12 +313,33 @@ class Wfo05SideEffectTest(CheckerUnitBase):
 
     def test_key_from_a_call_or_a_camel_case_attempt_name_fails(self):
         for key in ("{uuid.uuid4().hex}", "${crypto.randomUUID()}", "{run_id}:{attemptNumber}",
-                    "{run_id}:{retryCount}", "{random.randint(1,9)}", "{secrets.token_hex(8)}",
-                    "{datetime.now().isoformat()}", "{ulid()}"):
+                    "{run_id}:{retryCount}", "{random.randint(1,9)}",
+                    "{secrets.token_hex(8)}",
+                    "{datetime.now().isoformat()}", "{ulid()}", "{uuidv4()}", "{nanoid()}", "{time.time_ns()}",
+                    "{time.monotonic()}", "{new Date().toISOString()}", "{crypto.randomBytes(8).toString('hex')}",
+                    "{uuid.v4()}"):
             with self.subTest(key=key):
                 spec = good_spec()
                 step(spec, "refund")["idempotency_key"] = key
                 self.assertFails(spec, "WFO-05")
+
+    def test_key_from_a_deterministic_workflow_helper_passes(self):
+        for key in ("{workflow.uuid4()}", "{run_id}:{workflow.now().isoformat()}", "{Workflow.randomUUID()}"):
+            with self.subTest(key=key):
+                spec = good_spec()
+                step(spec, "refund")["idempotency_key"] = key
+                self.assertPasses(spec, "WFO-05")
+                self.assertNotIn("WFO-05", self.warning(spec))
+
+    def test_attempt_number_read_from_the_workflow_helper_still_fails(self):
+        spec = good_spec()
+        step(spec, "refund")["idempotency_key"] = "{run_id}:{workflow.info().attempt}"
+        self.assertFails(spec, "WFO-05")
+
+    def test_date_built_from_a_recorded_value_passes(self):
+        spec = good_spec()
+        step(spec, "refund")["idempotency_key"] = "{run_id}:{new Date(input.createdAt).getTime()}"
+        self.assertPasses(spec, "WFO-05")
 
     def test_key_from_a_recorded_input_value_passes(self):
         for key in ("{event.timestamp}:{input.order_uuid}", "{event.createdAt}:{input.orderUuid}",
@@ -559,6 +605,20 @@ class CliTest(unittest.TestCase):
         for args in ([os.path.join(self.tmp.name, "absent.json")], [self.tmp.name], []):
             with self.subTest(args=args):
                 self.assertCleanError(run_cli(args))
+
+    def test_long_chain_of_loop_steps_is_checked_without_a_hang(self):
+        proc = run_cli([self.write("chain.json", json.dumps(loop_chain_spec(CHAIN_LOOP_STEPS)))])
+        self.assertEqual(proc.returncode, 0, proc.stdout[-500:] + proc.stderr)
+        self.assertIn("%d steps" % (CHAIN_LOOP_STEPS + 2), proc.stdout)
+
+    def test_file_over_the_size_cap_exits_2_and_one_at_the_cap_is_read(self):
+        text = json.dumps(good_spec())
+        at_cap = self.write("at_cap.json", text + " " * (SIZE_CAP_BYTES - len(text)))
+        over_cap = self.write("over_cap.json", text + " " * (SIZE_CAP_BYTES - len(text) + 1))
+        self.assertEqual(run_cli([at_cap]).returncode, 0)
+        proc = run_cli([over_cap])
+        self.assertCleanError(proc)
+        self.assertIn("too large", proc.stderr)
 
     def test_bom_is_accepted(self):
         path = self.write("bom.json", b"\xef\xbb\xbf" + json.dumps(good_spec()).encode("utf-8"))

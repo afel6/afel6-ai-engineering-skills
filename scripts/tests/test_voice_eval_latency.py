@@ -123,6 +123,19 @@ class CommandLineTest(LatencyCase):
             with self.subTest(turns=turns):
                 self.exit2(turns, cfg())
 
+    def test_a_percentile_key_longer_than_the_int_string_limit_is_read_as_its_number(self):
+        # Python refuses to turn more than 4,300 digits into an int; the key is still "p" and a number
+        folder = self.tmpdir()
+        turns = self.pairs([turn(0, 1, 2, 3)], folder, "turns.jsonl")
+        too_big = self.config(cfg({"total": {"p" + "9" * 5000: 1}}), folder)
+        proc = self.assert_exit2(["--turns", turns, "--config", too_big])
+        self.assertIn("percentile", proc.stderr)
+        self.assertNotIn("internal error", proc.stderr)
+        fifty = "p" + "0" * 5000 + "50"
+        proc, out = self.run_turns([turn(0, 1, 2, 3), turn(0, 1, 2, 5)], cfg({"total": {fifty: 3}}))
+        self.assertEqual(proc.returncode, 0, out["findings"])
+        self.assertEqual(out["latency"]["stages"]["total"]["percentiles"][fifty], 3)
+
     def test_numbers_json_cannot_hold_as_a_float_are_refused(self):
         folder = self.tmpdir()
         config = self.config(cfg(), folder)

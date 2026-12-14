@@ -225,6 +225,8 @@ class Dsh04RatioParts(CheckCase):
             ({"type": "ratio"}, "numerator"),
             ({"type": "simple", "unit": "percent"}, "denominator"),
             ({"type": "simple", "unit": "%"}, "numerator"),
+            ({"type": "simple", "unit": "share "}, "numerator"),
+            ({"type": "simple", "unit": "Fraction"}, "denominator"),
         )
         for changes, drop in cases:
             with self.subTest(changes=changes, drop=drop):
@@ -276,7 +278,7 @@ class Dsh05LatencyPercentiles(CheckCase):
         self.assertNoFinding(self.latency(metric_agg="p99"), "DSH-05")
 
     def test_duration_unit_makes_a_latency_metric(self):
-        for unit in ("ms", "seconds", "milliseconds"):
+        for unit in ("ms", "seconds", "milliseconds", " ms "):
             with self.subTest(unit=unit):
                 self.assertFinding(self.latency(panel_agg="mean", unit=unit, mtype="simple"), "DSH-05", "FAIL")
 
@@ -343,7 +345,8 @@ class Dsh07Thresholds(CheckCase):
                 self.assertFinding(spec, "DSH-07", "FAIL")
 
     def test_value_off_the_metric_scale_fails(self):
-        for unit, value in (("ratio", 99), ("percent", 101), ("%", -1)):
+        for unit, value in (("ratio", 99), ("percent", 101), ("%", -1),
+                            ("ratio ", 99), ("fraction", 99), (" Share", 99), ("Percent ", 101)):
             with self.subTest(unit=unit, value=value):
                 spec = good_spec()
                 metric(spec)["unit"] = unit

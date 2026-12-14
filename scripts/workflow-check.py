@@ -14,11 +14,12 @@ Checks:
     WFO-01  Structure: every step is an object with a unique id and a known
             kind; "terminal" and "side_effect" are true or false; every edge
             is an object whose "from" and "to" name steps; "start" names a
-            step; no step key is a field spelled another way ("sideEffect").
+            step; no step key is a field spelled another way ("sideEffect",
+            "side_effects", "has_side_effect").
     WFO-02  Graph shape: with the edges marked "loop" left out, the graph
             (the on_invalid and on_timeout routes included) has no cycle;
             a loop edge leaves a loop step; a terminal step has no outgoing
-            edge. A loop edge that closes no cycle is a warning.
+            edge. A loop edge on no cycle of the whole graph is a warning.
     WFO-03  Termination: every step is reachable from "start", at least one
             step is terminal, and every reachable step can reach a terminal
             step. A step named as another step's compensation is exempt.
@@ -26,8 +27,9 @@ Checks:
     WFO-05  Side effects: a step with side_effect true states its retry
             policy; one with more than one attempt has an idempotency_key;
             no key placeholder is named like an attempt counter, a clock
-            read or a random value (a name heuristic). A key with no
-            placeholder, or the same as another step's key, is a warning.
+            read or a random value (a name heuristic; Temporal's replay-safe
+            workflow.* helpers pass). A key with no placeholder, or the
+            same as another step's key, is a warning.
     WFO-06  Retry policy: max_attempts is a whole number of at least 1 (the
             first attempt included). More than one attempt needs initial_s
             above zero, a backoff of "exponential" or "fixed", a max_s not
@@ -55,7 +57,8 @@ Usage:
 Exit codes:
     0  No failing check (warnings are printed; --strict makes them fail).
     1  At least one check failed.
-    2  Bad usage, a path that is not a readable file, a file that is not
+    2  Bad usage, a path that is not a readable file, a file over 10 MB
+       (10,485,760 bytes), a file that is not
        UTF-8 (a byte-order mark is accepted), malformed JSON (a key stated
        twice, NaN or Infinity included), a root that is not an object, no
        steps to check, or an internal error: one line on stderr, never a
@@ -79,15 +82,22 @@ EXIT_OK, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
 KINDS = ("llm", "tool", "human", "fan_out", "loop")
 BACKOFFS = ("exponential", "fixed")
 JITTERS = ("full", "equal", "decorrelated", "none")
-# A placeholder that holds one of these names reads the clock or a random source on every call.
-CALL_NAMES = frozenset({"now", "utcnow", "uuid1", "uuid4", "uuid7", "randomuuid", "random", "randint",
-                        "randrange", "token_hex", "token_urlsafe", "nonce", "ulid"})
+# A placeholder that holds one of these names, or calls a name with one of them as a word, reads the
+# clock or a random source on every call.
+CALL_NAMES = frozenset({"now", "utcnow", "uuid1", "uuid4", "uuid7", "uuidv1", "uuidv4", "uuidv7", "randomuuid",
+                        "random", "randint", "randrange", "token_hex", "token_urlsafe", "nonce", "ulid", "nanoid",
+                        "cuid", "time_ns", "monotonic", "monotonic_ns", "perf_counter"})
 # A placeholder made only of these names (and the ones above) is new on every call.
-VOLATILE_NAMES = CALL_NAMES | {"today", "time", "timestamp", "date", "datetime", "rand", "uuid"}
+VOLATILE_NAMES = CALL_NAMES | {"today", "time", "timestamp", "date", "datetime", "rand", "uuid", "v1", "v4", "v7"}
 # A placeholder with one of these words, alone or inside a snake_case or camelCase name, changes per attempt.
 ATTEMPT_WORDS = frozenset({"attempt", "attempts", "retry", "retries"})
+# Temporal's workflow API (workflow.now(), workflow.uuid4(), Workflow.randomUUID()) gives the same value on replay.
+DETERMINISTIC_ROOT = "workflow."
 PLACEHOLDER_RE = re.compile(r"\$?\{([^{}]*)\}")
 WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+CALLED_RE = re.compile(r"([A-Za-z0-9_]+)\s*\(")
+CLOCK_RE = re.compile(r"\bnew\s+Date\s*\(\s*\)")  # JavaScript's argument-free new Date() reads the clock
+MAX_SPEC_BYTES = 10 * 1024 * 1024  # a larger file is refused before it is read
 STEP_FIELDS = ("id", "kind", "timeout_s", "terminal", "side_effect", "retry", "idempotency_key", "compensation",
                "output_schema", "on_invalid", "on_timeout", "max_concurrency", "max_iterations", "stop_when")
 GUARDED_KINDS = ("llm", "fan_out")  # paid or multiplied calls whose engine retry default may be unbounded
@@ -171,14 +181,16 @@ def _label(index: int, step: Any) -> str:
 
 
 def _fold(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    """The name without case, separators, a leading "is" or "has" and a trailing "s"."""
+    return re.sub(r"^(?:is|has)|s$", "", re.sub(r"[^a-z0-9]", "", name.lower()))
 
 
 FOLDED_FIELDS = {_fold(field): field for field in STEP_FIELDS}
 
 
 def _misspelled(label: str, step: dict[str, Any], add: Add) -> None:
-    """A key that differs from a step field only in case, "_", "-" or spaces would skip that field's check."""
+    """A key that differs from a step field only in case, "_", "-", spaces, a leading "is" or "has" or a
+    trailing "s" would skip that field's check."""
     for name in step:
         field = FOLDED_FIELDS.get(_fold(name))
         if field is not None and name != field:
@@ -281,22 +293,61 @@ def _reach(starts: list[str], adjacency: dict[str, list[str]]) -> set[str]:
     return seen
 
 
+def _components(adjacency: dict[str, list[str]]) -> dict[str, int]:
+    """The strongly connected component of every step (Tarjan's algorithm, without recursion)."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    component: dict[str, int] = {}
+    stack: list[str] = []
+    for root in adjacency:
+        if root in index:
+            continue
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        work = [(root, iter(adjacency[root]))]
+        while work:
+            node, targets = work[-1]
+            for target in targets:
+                if target not in index:
+                    index[target] = low[target] = len(index)
+                    stack.append(target)
+                    work.append((target, iter(adjacency[target])))
+                    break
+                if target not in component:
+                    low[node] = min(low[node], index[target])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    while True:
+                        member = stack.pop()
+                        component[member] = index[node]
+                        if member == node:
+                            break
+    return component
+
+
 def _shape(graph: Graph, add: Add) -> None:
     cycle = _cycle_steps(graph)
     if cycle:
         add("WFO-02", "the graph has a cycle that is not a declared loop", "steps on the cycle: " + show(cycle),
             'Mark the edge that goes back as "loop": true and start it at a loop step with a cap.')
+    loops_from: dict[str, list[str]] = {sid: [] for sid in graph.by_id}
+    for source, target in graph.loops:
+        loops_from[source].append(target)
+    component = _components({sid: graph.main[sid] + loops_from[sid] for sid in graph.by_id})
     for source, target in graph.loops:
         if graph.by_id[source].get("kind") != "loop":
             add("WFO-02", f"a loop edge leaves step {show(source)}, which is not a loop step",
                 f"loop edge: {show(source)} -> {show(target)}",
                 "Start every loop edge at a loop step, which holds max_iterations and stop_when.")
-        elif source not in _reach([target], graph.main):
+        elif component[source] != component[target]:
             add("WFO-02", f"the loop edge from step {show(source)} closes no cycle",
                 f"loop edge: {show(source)} -> {show(target)}",
                 'Point the loop edge back at an earlier step, or drop "loop".', severity="WARN")
     for sid, step in graph.by_id.items():
-        out = graph.explicit[sid] + [t for s, t in graph.loops if s == sid]
+        out = graph.explicit[sid] + loops_from[sid]
         if step.get("terminal") is True and out:
             add("WFO-02", f"terminal step {show(sid)} has an outgoing edge", "edges to: " + show(out),
                 "Drop terminal from the step or remove its outgoing edges.")
@@ -343,7 +394,12 @@ def _volatile(key: str) -> str | None:
         names = [n for n in re.split(r"[^A-Za-z0-9_]+", expr) if n]
         lowered = {n.lower() for n in names}
         words = {w.lower() for n in names for w in WORD_RE.findall(n)}
-        if words & ATTEMPT_WORDS or lowered & CALL_NAMES or (lowered and lowered <= VOLATILE_NAMES):
+        if words & ATTEMPT_WORDS:
+            return expr
+        if expr.lstrip().lower().startswith(DETERMINISTIC_ROOT):
+            continue
+        called = {w.lower() for n in CALLED_RE.findall(expr) for w in WORD_RE.findall(n)}
+        if (lowered | called) & CALL_NAMES or (lowered and lowered <= VOLATILE_NAMES) or CLOCK_RE.search(expr):
             return expr
     return None
 
@@ -526,6 +582,8 @@ def load_spec(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise SpecError("not a file: " + path.as_posix())
     try:
+        if path.stat().st_size > MAX_SPEC_BYTES:
+            raise SpecError("file too large (over %d bytes): %s" % (MAX_SPEC_BYTES, path.as_posix()))
         text = path.read_bytes().decode("utf-8-sig")
     except OSError as exc:
         raise SpecError("cannot read %s: %s" % (path.as_posix(), exc.strerror or exc)) from None

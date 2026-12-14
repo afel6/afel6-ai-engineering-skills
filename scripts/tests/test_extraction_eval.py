@@ -8,6 +8,7 @@ Most cases call main() in-process; the console cases start the script.
 """
 
 import copy
+import errno
 import importlib.util
 import io
 import json
@@ -165,7 +166,7 @@ class PassAndGoldChecks(Case):
         code, result, _ = self.evaluate([gold_row(41, record())], [pred_row("41", record())])
         self.assertEqual(code, 0)
         self.assertEqual(result["records"], 1)
-        for spelling, text_id in (("1e2", "100"), ("41.0", "41"), ("4.1e1", "41")):
+        for spelling, text_id in (("1e2", "100"), ("41.0", "41"), ("4.1e1", "41"), ("-0", "0"), ("-0.0", "0")):
             with self.subTest(spelling):
                 line = json.dumps(gold_row("X", record())).replace('"X"', spelling, 1)
                 code, result, err = self.evaluate([line], [pred_row(text_id, record())])
@@ -379,6 +380,54 @@ class PerRecordFile(Case):
         code, _, err = self.evaluate([gold_row("a", record())], [pred_row("a", record())],
                                      "--per-record", self.path(os.path.join("no-such-dir", "run.jsonl")))
         self.assertEqual(code, 2, err)
+
+    def assertRefusedAndUnchanged(self, inputs, target):
+        before = [self.read_bytes(p) for p in inputs]
+        self.assertClean2(*run_main([inputs[0], inputs[1], "--schema", inputs[2], "--per-record", target]))
+        self.assertEqual([self.read_bytes(p) for p in inputs], before)
+
+    def read_bytes(self, path):
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    def test_per_record_naming_an_input_file_exits_2_and_leaves_it_as_it_was(self):
+        os.mkdir(self.path("sub"))
+        respelled = os.path.join(self.dir, "sub", "..", "gold.jsonl")
+        targets = {"gold": self.path("gold.jsonl"), "predictions": self.path("pred.jsonl"),
+                   "schema": self.path("schema.json"), "respelled gold": respelled}
+        if os.path.normcase("A") == os.path.normcase("a"):
+            targets["gold in upper case"] = self.path("GOLD.JSONL")
+        for label, target in targets.items():
+            with self.subTest(label):
+                inputs = self.files([gold_row("a", record())], [pred_row("a", record())])
+                self.assertRefusedAndUnchanged(inputs, target)
+        with self.subTest("respelled gold, compared by path alone"), \
+                mock.patch.object(EXT.os.path, "samefile", side_effect=OSError("no file identity")):
+            inputs = self.files([gold_row("a", record())], [pred_row("a", record())])
+            self.assertRefusedAndUnchanged(inputs, respelled)
+
+    def test_per_record_naming_a_hard_link_to_an_input_exits_2(self):
+        inputs = self.files([gold_row("a", record())], [pred_row("a", record())])
+        link = self.path("gold-link.jsonl")
+        try:
+            os.link(inputs[0], link)
+        except OSError as exc:
+            self.skipTest(f"this file system makes no hard links ({exc})")
+        self.assertRefusedAndUnchanged(inputs, link)
+
+    def test_per_record_file_is_replaced_whole_or_left_as_it_was(self):
+        out = self.write_lines("run.jsonl", b"old\n")
+        gold, pred = [gold_row("a", record())], [pred_row("a", record())]
+        names = ["gold.jsonl", "pred.jsonl", "run.jsonl", "schema.json"]
+        with mock.patch.object(EXT.os, "replace", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            code, _, err = self.evaluate(gold, pred, "--per-record", out)
+        self.assertClean2(code, "", err)
+        self.assertEqual(self.read_bytes(out), b"old\n")
+        self.assertEqual(sorted(os.listdir(self.dir)), names)
+        code, _, err = self.evaluate(gold, pred, "--per-record", out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read_bytes(out), b'{"id": "a", "correct": true}\n')
+        self.assertEqual(sorted(os.listdir(self.dir)), names)
 
 
 class Normalisation(Case):
@@ -622,6 +671,8 @@ class InputErrors(Case):
             "id beyond decimal range": (['{"id": %s, "record": {}}' % BEYOND_DECIMAL], good_pred),
             "id too long to write out": (['{"id": 1e999999999999999, "record": {}}'], good_pred),
             "prediction number beyond decimal range": (good_gold, ['{"id": "a", "record": {"total": %s}}' % BEYOND_DECIMAL]),
+            "NaN in a prediction line": (good_gold, ['{"id": "a", "record": {"total": NaN}}']),
+            "prediction line deeper than the reader": (good_gold, ['{"id": "a", "record": ' + "[" * 100000 + "]" * 100000 + "}"]),
         }
         for label, (gold, pred) in cases.items():
             with self.subTest(label):
@@ -663,6 +714,23 @@ class OutputAndSelfTest(Case):
         self.assertEqual(code, 0)
         self.assertRegex(out, r"vendor\s+0\s+1\s+1")
         self.assertRegex(out, r"0 failed, \d+ warnings?")
+
+    def test_redact_shows_type_and_length_instead_of_values_and_quotes(self):
+        gold = [gold_row("a", record(currency="jane@x.com"), "Invoice from Acme GmbH")]
+        pred = [pred_row("a", record(total=-5), {"vendor": "Jane Doe, 12 Elm St"})]
+        gold_path, pred_path, schema_path = self.files(gold, pred)
+        args = [gold_path, pred_path, "--schema", schema_path, "--min-valid", "0"]
+        code, out, err = run_main(args)
+        self.assertEqual(code, 1, err)
+        self.assertIn("jane@x.com", out)
+        for extra in ([], ["--json"]):
+            with self.subTest(extra=extra):
+                code, out, err = run_main(args + ["--redact"] + extra)
+                self.assertEqual(code, 1, err)
+                for secret in ("jane@x.com", "Jane Doe", "Elm St", "-5"):
+                    self.assertNotIn(secret, out + err)
+                for shown in ("<string, 10 chars>", "<string, 19 chars>", "<number>"):
+                    self.assertIn(shown, out)
 
     def test_self_test_passes_and_prints_a_count(self):
         code, out, _ = run_main(["--self-test"])

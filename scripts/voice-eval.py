@@ -39,7 +39,7 @@ import os
 import re
 import sys
 import unicodedata
-from fractions import Fraction
+from decimal import ROUND_CEILING, Decimal, localcontext
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -76,6 +76,7 @@ CONFIG_KEYS = frozenset(("default_lang", "normalisation", "required_slices", "mi
 LIMIT_KEYS = ("max_wer", "max_cer")
 CLAIM_KEYS = frozenset(("slice", "metric", "value", "normalisation"))
 DISPLAY_DIRS = ("rtl", "ltr", "auto")
+RLO = "\u202e"  # RIGHT-TO-LEFT OVERRIDE
 
 
 class InputError(Exception):
@@ -124,9 +125,13 @@ def summarise(scored: list[tuple[Pair, dict[str, int]]]) -> dict[str, dict[str, 
             for key, t in totals.items()}
 
 
-def nearest_rank(times: list[float], percentile: Fraction) -> float:
-    """The value at rank ceil(p / 100 * n) of the sorted times."""
-    return times[max(math.ceil(percentile * len(times) / 100), 1) - 1]
+def nearest_rank(times: list[float], percentile: Decimal) -> float:
+    """The value at rank ceil(p / 100 * n) of the sorted times, computed exactly: the precision holds every
+    digit of p times n, so a percentile of any length is never rounded."""
+    with localcontext() as ctx:
+        ctx.prec = len(percentile.as_tuple().digits) + len(str(len(times)))
+        rank = (percentile * len(times) / 100).to_integral_value(rounding=ROUND_CEILING)
+    return times[max(int(rank), 1) - 1]
 
 
 def _no_duplicates(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -333,9 +338,10 @@ def _claim(claim: Any, index: int, where: str) -> dict[str, Any]:
             "value": _number(claim["value"], f"{w}.value"), "normalisation": norm}
 
 
-def percentile_of(key: Any, where: str) -> Fraction:
+def percentile_of(key: Any, where: str) -> Decimal:
+    """A Decimal, not a Fraction or an int: Python refuses to read more than 4,300 digits into an int."""
     match = PERCENTILE_KEY.fullmatch(key) if isinstance(key, str) else None
-    value = Fraction(match.group(1)) if match else Fraction(0)
+    value = Decimal(match.group(1)) if match else Decimal(0)
     if not 0 < value <= 100:
         raise InputError(f'{where}: percentile {key!r} must be "p" and a number above 0 and at most 100, such as "p95"')
     return value
@@ -519,8 +525,10 @@ def check_limits(cfg: Config, summary: dict[str, Any], label: str) -> list[dict[
 
 
 def reads_display(p: Pair) -> bool:
-    """The display checks read right-to-left text only."""
-    return p.display is not None and (p.lang == "ar" or p.display_dir == "rtl" or has_rtl(p.display))
+    """The display checks read right-to-left text, and a line with an RLO override, which draws even Latin
+    letters and digits right to left."""
+    return p.display is not None and (p.lang == "ar" or p.display_dir == "rtl" or has_rtl(p.display)
+                                      or RLO in p.display)
 
 
 def check_displays(pairs: list[Pair], label: str) -> list[dict[str, Any]]:

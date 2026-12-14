@@ -5,7 +5,7 @@ description: "Use when measuring, gating or debugging an existing RAG system: go
 
 # RAG Quality
 
-Keeps a RAG system measured and honest: ingestion, retrieval, grounded generation, evaluation, regression gates, tenant safety and failure diagnosis. To choose the retrieval pattern itself, use rag-patterns.
+Keeps a RAG system measured and honest: ingestion, retrieval, grounded generation, evaluation, regression gates, tenant safety and failure diagnosis. To choose the retrieval pattern itself, use rag-patterns. Typed fields extracted from documents into records, and their field-level F1, belong to `structured-extraction`.
 
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
@@ -26,7 +26,7 @@ Read references/worked-example.md when you want one project's numbers run throug
 
 ## Retrieve so the right passages win
 
-- Choosing the retrieval pattern (keyword, dense, hybrid, section tree and so on) is rag-patterns' job; this skill measures whichever one runs, and when a question names an exact identifier, check that keyword retrieval finds it.
+- Choosing the retrieval pattern (keyword, dense, hybrid, section tree and so on) is rag-patterns' job; this skill measures whichever one runs, and when a question names an exact identifier, check that keyword retrieval finds it. Comparing a GraphRAG index with plain vector RAG before adopting it, and checking a graph export, is graphrag-knowledge-graph's job.
 - Apply metadata filters before ranking, never after, so a filter cannot silently drop the best passage.
 - Test every relevance filter both ways and keep the numbers, because a filter that helps one query set can hurt another. A relevance filter such as a ticker filter is a claim that needs evidence. An authorization filter such as a tenant filter is not — it is unconditional and never traded for recall.
 - Rerank the top candidates with a cross encoder or a language model judge when the first stage returns plausible but wrong passages.

@@ -56,6 +56,19 @@ class UsageAndPaths(CliCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertCleanExit2(run_args([tmp]))
 
+    def test_special_file_is_refused_before_it_is_opened(self):
+        checker = load_checker()
+        devices = [os.devnull] + (["CON", "CONIN$"] if os.name == "nt" else [])
+        opened = AssertionError("the checker opened a device, which can wait on the console")
+        for device in devices:
+            err = io.StringIO()
+            with self.subTest(device=device), mock.patch.object(checker, "open", side_effect=opened, create=True), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = checker.main([device])
+                self.assertEqual(code, 2)
+                self.assertEqual(err.getvalue().count("\n"), 1, err.getvalue())
+                self.assertIn("is not a regular file", err.getvalue())
+
     def test_bad_pie_maximum_is_a_usage_error(self):
         spec = json.dumps(good_spec())
         for value in ("0", "abc", "-3"):
@@ -163,6 +176,19 @@ class HostileValues(CliCase):
         self.assertIn(escaped + "spec.json", proc.stdout)
         self.assertCleanExit2(missing)
         self.assertNotIn(rlo, missing.stderr)
+
+    def test_line_and_paragraph_separators_are_escaped(self):
+        sep_line, sep_para = chr(0x2028), chr(0x2029)
+        spec = good_spec()
+        spec["dashboard"]["panels"][0].update(id="a" + sep_line + "FAKE  DSH-00  ok" + sep_para + "b", metric="absent")
+        proc = run_raw(json.dumps(spec, ensure_ascii=False))
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = run_args([os.path.join(tmp, sep_line + "absent.json")], cwd=tmp)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(len(proc.stdout.splitlines()), proc.stdout.count("\n"), proc.stdout)
+        self.assertIn("\\u2028FAKE  DSH-00  ok\\u2029b", proc.stdout)
+        self.assertCleanExit2(missing)
+        self.assertNotIn(sep_line, missing.stderr)
 
     def test_huge_numbers_do_not_crash(self):
         spec = good_spec()
