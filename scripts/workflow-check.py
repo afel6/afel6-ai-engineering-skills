@@ -95,7 +95,7 @@ ATTEMPT_WORDS = frozenset({"attempt", "attempts", "retry", "retries"})
 DETERMINISTIC_ROOT = "workflow."
 PLACEHOLDER_RE = re.compile(r"\$?\{([^{}]*)\}")
 WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
-CALLED_RE = re.compile(r"([A-Za-z0-9_]+)\s*\(")
+CALLED_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z0-9_]+)\s*\(")  # from a name's start only: linear on a long name
 CLOCK_RE = re.compile(r"\bnew\s+Date\s*\(\s*\)")  # JavaScript's argument-free new Date() reads the clock
 MAX_SPEC_BYTES = 10 * 1024 * 1024  # a larger file is refused before it is read
 STEP_FIELDS = ("id", "kind", "timeout_s", "terminal", "side_effect", "retry", "idempotency_key", "compensation",
@@ -181,15 +181,15 @@ def _label(index: int, step: Any) -> str:
 
 
 def _fold(name: str) -> str:
-    """The name without case, separators, a leading "is" or "has" and a trailing "s"."""
-    return re.sub(r"^(?:is|has)|s$", "", re.sub(r"[^a-z0-9]", "", name.lower()))
+    """The name without case, "_", "-", white space, a leading "is" or "has" and a trailing "s"."""
+    return re.sub(r"^(?:is|has)|s$", "", re.sub(r"[\s_-]", "", name.lower()))
 
 
 FOLDED_FIELDS = {_fold(field): field for field in STEP_FIELDS}
 
 
 def _misspelled(label: str, step: dict[str, Any], add: Add) -> None:
-    """A key that differs from a step field only in case, "_", "-", spaces, a leading "is" or "has" or a
+    """A key that differs from a step field only in case, "_", "-", white space, a leading "is" or "has" or a
     trailing "s" would skip that field's check."""
     for name in step:
         field = FOLDED_FIELDS.get(_fold(name))
@@ -396,7 +396,7 @@ def _volatile(key: str) -> str | None:
         words = {w.lower() for n in names for w in WORD_RE.findall(n)}
         if words & ATTEMPT_WORDS:
             return expr
-        if expr.lstrip().lower().startswith(DETERMINISTIC_ROOT):
+        if expr.lower().startswith(DETERMINISTIC_ROOT):
             continue
         called = {w.lower() for n in CALLED_RE.findall(expr) for w in WORD_RE.findall(n)}
         if (lowered | called) & CALL_NAMES or (lowered and lowered <= VOLATILE_NAMES) or CLOCK_RE.search(expr):

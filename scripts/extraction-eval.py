@@ -27,6 +27,7 @@ import datetime
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import unicodedata
@@ -39,6 +40,7 @@ DEFAULT_MIN_GROUNDED = 1.0   # house default: every quote given must be in the s
 SHOW_CHARS = 60              # longest value quoted in a message
 RULES = ("unicode", "space", "case", "date", "number")   # applied in this order
 MAX_ID_DIGITS = 100_000      # a whole-number id longer than this is refused, not written out
+NEW_FILE_MODE = 0o666        # --per-record file not there yet: this less the umask, as open() gives
 LEAP_YEAR_FOR_0000 = 2000    # RFC 3339 allows year 0000, a leap year; Python dates start at 1
 MAX_NESTING = 100            # a prediction nested deeper is an EXT-03 finding, so no check recurses past it
 SCHEMA_KEYS = "schema keys"  # memo entry: canonical enum and const values, read once per run
@@ -720,6 +722,16 @@ def check_per_record(args):
         raise InputError(f"--per-record {args.per_record}: is a folder, not a file")
 
 
+def _plain_write_mode(path):
+    """The mode open(path, "w") would leave: the old file's own, or 0o666 less the umask."""
+    try:
+        return stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)   # read the umask: setting it is the only way, so put it back at once
+        os.umask(umask)
+        return NEW_FILE_MODE & ~umask
+
+
 def write_per_record(path, per_record):
     """One {"id", "correct"} line per gold record: the input of evals-and-testing's eval-check.py.
 
@@ -733,6 +745,8 @@ def write_per_record(path, per_record):
         raise InputError(f"--per-record {path}: cannot be written ({exc.strerror or exc})") from None
     try:
         with open(handle, "w", encoding="utf-8", newline="\n") as stream:
+            if os.name == "posix":   # mkstemp makes the file 0600; elsewhere modes are not permission bits
+                os.chmod(temp, _plain_write_mode(path))
             stream.write(text)
         os.replace(temp, path)
     except OSError as exc:

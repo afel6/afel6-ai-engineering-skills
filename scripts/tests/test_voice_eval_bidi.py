@@ -4,7 +4,8 @@ bidi algorithm moves: a number after right-to-left text in a
 left-to-right line, and digit groups shown in reverse order) and VOI-08
 (the line's direction is not the direction of most of its letters). They read
 only right-to-left text: a display string of an Arabic pair, one shown
-with display_dir "rtl", or one that holds right-to-left letters.
+with display_dir "rtl", or one that holds right-to-left letters or an RLO
+override.
 
 Expected results follow the Unicode Bidirectional Algorithm (UAX #9):
 P2-P3 for the paragraph direction, W2 and W7 for European digits after
@@ -123,6 +124,13 @@ class DisplayRules(unittest.TestCase):
         self.assertIn(("VOI-07", "FAIL"), self.found("رقمي " + RLO + "123" + PDF))
         self.assertNotIn(("VOI-07", "FAIL"), self.found("رقمي " + LRO + "123" + PDF))
 
+    def test_a_paragraph_that_fails_voi06_is_read_only_for_digits_inside_an_override(self):
+        # X8: an RLO left open runs to the paragraph end, so its digits are still drawn in reverse
+        self.assertEqual(self.found("Code " + RLO + "12\n34"),
+                         {("VOI-06", "FAIL"), ("VOI-06", "WARN"), ("VOI-07", "FAIL")})
+        self.assertEqual(self.found("Reply from مرحبا - 5 replies" + RLI), {("VOI-06", "FAIL")})
+        self.assertEqual(self.found("OK شكرا جزيلا لك" + RLI), {("VOI-06", "FAIL")})
+
     # VOI-07, digit groups shown in reverse order
     def test_spaced_phone_number_after_arabic_fails(self):
         self.assertIn(("VOI-07", "FAIL"), self.found("رقمي +966 50 123 4567"))
@@ -159,6 +167,20 @@ class DisplayRules(unittest.TestCase):
 
     def test_text_inside_an_isolate_is_not_counted(self):
         self.assert_clean("OK " + RLI + "شكرا جزيلا لك" + PDI)
+
+    def test_auto_direction_reads_letters_inside_an_embedding_at_their_own_class(self):
+        # P2 skips isolate content only; an embedding or override initiator is ignored, not the text inside it
+        self.assertNotIn(("VOI-08", "WARN"), self.found(RLO + "abc" + PDF + " hello world"))
+        self.assertNotIn(("VOI-08", "WARN"), self.found(RLE + "abc" + PDF + " hello world"))
+        self.assertNotIn(("VOI-08", "WARN"), self.found(LRI + "abc" + PDI + " شكرا جزيلا"))
+        # P2 takes the Arabic letter inside the embedding, so the line is right-to-left against "hello world"
+        self.assertIn(("VOI-08", "WARN"), self.found(RLE + "شكرا" + PDF + " hello world"))
+
+    def test_direction_counts_letters_inside_an_embedding_at_their_own_class(self):
+        # most of the strong characters outside isolates: each letter in an embedding or override counts
+        self.assertNotIn(("VOI-08", "WARN"), self.found(RLO + "abc" + PDF))
+        self.assertIn(("VOI-08", "WARN"), self.found("hi " + RLE + "شكرا جزيلا" + PDF, "ltr"))
+        self.assertNotIn(("VOI-08", "WARN"), self.found("hi " + RLI + "شكرا جزيلا" + PDI, "ltr"))
 
 
 class DisplayCli(unittest.TestCase):

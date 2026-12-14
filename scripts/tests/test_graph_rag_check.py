@@ -212,6 +212,29 @@ class Grg01StructureTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(1, {f["line"] for f in report["findings"] if f["id"] == "GRG-01"})
 
+    def test_boolean_entity_id_is_not_an_id(self):
+        def change(e):
+            e["entities"].append({"id": True, "name": "Initech", "type": "organization", "source_chunks": ["c1"]})
+        code, report, _, _ = run(mutated(change))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-01", ids(report))
+
+    def test_empty_chunk_id_is_not_an_id(self):
+        code, report, _, _ = run(mutated(lambda e: e["chunks"].append({"id": "", "document": "d3"})))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-01", ids(report))
+
+    def test_one_id_in_two_sections_passes(self):
+        code, report, _, err = run(mutated(lambda e: e["chunks"].append({"id": "e1", "document": "d3"})))
+        self.assertEqual(code, 0, err + json.dumps(report))
+
+    def test_jsonl_line_that_is_not_an_object_fails_with_its_line_number(self):
+        rows = jsonl_rows(good_export())
+        rows.insert(3, 5)
+        code, report, _, err = run(rows, export_name="export.jsonl")
+        self.assertEqual(code, 1, err)
+        self.assertIn(4, {f["line"] for f in report["findings"] if f["id"] == "GRG-01"})
+
 
 class Grg02ProvenanceTest(unittest.TestCase):
     def test_entity_with_no_source_chunk_fails(self):
@@ -271,6 +294,29 @@ class Grg04DuplicateTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("GRG-04", ids(report, "WARN"))
 
+    def assert_duplicate_people(self, name, other):
+        def change(e):
+            find(e, "entities", "e2")["name"] = name
+            e["entities"].append({"id": "e9", "name": other, "type": "person", "source_chunks": ["c2"]})
+        code, report, _, err = run(mutated(change))
+        self.assertEqual(code, 0, err)
+        self.assertIn("GRG-04", ids(report, "WARN"), json.dumps(report))
+
+    def test_names_equal_after_case_folding_are_a_warning(self):
+        self.assert_duplicate_people("Straße", "STRASSE")
+
+    def test_arabic_name_with_and_without_tatweel_is_a_warning(self):
+        self.assert_duplicate_people("محمد", "مـحـمـد")
+
+    def test_cyrillic_short_i_and_plain_i_are_a_warning(self):
+        self.assert_duplicate_people("Мой Банк", "Мои Банк")
+
+    def test_greek_name_with_and_without_its_accent_is_a_warning(self):
+        self.assert_duplicate_people("Αθήνα", "Αθηνα")
+
+    def test_hebrew_name_with_and_without_vowel_points_is_a_warning(self):
+        self.assert_duplicate_people("שָׁלוֹם", "שלום")
+
     def test_indic_and_thai_names_that_differ_in_vowel_signs_are_not_duplicates(self):
         def change(e):
             find(e, "entities", "e2")["name"] = "जैन"
@@ -304,6 +350,13 @@ class Grg04DuplicateTest(unittest.TestCase):
     def test_pair_marked_distinct_on_one_side_is_not_a_duplicate(self):
         export = self.add_entity("acme corp")
         find(export, "entities", "e9")["distinct_from"] = ["e1"]
+        find(export, "communities", "k0")["members"].append("e9")
+        code, report, _, _ = run(export, args=("--strict",))
+        self.assertEqual(code, 0, json.dumps(report))
+
+    def test_pair_marked_distinct_on_the_earlier_side_only_is_not_a_duplicate(self):
+        export = self.add_entity("acme corp")
+        find(export, "entities", "e1")["distinct_from"] = ["e9"]
         find(export, "communities", "k0")["members"].append("e9")
         code, report, _, _ = run(export, args=("--strict",))
         self.assertEqual(code, 0, json.dumps(report))
@@ -423,6 +476,22 @@ class Grg07SummaryTest(unittest.TestCase):
         self.assertIn("GRG-07", ids(report))
         self.assertNotIn("GRG-02", ids(report))
 
+    def test_chunk_cited_by_a_relation_between_two_members_is_evidence(self):
+        def change(e):
+            e["chunks"].append({"id": "c5", "document": "d1"})
+            e["relations"].append({"id": "r4", "source": "e2", "target": "e1", "type": "knows",
+                                   "source_chunks": ["c5"]})
+            find(e, "summaries", "s1").update(source_chunks=["c1", "c5"])
+        code, report, _, err = run(mutated(change))
+        self.assertEqual(code, 0, err + json.dumps(report))
+        self.assertNotIn("GRG-07", ids(report))
+
+    def test_chunk_cited_by_a_relation_with_one_end_outside_is_not_evidence(self):
+        code, report, _, _ = run(mutated(lambda e: find(e, "summaries", "s1").update(source_chunks=["c1", "c3"])))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-07", ids(report))
+        self.assertIn("c3", messages(report, "GRG-07"))
+
     def test_community_without_a_summary_is_a_warning(self):
         code, report, _, _ = run(mutated(lambda e: e["summaries"].pop()))
         self.assertEqual(code, 0)
@@ -498,6 +567,24 @@ class Grg09EvalCoverageTest(unittest.TestCase):
         code, report, _, _ = run(good_export(), rows)
         self.assertIn("GRG-09", ids(report))
 
+    def test_blank_question_text_fails(self):
+        rows = good_eval()
+        rows[0]["question"] = "  "
+        code, report, _, _ = run(good_export(), rows)
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-09", ids(report))
+        self.assertIn("no question text", messages(report, "GRG-09"))
+
+    def test_question_without_an_id_fails(self):
+        rows = good_eval()
+        extra = copy.deepcopy(rows[0])
+        extra.pop("id")
+        rows.append(extra)
+        code, report, _, _ = run(good_export(), rows)
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-09", ids(report))
+        self.assertIn("questions[2]", messages(report, "GRG-09"))
+
     def test_eval_as_object_with_questions_and_as_jsonl_both_pass(self):
         code, _, _, err = run(good_export(), {"questions": good_eval()})
         self.assertEqual(code, 0, err)
@@ -537,6 +624,18 @@ class Grg10EvalCitationTest(unittest.TestCase):
         code, report, _, _ = run(good_export(), self.cite("vector-rag"))
         self.assertIn("GRG-10", ids(report))
         self.assertIn("vector-rag", messages(report, "GRG-10"))
+
+    def test_answer_with_empty_text_fails(self):
+        code, report, _, _ = run(good_export(), self.cite("vector-rag", text="", cited_chunks=["c1"]))
+        self.assertEqual(code, 1)
+        self.assertEqual(ids(report), {"GRG-10"})
+        self.assertIn("vector-rag", messages(report, "GRG-10"))
+
+    def test_cited_chunks_that_is_not_a_list_fails(self):
+        code, report, _, _ = run(good_export(), self.cite("graphrag", cited_chunks="c1"))
+        self.assertEqual(code, 1)
+        self.assertIn("GRG-10", ids(report))
+        self.assertIn("must be a list of ids", messages(report, "GRG-10"))
 
 
 class Grg11BaselineTest(unittest.TestCase):

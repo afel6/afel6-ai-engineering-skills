@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -429,6 +430,21 @@ class PerRecordFile(Case):
         self.assertEqual(self.read_bytes(out), b'{"id": "a", "correct": true}\n')
         self.assertEqual(sorted(os.listdir(self.dir)), names)
 
+    @unittest.skipUnless(os.name == "posix", "file modes are POSIX permission bits")
+    def test_per_record_file_gets_the_mode_a_plain_write_would_give(self):
+        gold, pred = [gold_row("a", record())], [pred_row("a", record())]
+        out = self.path("run.jsonl")
+        self.addCleanup(os.umask, os.umask(0o027))
+        with self.subTest("a new file: 0o666 less the umask"):
+            code, _, err = self.evaluate(gold, pred, "--per-record", out)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(oct(stat.S_IMODE(os.stat(out).st_mode)), oct(0o640))
+        with self.subTest("an existing file keeps its own mode"):
+            os.chmod(out, 0o664)
+            code, _, err = self.evaluate(gold, pred, "--per-record", out)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(oct(stat.S_IMODE(os.stat(out).st_mode)), oct(0o664))
+
 
 class Normalisation(Case):
     def scores(self, field, gold_value, pred_value, *norm):
@@ -556,7 +572,7 @@ class Evidence(Case):
         self.assertEqual(code, 1)
 
     def test_line_separator_in_a_source_stays_on_its_line_and_counts_as_space(self):
-        code, result, _ = self.evaluate([gold_row("a", record(), "Acme GmbH")],
+        code, result, _ = self.evaluate([gold_row("a", record(), "Acme\u2028GmbH")],
                                         [pred_row("a", record(), {"vendor": "Acme GmbH"})])
         self.assertEqual(code, 0, result["findings"])
         self.assertEqual(result["quotes_grounded"], 1)

@@ -1,5 +1,5 @@
 """Tests for scripts/acl-retrieval-check.py: count limits, wide ACLs, text field names,
-principal and group ids that collide, and the worked example the skill ships.
+principal and group ids that collide, the worked example the skill ships, and the skill's docs.
 
 The expected values come from permission-aware-retrieval/references/input-format.md.
 """
@@ -134,6 +134,36 @@ class WorkedExampleTest(unittest.TestCase):
         doc = read_doc("references", "input-format.md")
         for name in EXAMPLE_FILES:
             self.assertIn("${CLAUDE_SKILL_DIR}/references/" + name, doc)
+
+
+class SkillDocsTest(unittest.TestCase):
+    def read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_every_check_id_is_documented_and_every_documented_id_exists(self):
+        script_ids = set(re.findall(r"PAR-\d\d", self.read(CHECKER)))
+        self.assertEqual(script_ids, {"PAR-%02d" % n for n in range(1, 10)})
+        for doc in (("SKILL.md",), ("references", "input-format.md")):
+            with self.subTest(doc=doc):
+                doc_ids = set(re.findall(r"PAR-\d\d", self.read(SKILL_DIR, *doc)))
+                range_ids = re.findall(r"PAR-(\d\d)\W+PAR-(\d\d)", self.read(SKILL_DIR, *doc))
+                for low, high in range_ids:
+                    doc_ids |= {"PAR-%02d" % n for n in range(int(low), int(high) + 1)}
+                self.assertEqual(doc_ids, script_ids)
+
+    def test_skill_md_and_skill_yaml_agree(self):
+        skill = self.read(SKILL_DIR, "SKILL.md")
+        yaml_text = self.read(SKILL_DIR, "skill.yaml")
+        front = re.search(r'^---\nname: permission-aware-retrieval\ndescription: "([^"]+)"\n---\n', skill)
+        self.assertIsNotNone(front)
+        description = front.group(1)
+        self.assertTrue(description.startswith("Use when"))
+        self.assertLessEqual(len(description), 400)
+        self.assertIn('description: "%s"' % description, yaml_text)
+        self.assertIn('category: "Work and knowledge"', yaml_text)
+        self.assertIn("include_in_prompt: true", yaml_text)
+        self.assertIn('python "${CLAUDE_SKILL_DIR}/scripts/acl-retrieval-check.py"', skill)
 
 
 if __name__ == "__main__":

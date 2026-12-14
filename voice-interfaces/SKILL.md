@@ -81,7 +81,7 @@ Details: `references/eval-set-and-checker.md`.
 
 - An explicit language choice beats detection; detect with a measured confidence and fall back to the session language or ask. Code-switching is normal speech: tag the utterance with its main language and give it a slice.
 - `en` and `ar` have their own profiles; every other language uses the generic profile.
-- Arabic: dialect slices (MSA, Gulf, Najdi, Hijazi, Egyptian, Levantine, Maghrebi, Iraqi), the Arabic profile, CER beside WER, diacritised TTS, and right-to-left display rules only where Arabic text is shown.
+- Arabic: dialect slices (MSA, Gulf, Najdi, Hijazi, Egyptian, Levantine, Maghrebi, Iraqi), the Arabic profile, CER beside WER, diacritised TTS, and right-to-left rules for displayed text only where Arabic text is shown.
 
 Details: `references/locales.md`, `references/arabic.md`, `references/bidi-display.md`.
 

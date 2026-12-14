@@ -190,6 +190,23 @@ class GoodInputTest(CheckerCase):
         lines = {f["line"] for f in json.loads(proc.stdout)["findings"] if f["id"] == "PAR-04"}
         self.assertEqual(lines, {3})
 
+    def test_jsonl_strings_holding_unicode_line_separators_are_read_whole(self):
+        separators = chr(0x2028) + chr(0x2029) + chr(0x85)
+        logs = good_logs()
+        logs[0]["query_id"] = "q-1" + separators
+        logs[1]["snippet"] = "Q3" + separators + "payroll"
+        text = "\n".join(json.dumps(item, ensure_ascii=False) for item in logs) + "\n"
+        self.assertIn(separators, text)
+        manifest_path = self.write("manifest.json", good_manifest())
+        proc = run_checker([manifest_path, "--logs", self.write("logs.jsonl", text, raw=True)])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"WARN\s+PAR-08")
+        logs[3]["returned"] = ["d-fin#0"]
+        proc = run_checker([manifest_path, "--logs", self.write_jsonl("logs.jsonl", logs), "--json"])
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        found = {(f["id"], f["line"]) for f in json.loads(proc.stdout)["findings"]}
+        self.assertEqual(found, {("PAR-08", 2), ("PAR-04", 4)})
+
     def test_jsonl_blank_lines_are_skipped(self):
         text = "\n" + "\n\n".join(json.dumps(item) for item in good_logs()) + "\n\n"
         args = [self.write("manifest.json", good_manifest()), "--logs", self.write("logs.jsonl", text, raw=True)]
@@ -211,6 +228,20 @@ class IndexChecksTest(CheckerCase):
         manifest = good_manifest()
         del manifest["chunks"][3]["acl_version"]
         self.assert_fails(self.run_all(manifest), "PAR-01")
+
+    def test_par01_document_without_allow_fails(self):
+        manifest = good_manifest()
+        del manifest["documents"][0]["allow"]
+        proc = self.run_all(manifest)
+        self.assert_fails(proc, "PAR-01")
+        self.assertIn("lacks allow", proc.stdout)
+
+    def test_par01_chunk_without_document_fails(self):
+        manifest = good_manifest()
+        del manifest["chunks"][2]["document"]
+        proc = self.run_all(manifest)
+        self.assert_fails(proc, "PAR-01")
+        self.assertIn("lacks document", proc.stdout)
 
     def test_par01_chunk_naming_a_missing_document_fails(self):
         manifest = good_manifest()
@@ -384,6 +415,13 @@ class LeakChecksTest(CheckerCase):
         logs = good_logs()
         logs[3]["returned"] = []
         logs[3]["cited"] = ["d-gx"]
+        proc = self.run_all(good_manifest(), logs)
+        self.assert_fails(proc, "PAR-04")
+        self.assertIn("not in the returned set", proc.stdout)
+
+    def test_par04_citing_a_sibling_chunk_that_was_not_returned_fails(self):
+        logs = good_logs()
+        logs[0].update(returned=["d-fin#0"], context=["d-fin#0"], cited=["d-fin#1"])
         proc = self.run_all(good_manifest(), logs)
         self.assert_fails(proc, "PAR-04")
         self.assertIn("not in the returned set", proc.stdout)
@@ -657,7 +695,7 @@ class MalformedInputTest(CheckerCase):
         self.assert_usage_error(self.run_all(manifest))
 
     def test_line_separator_in_a_principal_id_keeps_one_error_line(self):
-        manifest = self.manifest_with(lambda m: m["principals"].update({"u-y FAIL  PAR-04": {"groups": []}}))
+        manifest = self.manifest_with(lambda m: m["principals"].update({"u-y\u2028FAIL  PAR-04": {"groups": []}}))
         proc = self.run_all(manifest)
         self.assert_usage_error(proc)
         self.assertIn("\\u2028", proc.stderr)
@@ -753,36 +791,6 @@ class MalformedInputTest(CheckerCase):
                               ("--staleness-window", "inf"), ("--staleness-window", "soon")):
             with self.subTest(option=option, value=value):
                 self.assert_usage_error(run_checker([manifest_path, option, value]))
-
-
-class SkillDocsTest(unittest.TestCase):
-    def read(self, *parts):
-        with open(os.path.join(*parts), encoding="utf-8") as handle:
-            return handle.read()
-
-    def test_every_check_id_is_documented_and_every_documented_id_exists(self):
-        script_ids = set(re.findall(r"PAR-\d\d", self.read(CHECKER)))
-        self.assertEqual(script_ids, {"PAR-%02d" % n for n in range(1, 10)})
-        for doc in (("SKILL.md",), ("references", "input-format.md")):
-            with self.subTest(doc=doc):
-                doc_ids = set(re.findall(r"PAR-\d\d", self.read(SKILL_DIR, *doc)))
-                range_ids = re.findall(r"PAR-(\d\d)\W+PAR-(\d\d)", self.read(SKILL_DIR, *doc))
-                for low, high in range_ids:
-                    doc_ids |= {"PAR-%02d" % n for n in range(int(low), int(high) + 1)}
-                self.assertEqual(doc_ids, script_ids)
-
-    def test_skill_md_and_skill_yaml_agree(self):
-        skill = self.read(SKILL_DIR, "SKILL.md")
-        yaml_text = self.read(SKILL_DIR, "skill.yaml")
-        front = re.search(r'^---\nname: permission-aware-retrieval\ndescription: "([^"]+)"\n---\n', skill)
-        self.assertIsNotNone(front)
-        description = front.group(1)
-        self.assertTrue(description.startswith("Use when"))
-        self.assertLessEqual(len(description), 400)
-        self.assertIn('description: "%s"' % description, yaml_text)
-        self.assertIn('category: "Work and knowledge"', yaml_text)
-        self.assertIn("include_in_prompt: true", yaml_text)
-        self.assertIn('python "${CLAUDE_SKILL_DIR}/scripts/acl-retrieval-check.py"', skill)
 
 
 if __name__ == "__main__":

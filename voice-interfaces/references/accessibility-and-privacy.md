@@ -10,7 +10,7 @@ This is engineering guidance, not legal advice. Check the law of every place you
 - Offer the same task without speech: a text chat, a keypad path on phone lines, or a web form. People who cannot speak clearly, or who are in a place where they cannot, must still finish.
 - Give users control: repeat the last prompt, slow the speaking rate, and extend timeouts. WCAG 2.2 success criterion 2.2.1 Timing Adjustable (Level A) asks that a time limit can be turned off, adjusted or extended; apply the same rule to no-input timeouts in a voice flow.
 - Include atypical speech in the eval set where your users have it (stammering, dysarthria, older voices), with consent, and give it its own slice.
-- Keep transcripts aligned to the audio language and direction; Arabic display rules are in `references/bidi-display.md`.
+- Keep transcripts aligned to the audio language and direction; the rules for displaying Arabic text are in `references/bidi-display.md`.
 
 ## What the law calls voice data
 

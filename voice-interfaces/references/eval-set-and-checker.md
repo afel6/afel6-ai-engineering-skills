@@ -102,7 +102,7 @@ Percentiles are nearest-rank: the value at rank ceil(p / 100 × n) of the sorted
 - `VOI-08` warns when a line's direction (from `display_dir`, or from its first strong character under `auto`) is not the direction of most of its strong characters outside isolates.
 - `VOI-09` fails a budgeted percentile above its budget (equal passes), a stage where a turn reaches the later mark first, and a budgeted stage that no turn has both marks for. It warns about turns that lack a mark a stage needs: they are left out of that stage, and slow turns are often the abandoned ones.
 
-`VOI-06` to `VOI-08` read a display string only when its pair is Arabic, its `display_dir` is `rtl`, it holds a right-to-left letter, or it holds an RLO override (U+202E), which draws even Latin letters and digits right to left; other English-only lines are not read. A paragraph that fails `VOI-06` is not read for `VOI-07` and `VOI-08`.
+`VOI-06` to `VOI-08` read a display string only when its pair is Arabic, its `display_dir` is `rtl`, it holds a right-to-left letter, or it holds an RLO override (U+202E), which draws even Latin letters and digits right to left; other English-only lines are not read. A paragraph that fails `VOI-06` is not read for `VOI-08` or the other `VOI-07` rules; digits inside an RLO override are still reported, because the override runs to the paragraph end.
 
 ## Running it
 

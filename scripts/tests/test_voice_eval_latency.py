@@ -56,6 +56,17 @@ class StageTest(LatencyCase):
         self.assertEqual(p, {"p50": 10, "p90": 18, "p95": 19, "p99": 20})
         self.assertEqual(out["latency"]["stages"]["total"]["turns"], 20)
 
+    def test_rank_of_a_percentile_that_is_not_a_whole_fraction_of_n(self):
+        # ceil(7 / 100 * 100) is rank 7; the same sum in floats gives 7.000000000000001 and rank 8
+        proc, out = self.run_turns([turn(0, d, d, d) for d in range(1, 101)], cfg({"total": {"p7": 7}}))
+        self.assertEqual(proc.returncode, 0, out["findings"])
+        self.assertEqual(out["latency"]["stages"]["total"]["percentiles"]["p7"], 7)
+
+    def test_rank_of_a_fractional_percentile(self):
+        # ceil(99.9 / 100 * 1000) is rank 999; in floats it is 999.0000000000001 and rank 1000
+        _, out = self.run_turns([turn(0, d, d, d) for d in range(1, 1001)], cfg({"total": {"p99.9": 1000}}))
+        self.assertEqual(out["latency"]["stages"]["total"]["percentiles"]["p99.9"], 999)
+
     def test_budget_boundary(self):
         turns = [turn(0, d, d, d) for d in range(1, 21)]
         proc, _ = self.run_turns(turns, cfg({"endpoint": {"p95": 19}, "total": {"p50": 10}}))

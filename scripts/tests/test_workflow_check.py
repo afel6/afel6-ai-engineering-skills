@@ -21,6 +21,7 @@ CHECKER = os.path.join(REPO_ROOT, "scripts", "workflow-check.py")
 RUN_TIMEOUT_SECONDS = 120
 SIZE_CAP_BYTES = 10 * 1024 * 1024  # workflow-spec.md: a file over 10 MB exits 2
 CHAIN_LOOP_STEPS = 30000  # a pass per loop edge over the whole chain would take far longer than the run timeout
+LONG_PLACEHOLDER_CHARS = 1_000_000  # a scan that restarts at every letter of the name would take far longer
 
 
 def loop_chain_spec(count):
@@ -167,7 +168,7 @@ class Wfo01StructureTest(CheckerUnitBase):
                 self.assertFails(spec, "WFO-01")
 
     def test_side_effect_misspelled_with_retries_and_no_key_fails(self):
-        for bad in ("sideEffect", "side_effects", "has_side_effect", "isSideEffect"):
+        for bad in ("sideEffect", "side_effects", "has_side_effect", "isSideEffect", "Side-Effect", "side\teffect"):
             with self.subTest(key=bad):
                 spec = good_spec()
                 send = step(spec, "send_reply")
@@ -177,7 +178,8 @@ class Wfo01StructureTest(CheckerUnitBase):
 
     def test_free_note_fields_on_a_step_pass(self):
         spec = good_spec()
-        step(spec, "refund").update(description="refund the order", owner="billing")
+        step(spec, "refund").update({"description": "refund the order", "owner": "billing", "side.effect": "ledger",
+                                     "side/effect": "ledger", "Kind:": "payment", "\u0130d": "R-1"})
         self.assertEqual(self.findings(spec), [])
 
     def test_missing_or_unknown_start_fails(self):
@@ -225,6 +227,16 @@ class Wfo02GraphShapeTest(CheckerUnitBase):
     def test_terminal_step_with_an_outgoing_edge_fails(self):
         spec = good_spec()
         spec["edges"].append({"from": "send_reply", "to": "escalate"})
+        self.assertFails(spec, "WFO-02")
+
+    def test_terminal_step_with_a_failure_route_passes(self):
+        spec = good_spec()
+        step(spec, "send_reply").update(kind="llm", output_schema="reply.v1", on_invalid="escalate")
+        self.assertPasses(spec, "WFO-02")
+
+    def test_cycle_through_an_on_invalid_route_fails(self):
+        spec = good_spec()
+        step(spec, "judge")["on_invalid"] = "draft"
         self.assertFails(spec, "WFO-02")
 
     def test_loop_edge_that_closes_no_cycle_is_a_warning_only(self):
@@ -317,7 +329,7 @@ class Wfo05SideEffectTest(CheckerUnitBase):
                     "{secrets.token_hex(8)}",
                     "{datetime.now().isoformat()}", "{ulid()}", "{uuidv4()}", "{nanoid()}", "{time.time_ns()}",
                     "{time.monotonic()}", "{new Date().toISOString()}", "{crypto.randomBytes(8).toString('hex')}",
-                    "{uuid.v4()}"):
+                    "{uuid.v4()}", "{get_random_id()}", "{ workflow.now()}", "{\tworkflow.uuid4()}"):
             with self.subTest(key=key):
                 spec = good_spec()
                 step(spec, "refund")["idempotency_key"] = key
@@ -402,11 +414,18 @@ class Wfo06RetryPolicyTest(CheckerUnitBase):
             with self.subTest(retry=step(spec, "refund")["retry"]):
                 self.assertFails(spec, "WFO-06")
 
-    def test_no_jitter_is_a_warning_that_strict_mode_fails(self):
+    def test_max_s_equal_to_initial_s_passes(self):
         spec = good_spec()
-        step(spec, "refund")["retry"]["jitter"] = "none"
-        self.assertNotIn("WFO-06", self.failing(spec))
-        self.assertIn("WFO-06", self.warning(spec))
+        step(spec, "refund")["retry"].update(initial_s=2, max_s=2)
+        self.assertPasses(spec, "WFO-06")
+
+    def test_no_jitter_is_a_warning_that_strict_mode_fails(self):
+        for mutate in (lambda r: r.update(jitter="none"), lambda r: r.pop("jitter")):
+            spec = good_spec()
+            mutate(step(spec, "refund")["retry"])
+            with self.subTest(retry=step(spec, "refund")["retry"]):
+                self.assertNotIn("WFO-06", self.failing(spec))
+                self.assertIn("WFO-06", self.warning(spec))
 
     def test_llm_or_fan_out_step_with_no_stated_retry_is_a_warning(self):
         for sid in ("judge", "research"):
@@ -610,6 +629,12 @@ class CliTest(unittest.TestCase):
         proc = run_cli([self.write("chain.json", json.dumps(loop_chain_spec(CHAIN_LOOP_STEPS)))])
         self.assertEqual(proc.returncode, 0, proc.stdout[-500:] + proc.stderr)
         self.assertIn("%d steps" % (CHAIN_LOOP_STEPS + 2), proc.stdout)
+
+    def test_long_key_placeholder_is_checked_without_a_hang(self):
+        spec = good_spec()
+        step(spec, "refund")["idempotency_key"] = "{" + "a" * LONG_PLACEHOLDER_CHARS + "}"
+        proc = run_cli([self.write("long_key.json", json.dumps(spec))])
+        self.assertEqual(proc.returncode, 0, proc.stdout[-500:] + proc.stderr)
 
     def test_file_over_the_size_cap_exits_2_and_one_at_the_cap_is_read(self):
         text = json.dumps(good_spec())

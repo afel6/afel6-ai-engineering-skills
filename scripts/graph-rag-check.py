@@ -3,28 +3,9 @@
 
 Checks a GraphRAG graph export (JSON or JSON Lines) and, with --eval, an
 eval file. The format, field by field, is in the skill's
-references/export-format.md. Checks:
+references/export-format.md.
 
-    GRG-01  structure: objects, required fields of the right types, unique
-            ids, a known JSON Lines kind (unknown top-level key: warning)
-    GRG-02  every entity and relation cites a chunk that exists, not deleted
-    GRG-03  every relation's source and target is an existing entity
-    GRG-04  warning: two entities share a type and a normalised name and
-            neither lists the other in distinct_from
-    GRG-05  members are entities, no community is empty or lists a member
-            twice, at most one community per entity per level (an entity in no
-            level-0 community: warning)
-    GRG-06  level 0 has no parent; any other level has a parent one level up
-            whose members include its own
-    GRG-07  a summary's community exists, it names only members and cites
-            live chunks of the community's evidence (no summary: warning)
-    GRG-08  no summary older than its community or a member entity, no
-            version above graph_version (no built_at: warning)
-    GRG-09  eval: unique ids, question text, scope local or global, both
-            scopes present
-    GRG-10  eval: every answer has text and cites a live chunk or an
-            existing summary
-    GRG-11  eval: every system answers every question (one system: warning)
+Checks GRG-01..GRG-11, each described in the skill's references/export-format.md.
 
 Not checked, needs a person: whether an extraction is true to its chunk, a
 citation supports its sentence, a merge was right, or the questions are a
@@ -800,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     try:
         export = load_export(Path(args.export))
-        evaluation = load_eval(Path(args.eval)) if args.eval else None
+        evaluation = load_eval(Path(args.eval)) if args.eval is not None else None
     except InputError as exc:
         sys.stderr.write(f"error: {shown(shortened(str(exc)))}\n")
         return EXIT_ERROR

@@ -126,6 +126,11 @@ class EnglishNormaliseTest(unittest.TestCase):
                 self.assertEqual(self.norm(text, "casefold", "numbers_to_digits", "strip_punctuation"), want)
         self.assertEqual(self.norm("Twenty Five", "numbers_to_digits"), "25")
 
+    def test_number_words_are_matched_in_ascii_letters_only(self):
+        # Unicode case matching would read dotless ı, long ſ and dotted İ as i, s and i
+        self.assertEqual(self.norm("sıx ſix", "numbers_to_digits"), "sıx ſix")
+        self.assertEqual(self.norm("six sıx fİve ſeven", "numbers_to_digits"), "6 sıx fİve ſeven")
+
     def test_digits_are_split_so_every_number_format_compares_digit_by_digit(self):
         self.assertEqual(self.norm("555-1212", "split_digits", "strip_punctuation"), "5 5 5 1 2 1 2")
         self.assertEqual(self.std("five five five one two one two"), "5 5 5 1 2 1 2")
@@ -147,6 +152,11 @@ class EnglishMetricTest(Case):
         self.assertAlmostEqual(o["wer"], 1 / 3)
         self.assertEqual((o["ref_chars"], o["char_edits"]), (13, 4))
         self.assertAlmostEqual(o["cer"], 4 / 13)
+
+    def test_a_look_alike_letter_in_a_number_word_is_one_word_edit(self):
+        proc, out = self.run_json([{"ref": "six apples", "hyp": "sıx apples"}], EN)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(out["overall"]["word_edits"], 1)
 
     def test_rates_are_pooled_over_the_set_not_averaged_per_pair(self):
         rows = [{"ref": "turn left now", "hyp": "turn right now"}, {"ref": "go home", "hyp": "go home"}]

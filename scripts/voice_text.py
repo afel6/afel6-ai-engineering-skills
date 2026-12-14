@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 STEPS = ("nfkc", "strip_format_controls", "strip_diacritics", "strip_tatweel", "unify_alef",
          "alef_maqsura_to_ya", "ta_marbuta_to_ha", "hamza_carriers", "digits_to_western", "casefold",
@@ -62,7 +62,9 @@ SMALL = {w: n for n, w in enumerate(("zero one two three four five six seven eig
 TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 SCALES = {"thousand": 10 ** 3, "million": 10 ** 6, "billion": 10 ** 9}
 _WORD = "|".join(sorted([*SMALL, *TENS, "hundred", *SCALES], key=len, reverse=True))
-NUMBER_RUN = re.compile(rf"\b(?:{_WORD})\b(?:(?:[\s-]+and)?[\s-]+(?:{_WORD})\b)*", re.IGNORECASE)
+# (?ai:...) matches a number word in ASCII letters of either case only: Unicode case matching would also read
+# dotless ı, long ſ and dotted İ as i and s, and the word would then not be in the tables above.
+NUMBER_RUN = re.compile(rf"\b(?ai:{_WORD})\b(?:(?:[\s-]+(?ai:and))?[\s-]+(?ai:{_WORD})\b)*")
 DIGIT_COMMA = re.compile(r"(?<=\d),(?=\d)")
 DIGIT_PAIR = re.compile(r"(?<=\d)(?=\d)")
 
@@ -192,12 +194,19 @@ EMBED_OPEN = frozenset(("LRE", "RLE", "LRO", "RLO"))
 BRACKET_STACK = 63  # UAX #9 BD16: the bracket stack holds 63 entries
 EVIDENCE_CHARS = 40  # longest excerpt of a display line in a finding, before controls are drawn as <U+XXXX>
 LISTED_PROBLEMS = 3  # control problems a VOI-06 failure names; it counts the rest
+RLO = "\u202e"  # RIGHT-TO-LEFT OVERRIDE
 Found = tuple[str, str, str, str]
 
 
 def has_rtl(text: str) -> bool:
     """True when the text holds a right-to-left letter (bidi class R or AL)."""
     return any(unicodedata.bidirectional(c) in ("R", "AL") for c in text)
+
+
+def reads_display(display: str | None, lang: str, direction: str) -> bool:
+    """Whether the display checks read a line: one of an Arabic pair, shown right-to-left, holding
+    right-to-left text, or holding an RLO override, which draws even Latin letters and digits right to left."""
+    return display is not None and (lang == "ar" or direction == "rtl" or has_rtl(display) or RLO in display)
 
 
 def visible(text: str) -> str:
@@ -303,11 +312,25 @@ def _outside(para: str) -> list[tuple[int, str]]:
     return seq
 
 
-def _base(seq: list[tuple[int, str]], direction: str) -> str:
+def _strong(para: str) -> Iterator[str]:
+    """Bidi class of each L, R or AL character, skipping text from an isolate initiator to its PDI (UAX #9 P2);
+    embedding and override initiators are ignored and the text inside them is read at its own class."""
+    isolates = 0
+    for ch in para:
+        cls = unicodedata.bidirectional(ch)
+        if cls in ISOLATE_OPEN:
+            isolates += 1
+        elif cls == "PDI":
+            isolates = max(0, isolates - 1)
+        elif not isolates and cls in ("L", "R", "AL"):
+            yield cls
+
+
+def _base(para: str, direction: str) -> str:
+    """The paragraph direction. Under auto it is that of the first strong character (UAX #9 P2-P3)."""
     if direction in ("rtl", "ltr"):
         return "R" if direction == "rtl" else "L"
-    first = next((cls for _, cls in seq if cls in ("L", "R", "AL")), "L")
-    return "L" if first == "L" else "R"
+    return next(("L" if cls == "L" else "R" for cls in _strong(para)), "L")
 
 
 def _closer(ch: str) -> str | None:
@@ -411,9 +434,10 @@ def _reversed_groups(para: str, seq: list[tuple[int, str]], base: str) -> list[F
     return found
 
 
-def _direction_finding(seq: list[tuple[int, str]], base: str, direction: str) -> list[Found]:
-    ltr = sum(1 for _, c in seq if c == "L")
-    rtl = sum(1 for _, c in seq if c in ("R", "AL"))
+def _direction_finding(para: str, base: str, direction: str) -> list[Found]:
+    classes = list(_strong(para))
+    ltr = classes.count("L")
+    rtl = len(classes) - ltr
     against = rtl if base == "L" else ltr
     if against <= (ltr if base == "L" else rtl):
         return []
@@ -433,9 +457,9 @@ def check_display(text: str, direction: str = "auto") -> list[Found]:
         if any(cid == "VOI-06" and sev == "FAIL" for cid, sev, _, _ in controls):
             continue
         seq = _outside(para)
-        base = _base(seq, direction)
+        base = _base(para, direction)
         if base == "L":
             found += _spillover(para, seq)
         found += _reversed_groups(para, seq, base)
-        found += _direction_finding(seq, base, direction)
+        found += _direction_finding(para, base, direction)
     return found

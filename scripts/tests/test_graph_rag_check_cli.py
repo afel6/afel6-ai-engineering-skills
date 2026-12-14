@@ -15,12 +15,13 @@ from test_graph_rag_check import CHECKER, REPO_ROOT, good_eval, good_export, ids
 
 SKILL_DIR = os.path.join(REPO_ROOT, "graphrag-knowledge-graph")
 RUN_TIMEOUT_SECONDS = 120
+MAX_FILE_LINES = 800
 
 
-def run_process(args, env_extra=None):
+def run_process(args, env_extra=None, cwd=None):
     env = dict(os.environ, **(env_extra or {}))
     return subprocess.run([sys.executable, "-B", CHECKER, *args], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS, env=env)
+                          encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS, env=env, cwd=cwd)
 
 
 def read(path):
@@ -31,8 +32,8 @@ def read(path):
 class ExitTwoTest(unittest.TestCase):
     """Input the checker cannot use exits 2 with one line on stderr and no report."""
 
-    def assert_exit_two(self, payload, name="export.json"):
-        code, report, out, err = run(payload, export_name=name)
+    def assert_exit_two(self, payload, name="export.json", eval_rows=None):
+        code, report, out, err = run(payload, eval_rows, export_name=name)
         self.assertEqual(code, 2, out + err)
         self.assertIsNone(report)
         self.assertEqual(len([ln for ln in err.splitlines() if ln.strip()]), 1, err)
@@ -86,11 +87,28 @@ class ExitTwoTest(unittest.TestCase):
         self.assertIsNone(report)
         self.assertNotIn("Traceback", err)
 
+    def test_empty_eval_file(self):
+        self.assert_exit_two(good_export(), eval_rows=b"")
+
+    def test_eval_root_with_no_questions_list(self):
+        self.assert_exit_two(good_export(), eval_rows={"q": []})
+
     def test_missing_path_and_folder_and_no_argument(self):
         with tempfile.TemporaryDirectory() as folder:
             for args in ([os.path.join(folder, "missing.json")], [folder], []):
                 proc = run_process(args)
                 self.assertEqual(proc.returncode, 2, args)
+                self.assertNotIn("Traceback", proc.stderr)
+
+    def test_empty_path_is_a_missing_file_not_an_absent_option(self):
+        # a CI step written --eval "$EVAL" with the variable unset must not pass
+        with tempfile.TemporaryDirectory() as folder:
+            export_path = write_file(folder, "export.json", good_export())
+            for args in ([export_path, "--eval", ""], [export_path, "--eval=", "--strict", "--json"], [""]):
+                proc = run_process(args)
+                self.assertEqual(proc.returncode, 2, args)
+                self.assertEqual(proc.stdout, "", args)
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
                 self.assertNotIn("Traceback", proc.stderr)
 
 
@@ -159,7 +177,7 @@ class HostileValueTest(unittest.TestCase):
             self.assertIn(word, proc.stdout)
 
     def test_hidden_characters_in_a_path_are_escaped_in_text_output(self):
-        hidden = "‮\U000e0041"
+        hidden = "\u202e\U000e0041"
         with tempfile.TemporaryDirectory() as folder:
             sub = os.path.join(folder, "dir" + hidden)
             os.mkdir(sub)
@@ -219,7 +237,7 @@ class CommandLineTest(unittest.TestCase):
             self.assertIn(option, proc.stdout)
 
     def test_bad_option_is_escaped_and_shortened_in_its_error_line(self):
-        hidden = "‮\U000e0041"
+        hidden = "\u202e\U000e0041"
         proc = run_process(["--x" + hidden + "y" * 5_000])
         self.assertEqual(proc.returncode, 2, proc.stdout)
         self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
@@ -242,6 +260,18 @@ class CommandLineTest(unittest.TestCase):
             proc = run_process([write_file(folder, "export.json", export)])
         self.assertEqual(proc.returncode, 1)
         self.assertRegex(proc.stdout, r"FAIL\s+GRG-03\s+\S*export\.json")
+
+    def test_text_output_example_in_the_export_format_is_a_line_the_checker_prints(self):
+        doc = read(os.path.join(SKILL_DIR, "references", "export-format.md"))
+        example = re.search(r"`(FAIL  GRG-03  graph\.json  [^`]*)`", doc)
+        self.assertIsNotNone(example, "export-format.md shows no GRG-03 text-output example")
+        export = good_export()
+        export["relations"][0]["target"] = "e9"
+        with tempfile.TemporaryDirectory() as folder:
+            write_file(folder, "graph.json", export)
+            proc = run_process(["graph.json"], cwd=folder)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(example.group(1), proc.stdout.splitlines())
 
     def test_json_findings_use_the_shared_finding_format(self):
         export = good_export()
@@ -302,6 +332,11 @@ class SkillFolderTest(unittest.TestCase):
         self.assertTrue(doc_ids, "the skill names no GRG check")
         self.assertLessEqual(doc_ids, script_ids)
         self.assertEqual(script_ids, set(re.findall(r"GRG-\d\d", read(os.path.join(references, "export-format.md")))))
+
+    def test_checker_and_its_case_file_stay_within_the_file_size_limit(self):
+        for path in (CHECKER, os.path.join(REPO_ROOT, "scripts", "graph_rag_selftest.py")):
+            with open(path, encoding="utf-8") as f:
+                self.assertLessEqual(len(f.read().splitlines()), MAX_FILE_LINES, path)
 
     def test_skill_runs_the_checker_from_the_skill_folder(self):
         _, text = self.frontmatter()

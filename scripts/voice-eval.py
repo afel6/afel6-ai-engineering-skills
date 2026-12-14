@@ -46,8 +46,8 @@ from typing import Any, Callable, NamedTuple
 sys.dont_write_bytecode = True  # an installed skill folder stays as it was installed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from voice_text import (PROFILE_STEPS, STEP_FUNCS, check_display, has_rtl, normalise, profile_of,
-                            score_pair, standard, visible)
+    from voice_text import (PROFILE_STEPS, STEP_FUNCS, check_display, normalise, profile_of,
+                            reads_display, score_pair, standard, visible)
 except ModuleNotFoundError as _missing:
     if _missing.name != "voice_text":
         raise
@@ -76,7 +76,6 @@ CONFIG_KEYS = frozenset(("default_lang", "normalisation", "required_slices", "mi
 LIMIT_KEYS = ("max_wer", "max_cer")
 CLAIM_KEYS = frozenset(("slice", "metric", "value", "normalisation"))
 DISPLAY_DIRS = ("rtl", "ltr", "auto")
-RLO = "\u202e"  # RIGHT-TO-LEFT OVERRIDE
 
 
 class InputError(Exception):
@@ -524,16 +523,9 @@ def check_limits(cfg: Config, summary: dict[str, Any], label: str) -> list[dict[
     return out
 
 
-def reads_display(p: Pair) -> bool:
-    """The display checks read right-to-left text, and a line with an RLO override, which draws even Latin
-    letters and digits right to left."""
-    return p.display is not None and (p.lang == "ar" or p.display_dir == "rtl" or has_rtl(p.display)
-                                      or RLO in p.display)
-
-
 def check_displays(pairs: list[Pair], label: str) -> list[dict[str, Any]]:
     return [finding(cid, sev, label, p.line, msg, evidence)
-            for p in pairs if reads_display(p)
+            for p in pairs if reads_display(p.display, p.lang, p.display_dir)
             for cid, sev, msg, evidence in check_display(p.display, p.display_dir)]
 
 
@@ -618,7 +610,8 @@ def evaluate_pairs(pairs: list[Pair], cfg: Config, max_chars: int, pairs_label: 
     gaps = ((not cfg.reported, "VOI-02, VOI-03: no reported figures in the config"),
             (not cfg.required, "VOI-04: no required_slices"),
             (not cfg.limits and not cfg.slice_limits, "VOI-05: no limits"),
-            (not any(reads_display(p) for p in pairs), "VOI-06, VOI-07, VOI-08: no right-to-left display strings"))
+            (not any(reads_display(p.display, p.lang, p.display_dir) for p in pairs),
+             "VOI-06, VOI-07, VOI-08: no right-to-left display strings"))
     return {"overall": summary["overall"], "slices": slices, "findings": findings,
             "not_run": [text for missing, text in gaps if missing]}
 

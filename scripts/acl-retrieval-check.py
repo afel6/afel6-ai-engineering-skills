@@ -274,7 +274,7 @@ def parse_log_text(text: str, label: str) -> list[tuple[int, Any]]:
             raise InputError(f"{label}: expected a JSON array")
         return [(0, row) for row in rows]
     return [(n, parse_json(line, f"{label} line {n}"))
-            for n, line in enumerate(text.splitlines(), start=1) if line.strip()]
+            for n, line in enumerate(text.split("\n"), start=1) if line.strip()]
 
 
 def load_tests(data: Any) -> list[dict[str, Any]]:

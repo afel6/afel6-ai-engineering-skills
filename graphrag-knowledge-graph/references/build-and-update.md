@@ -11,11 +11,11 @@ You extract a knowledge graph from one text chunk.
 Entity types: <type: one-line definition>, ...
 Relation types: <type: one-line definition, direction>, ...
 Return JSON only:
-{"entities": [{"name": "", "type": "", "description": ""}],
- "relations": [{"source": "", "target": "", "type": "", "description": "", "strength": 1}]}
-Rules: names as written in the chunk; only the types listed; a relation's source and
-target are names from your entities list; state only what the chunk says; return
-empty lists when nothing matches.
+{ "entities": [{"name": "", "type": "", "description": ""}],
+  "relations": [{"source": "", "target": "", "type": "", "description": "", "strength": 1}]}
+Rules: names as written in the chunk; only the types listed; the source and target
+of a relation are names from your entities list; state only what the chunk says;
+return empty lists when nothing matches.
 Chunk <chunk_id>:
 <chunk text>
 ```
