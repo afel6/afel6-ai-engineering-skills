@@ -142,7 +142,8 @@ identities as well as hooks and rules, and the loop is a cross-cutting
 concern that runs through all of them.
 """
 
-PROMPT_NAMES = ("system_prompt.md", "system-prompt.md", "prompt.md", "prompts.md")
+PROMPT_NAMES = tuple(base + ext for base in ("system_prompt", "system-prompt", "prompt", "prompts")
+                     for ext in (".md", ".txt"))
 SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json", "settings.json")
 RECENT_EDIT_SECONDS = 24 * 60 * 60
 GIT_TIMEOUT_SECONDS = 10
@@ -1157,7 +1158,7 @@ def audit(root):
     prompt_files = []
     for dirpath, dirnames, filenames in os.walk(root):
         prompt_files += [os.path.relpath(os.path.join(dirpath, f), root) for f in filenames
-                         if f.lower() in PROMPT_NAMES or (os.path.basename(dirpath) == "prompts" and f.endswith(".md"))]
+                         if f.lower() in PROMPT_NAMES or (os.path.basename(dirpath) == "prompts" and f.lower().endswith((".md", ".txt")))]
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "venv", "__pycache__")]
     if not prompt_files:
         return findings  # nothing to version-check

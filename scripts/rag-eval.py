@@ -118,7 +118,8 @@ except ModuleNotFoundError as exc:
 # U+066B is the Arabic decimal separator, U+066C the Arabic thousands
 # separator and U+066A the Arabic percent sign: "٥٫٢" is 5.2 and
 # "١٬٥٢٠" is 1520, the same numbers as their ASCII spellings.
-NUMBER_RE = re.compile(r"\d[\d,\u066C]*(?:[.\u066B]\d+)?[%\u066A]?")
+# A leading-dot decimal (".5", "-.5") is a number too, but not when a letter, digit or dot comes before the dot.
+NUMBER_RE = re.compile(r"\d[\d,\u066C]*(?:[.\u066B]\d+)?[%\u066A]?|(?<![\w.,\u066B])[.\u066B]\d+[%\u066A]?")
 _ARABIC_NUMBER_MARKS = str.maketrans({"\u066B": ".", "\u066C": ",", "\u066A": "%"})
 
 # Content words for the RAG-08 lexical proxy: a claim's words minus
@@ -403,6 +404,8 @@ def normalize_number(token):
         str(unicodedata.digit(ch)) if ch.isdigit() and not ch.isascii() else ch
         for ch in token.translate(_ARABIC_NUMBER_MARKS))
     ascii_digits = ascii_digits.rstrip("%").rstrip(",")
+    if ascii_digits.startswith("."):
+        ascii_digits = "0" + ascii_digits
     number = _GROUPING_COMMA_RE.sub("", ascii_digits)
     decimal_comma = _DECIMAL_COMMA_RE.match(number)
     if decimal_comma:

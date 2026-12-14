@@ -108,6 +108,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_pre_tool_guard_fields.py` — 49 tests for how `pre-tool-guard.py` judges a tool it does not know by name: its command, URL and path fields, and the query-injection check on MCP tools.
 - `test_pre_tool_guard_widen.py` — 20 tests for the deletes, wrappers, downloaders, `.env` printers, guard-file writes and spellings `pre-tool-guard.py` blocks, each paired with an ordinary command that passes.
 - `test_pre_tool_guard_allow.py` — 4 tests that ordinary agent calls (git, npm, test runs, file edits, fetches to an allowlisted host) pass `pre-tool-guard.py`.
+- `test_duet_fixes.py` — 23 tests for the faults an external grader named at 0.28.0: `VIB-04` token functions, waiver path forms in `audit-vibecode.py` and `deploy-check.py`, `HAR-12` text prompts, camelCase opt-in flags in `airgap-check.py`, a leading-dot decimal in `memory-eval.py` and `rag-eval.py`, and a repeated key in `acl-retrieval-check.py` input.
 - `test_documented_counts.py` — 11 tests pinning the counts in this file to the collected suite, and the skill count, skill lists and version across README.md, this file, prompts/build-a-system.md, CHANGELOG.md and VERSION.
 - `test_launch_fastapi_example.py` — 20 tests for the `app_after.py` FastAPI example in `examples/launch-security-checklist-fastapi/` (run under stubbed `fastapi`/`pydantic` modules).
 - `test_install.py` — 50 tests for `install.py` (the skill installer) and its `install.sh` wrapper.
@@ -203,7 +204,7 @@ same command on Linux and on Windows on every push and pull request.
 - `test_skillspector_wording_airgap.py` — 5 tests that `airgap-check.py` reads the same dotenv file names as before its reworded `is_env_file` (the old body is kept in the test and compared over every short name and 100,000 random ones) and that the reference's config-file example is still reported as AIR-01.
 - `test_skillspector_wording_vibecode.py` — 5 tests that `audit-vibecode.py` reads the same dotenv file names as before its reworded `is_env_file`, compared the same way, that VIB-09 and `is_code_file` give the old answers, and that the reworded docstring still states the dotenv rule and the PyJWT verify keyword.
 
-3364 tests in total. A suite proves what its standard catches and what it
+3387 tests in total. A suite proves what its standard catches and what it
 deliberately does not catch — a standard that cannot show its own false
 positives and false negatives cannot be trusted as a CI gate.
 

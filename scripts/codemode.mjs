@@ -689,8 +689,9 @@ export function createPrivacyTokeniser(extraPrivateFields = []) {
     out = out.replace(COOKIE_RE, (m, lead, value) => lead + tokenFor("SECRET", value));
     out = out.replace(URL_PASSWORD_RE, (m, lead, value) => lead + tokenFor("SECRET", value));
     out = out.replace(BASIC_AUTH_RE, (m, lead, value) => {
-      const text = Buffer.from(value, "base64").toString("latin1");
-      return /^[\x20-\x7e]+:[\x20-\x7e]+$/.test(text) ? lead + tokenFor("SECRET", value) : m;
+      // RFC 7617 credentials are UTF-8, so a password with an accent or a non-Latin letter is still a password.
+      const text = Buffer.from(value, "base64").toString("utf8");
+      return /^[^\x00-\x1f\x7f�:]+:[^\x00-\x1f\x7f�]+$/.test(text) ? lead + tokenFor("SECRET", value) : m;
     });
     out = out.replace(KV_SECRET_RE, (m, lead, quote, quoted, bare) => {
       const value = quoted !== undefined ? quoted : bare;
@@ -1859,8 +1860,9 @@ function applyDeclarativeSelection(rows, { where, index, fullMode, limit }) {
     out = out.filter((r) => r && typeof r === "object" && String(r[field]) === expected);
   }
   if (index !== null && index !== undefined) {
-    const idx = Number(index);
-    if (!Number.isInteger(idx) || idx < 0) {
+    // Digits only: Number() would also take "", " ", "0x1" and "1e2".
+    const idx = /^\d+$/.test(String(index)) ? Number(index) : NaN;
+    if (!Number.isInteger(idx)) {
       throw new BridgeError("USAGE", `--index must be a non-negative integer (got ${index})`);
     }
     out = idx < out.length ? [out[idx]] : [];

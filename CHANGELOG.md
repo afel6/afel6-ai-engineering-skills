@@ -5,6 +5,24 @@ standard share that version and must change together — a skill edit that
 changes what is checked must land in the same release as the script edit
 that checks it, and the CHANGELOG entry names both.
 
+## 0.28.1 — 2026-12-14
+
+Fixes for the faults an external grader (Duet) named at 0.28.0. No skill was renamed, removed or hidden. The suite goes from 3364 to 3387 (23 tests in `test_duet_fixes.py`); one Node test is added to `codemode.test.mjs`.
+
+- **A Basic header with a non-ASCII password was returned in the clear (`mcp-code-mode`, `scripts/codemode.mjs`).** The tokeniser decoded the credentials as Latin-1 and wanted printable ASCII, so `Authorization: Basic <base64 of user:pässword>` came back whole. They are read as UTF-8 now (RFC 7617). Covered by test 109b in `codemode.test.mjs`.
+- **`--index` is stricter and its relation to the row `index` is stated (`mcp-code-mode`).** `--index` took `""`, `" "`, `0x1` and `1e2` through `Number()`; it now takes digits only. The skill now says the `index` a text row carries counts from 1 while `--index` counts from 0.
+- **VIB-04 reads more token functions (`vibecode-security`, `scripts/audit-vibecode.py`).** `random.choices`, `random.getrandbits` and `random.randbytes` on a token line are flagged, as `random.choice` was.
+- **Waiver paths are read as paths (`vibecode-security`, `safe-deployment`).** `audit-vibecode.py` removes a leading `./`, a doubled `/` and surrounding spaces from a waiver's `file`. `deploy-check.py` matched a waiver `file` as a substring of the finding's path, so `release.json` also covered `my-release.json`; it now matches the whole path or its tail from a folder boundary, with the same path clean-up.
+- **HAR-12 finds `.txt` prompts (`agent-harness-audit`).** `system_prompt.txt`, `prompt.txt` and any `.txt` file in a `prompts/` folder are checked for version control like the `.md` ones.
+- **Camel-case opt-in flags (`air-gapped-deployment`).** `useHosted`, `allowHosted` and the hyphenated forms count as the explicit opt-in AIR-05 asks for, like `USE_HOSTED`.
+- **A leading-dot decimal is a number (`memory-vs-rag-research`, `rag-quality`).** `.5 mg` was read as `5 mg` by `memory-eval.py` and `.5` as `5` by `rag-eval.py` (RAG-08), so a wrong dose or figure earned credit. `.5` is now 0.5, `-.5` keeps its sign, and a dot glued to a word or digit before it is not a decimal point. The skill stays visible.
+- **A repeated JSON key is refused (`permission-aware-retrieval`, `scripts/acl-retrieval-check.py`).** A second `acl` or `tenant` key in one object replaced the first in silence; the run now exits 2 naming the repeated key.
+- **`token-economics-and-caching` states what `input_tokens` means in a cost log.** The script treats `cached_input_tokens` and `cache_write_tokens` as parts of `input_tokens`; Anthropic's usage reports them apart. The skill and the script's docstring now say how to map Anthropic and OpenAI usage into a row.
+- **`judge-eval.py` JUDGE-05 message** now says what the self-enhancement check needs, including picks of both the judge's own model and another model.
+- **`atomic_commit.py` docstring** states its one deviation from RFC 6902: a replace on a dict key that does not exist sets it.
+
+Not changed: the `mcp-code-mode` OS sandbox still has no Windows run (it needs `srt windows-install`, which makes a restricted user account); the POSIX permission-bit tests still skip on Windows; `audit-vibecode.py` still accepts a waiver with no owner.
+
 ## 0.28.0 — 2026-12-14
 
 Six new skills, each with its executable standard, 34 → 40. No existing checker changes: every script that shipped in 0.27.4 gives the same exit codes and findings as before. The suite goes from 2797 to 3364.

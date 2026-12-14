@@ -94,9 +94,20 @@ def _reject_constant(name: str) -> Any:
     raise InputError(f"{name} is not a number this script accepts")
 
 
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A repeated key is refused: a JSON reader keeps only the last one, so a later acl or tenant
+    would silently replace the one the file shows first."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise InputError(f"the key {json.dumps(key)[:60]} is stated twice in one object")
+        out[key] = value
+    return out
+
+
 def parse_json(text: str, where: str) -> Any:
     try:
-        return json.loads(text, parse_constant=_reject_constant)
+        return json.loads(text, parse_constant=_reject_constant, object_pairs_hook=_unique_keys)
     except RecursionError:
         raise InputError(f"{where}: nested too deeply to read") from None
     except json.JSONDecodeError as exc:
