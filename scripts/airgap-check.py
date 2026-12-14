@@ -287,7 +287,8 @@ OPT_IN_WORDS = (
     "FALLBACK_ENABLED", "USE_REMOTE", "ALLOW_REMOTE", "ENABLE_CLOUD",
     "USE_CLOUD", "HOSTED_MODEL", "ALLOW_HOSTED_FALLBACK",
 )
-OPT_IN_RE = re.compile("|".join(OPT_IN_WORDS), re.IGNORECASE)
+# An underscore may be missing or a hyphen, so useHosted and use-hosted read like USE_HOSTED.
+OPT_IN_RE = re.compile("|".join(w.replace("_", "[_-]?") for w in OPT_IN_WORDS), re.IGNORECASE)
 
 # Patterns for outbound calls. A line matching one of these is a call site;
 # the host then comes from the URL literal on the same line, if any.

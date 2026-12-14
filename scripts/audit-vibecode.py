@@ -235,6 +235,7 @@ import ast
 import json
 import os
 import pathlib
+import posixpath
 import re
 import sys
 from datetime import date
@@ -964,7 +965,7 @@ def check_vib04(path, text):
         low = line.lower()
         if re.search(r"math\.random\s*\(", line, re.IGNORECASE) and re.search(TOKEN_WORDS, low):
             findings.append((i, "Math.random is predictable — use crypto.randomBytes / getRandomValues for tokens", redact_evidence(line.strip())))
-        if re.search(r"random\.(random|choice|randint|randrange|sample)\s*\(", line) and re.search(TOKEN_WORDS, low):
+        if re.search(r"random\.(random|choices?|randint|randrange|sample|getrandbits|randbytes)\s*\(", line) and re.search(TOKEN_WORDS, low):
             findings.append((i, "random.* is predictable — use the secrets module for tokens", redact_evidence(line.strip())))
     return findings
 
@@ -2232,7 +2233,8 @@ def load_waivers(path):
     A waiver without a parseable expiry date is invalid and skipped with
     a warning on stderr — an exception with no expiry is not an exception.
     A waiver whose file is missing, not a string or empty is skipped the
-    same way; backslashes in file become /.
+    same way; backslashes in file become /, and a leading ./ , a doubled
+    / and surrounding spaces are removed.
     """
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -2261,11 +2263,11 @@ def load_waivers(path):
             )
             continue
         wfile = w.get("file")
-        if "id" not in w or not isinstance(wfile, str) or not wfile:
+        if "id" not in w or not isinstance(wfile, str) or not wfile.strip():
             print(f"warning: skipping waiver without id and file: {w}", file=sys.stderr)
             continue
         waivers.append(
-            {**w, "file": wfile.replace("\\", "/"), "expires_date": expires_date}
+            {**w, "file": posixpath.normpath(wfile.strip().replace("\\", "/")), "expires_date": expires_date}
         )
     return waivers
 

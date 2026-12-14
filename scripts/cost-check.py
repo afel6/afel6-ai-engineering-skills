@@ -36,6 +36,11 @@ from the costs the logs report.
 Log format: a JSON list of rows, or {"rows": [...]}. Each row:
     {"task": ..., "model": ..., "input_tokens": N, "output_tokens": N,
      "cached_input_tokens": N, "cache_write_tokens": N, "cost": C, "completed": true}
+input_tokens is the WHOLE input; cached_input_tokens and cache_write_tokens
+are parts of it. Anthropic's usage reports them apart (its input_tokens is
+the uncached part only), so log input_tokens + cache_read_input_tokens +
+cache_creation_input_tokens as input_tokens. OpenAI's prompt_tokens already
+includes cached_tokens.
 cached_input_tokens is optional and defaults to 0. "completed" is
 optional and defaults to true: it says whether the invocation finished
 the task, and it must be a boolean — null, the string "false", or a

@@ -2499,6 +2499,13 @@ describe("max gE: secret shapes that passed unmasked, honest values that must no
     assert.deepEqual(leaked, [], `passed unmasked: ${leaked.join("; ")}`);
   });
 
+  it("109b. a Basic header whose password is not ASCII (UTF-8 credentials, RFC 7617) is tokenised", () => {
+    const value = b64("deploy:pässwörd中文123");
+    const out = scrub("Authorization: Basic " + value);
+    assert.ok(!String(out).includes(value), `the encoded credentials came back: ${out}`);
+    assert.match(String(out), /Basic \[SECRET_\d+\]/);
+  });
+
   it("110. honest values near those shapes come back unchanged", () => {
     const honest = [
       "Server 192.168.100.200 answered; gateway 10.0.0.1, peer 172.16.254.123",
