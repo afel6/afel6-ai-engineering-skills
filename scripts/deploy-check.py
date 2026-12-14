@@ -86,6 +86,7 @@ are what catch a record that passes and is still wrong.
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 import unicodedata
@@ -630,7 +631,7 @@ def apply_waivers(findings, waivers):
     """Mark findings covered by a live waiver as WAIVED.
 
     A finding is waived when its check id matches and the waiver's file
-    string appears in the finding's file path, and today is on or before
+    is the finding's file path or its tail from a folder boundary, and today is on or before
     the expiry date. A waiver may name its finding with "finding", text
     that must appear in the finding's message. A waiver without it that
     matches more than one finding of its id in the file waives none of
@@ -640,8 +641,15 @@ def apply_waivers(findings, waivers):
     """
     today = date.today()
 
+    def same_file(waiver_file, found_file):
+        """The waiver's path is the finding's path, or its tail from a folder boundary (so release.json
+        does not cover my-release.json). Backslashes, a leading ./ and doubled slashes are read as /."""
+        want = posixpath.normpath(waiver_file.strip().replace("\\", "/"))
+        have = posixpath.normpath(str(found_file).replace("\\", "/"))
+        return have == want or have.endswith("/" + want)
+
     def covers(w, f):
-        if f["id"] != w["id"] or w["file"] not in f["file"]:
+        if f["id"] != w["id"] or not same_file(w["file"], f["file"]):
             return False
         named = w.get("finding")
         return not (isinstance(named, str) and named.strip()) or named.strip() in f["message"]

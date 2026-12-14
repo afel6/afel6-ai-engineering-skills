@@ -30,8 +30,12 @@ The protocol, from the skill:
 - Patches are standard RFC 6902 operations: add, replace, and remove.
   Paths walk dict keys and list indices, so /products/0/price reaches
   the first product's price, and add to /products/- appends to the
-  list. A patch with no "op" is a replace, for the callers that only
-  ever replace. Multi-item removals from one array run in descending
+  list. One deviation from RFC 6902: a replace on a dict key that does
+  not exist yet sets it (the RFC says the target must exist), because
+  the checks stage against an empty store; a replace on a list index
+  still needs the index; tighten it in your own store if you need the
+  strict rule. A patch with no "op" is a replace, for the callers
+  that only ever replace. Multi-item removals from one array run in descending
   index order, so removing one item never shifts the index of the
   next. rollback(target) is a deterministic command, not a patch: it
   restores the live state from that version's snapshot, leaves the

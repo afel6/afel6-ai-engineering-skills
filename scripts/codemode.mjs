@@ -1860,8 +1860,9 @@ function applyDeclarativeSelection(rows, { where, index, fullMode, limit }) {
     out = out.filter((r) => r && typeof r === "object" && String(r[field]) === expected);
   }
   if (index !== null && index !== undefined) {
-    const idx = Number(index);
-    if (!Number.isInteger(idx) || idx < 0) {
+    // Digits only: Number() would also take "", " ", "0x1" and "1e2".
+    const idx = /^\d+$/.test(String(index)) ? Number(index) : NaN;
+    if (!Number.isInteger(idx)) {
       throw new BridgeError("USAGE", `--index must be a non-negative integer (got ${index})`);
     }
     out = idx < out.length ? [out[idx]] : [];

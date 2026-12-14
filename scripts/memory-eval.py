@@ -211,7 +211,8 @@ UNIT_TO_DIMENSION = {
 UNCONVERTIBLE_UNITS = {"%", "$"}
 KNOWN_UNITS = set(UNIT_TO_DIMENSION) | UNCONVERTIBLE_UNITS
 # A number in output text: optional $ prefix, optional sign, the
-# number itself, and the word after it (its candidate unit). The
+# number itself (a leading-dot decimal such as ".5" is 0.5, but only
+# when no word character or dot comes before the dot), and the word after it (its candidate unit). The
 # number may carry thousands separators — "10,000" is the number
 # 10000, not the number 10 followed by ",000". The grouped form
 # comes first in the alternation so the lookahead that rejects a
@@ -219,7 +220,7 @@ KNOWN_UNITS = set(UNIT_TO_DIMENSION) | UNCONVERTIBLE_UNITS
 # number short; a comma followed by a space is prose punctuation,
 # so "10, not 20" still yields the number 10.
 OUTPUT_NUMBER_RE = re.compile(
-    r"(?<![\d,])([$])?\s*([+-]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d)(?!,[\d])(?:\s*([a-z%]+))?",
+    r"(?<![\d,])([$])?\s*([+-]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|(?<![\w.,])\.\d+)(?!\d)(?!,[\d])(?:\s*([a-z%]+))?",
     re.IGNORECASE,
 )
 # A numeric expected answer: one number with an optional $ prefix,
@@ -230,7 +231,7 @@ OUTPUT_NUMBER_RE = re.compile(
 # matching (see _parse_expected_number), so "10,000" is the number
 # 10000 here.
 NUMERIC_ANSWER_RE = re.compile(
-    r"^\s*([$])?\s*([+-])?\s*(\d+(?:\.\d+)?)\s*([a-z%]+)?\s*$",
+    r"^\s*([$])?\s*([+-])?\s*(\d+(?:\.\d+)?|\.\d+)\s*([a-z%]+)?\s*$",
     re.IGNORECASE,
 )
 NEGATION_WORDS = {

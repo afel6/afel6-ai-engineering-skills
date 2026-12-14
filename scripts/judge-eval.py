@@ -527,7 +527,7 @@ def evaluate(rows, min_kappa=0.6, max_flip_rate=0.10,
             "severity": "WARN",
             "file": "calibration.jsonl",
             "line": 0,
-            "message": "self-enhancement bias not checked: no row carries judge_model with a_model and b_model",
+            "message": "self-enhancement bias not checked: it needs rows with judge_model, a_model and b_model, and picks of both the judge's own model and another model (a judge that is always, or never, the author of the answer it picks cannot be compared)",
             "evidence": "",
             "remediation": "Record which model judged and which model wrote each answer, then recalibrate.",
         })
