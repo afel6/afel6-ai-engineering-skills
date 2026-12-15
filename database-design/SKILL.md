@@ -1,6 +1,6 @@
 ---
 name: database-design
-description: "Use when designing or reviewing a PostgreSQL schema, migration, slow query, pool or transaction: constraints, enum vs lookup, JSONB vs columns, timestamptz, lock-safe DDL, EXPLAIN (ANALYZE, BUFFERS), PgBouncer modes, isolation and 40001 retries, RLS. Not for ORM migration code (ecc:database-migrations) or a quick index lookup (ecc:postgres-patterns)."
+description: "Use when designing or reviewing a Postgres (PostgreSQL) schema, migration, slow query, pool or transaction: constraints, enum vs lookup, JSONB vs columns, timestamptz, lock-safe DDL, EXPLAIN (ANALYZE, BUFFERS), PgBouncer modes, isolation and 40001 retries, RLS. Not for ORM migration code (ecc:database-migrations) or a quick index lookup (ecc:postgres-patterns)."
 ---
 
 # Database Design

@@ -1,6 +1,6 @@
 ---
 name: graphrag-knowledge-graph
-description: "Use when building, updating or evaluating a GraphRAG knowledge graph once chosen: entity and relation extraction and resolution, graph storage, Leiden community summaries, local, global or DRIFT search, incremental updates, provenance, indexing cost, evals against vector RAG. Not for choosing a retrieval design (rag-patterns), measuring live RAG (rag-quality) or AtlasKV (memory-vs-rag-research)."
+description: "Use when building, updating or evaluating a GraphRAG knowledge graph once chosen: entity and relation extraction and resolution, graph storage such as Neo4j, Leiden community summaries, local, global or DRIFT search, incremental updates, indexing cost, evals against vector RAG. Not for choosing a retrieval design (rag-patterns), measuring live RAG (rag-quality) or AtlasKV (memory-vs-rag-research)."
 ---
 
 # GraphRAG Knowledge Graph

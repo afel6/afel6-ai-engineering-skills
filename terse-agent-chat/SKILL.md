@@ -1,6 +1,6 @@
 ---
 name: terse-agent-chat
-description: "Keep agent chat terse during work, enforce targeted reads, minimal diffs, verbatim code/errors, and opt-in end explainers for deliverables only. Use when verbose chat, full-file dumps, or unrequested recaps waste context while decisions, blockers, file paths, and exact numbers must stay intact. Not for API cost budgets (token-economics-and-caching) or public release notes (ship-and-signal)."
+description: "Use when verbose chat, full-file dumps or unrequested recaps waste context: keep agent chat terse during work, enforce targeted reads, minimal diffs and verbatim code and errors, keep decisions, blockers, file paths and exact numbers intact, and give end explainers for deliverables only. Not for API cost budgets (token-economics-and-caching) or public release notes (ship-and-signal)."
 ---
 
 # Terse Agent Chat

@@ -1,6 +1,6 @@
 ---
 name: incident-response
-description: "Use when setting up or improving how a team runs incidents: severity ladder by user impact, commander/ops/comms roles and handoff, update cadence, one-action runbooks, blameless postmortems with owned actions, tabletop drills. For triage and status updates during a live outage use engineering:incident-response."
+description: "Use when setting up or improving how a team runs incidents and on-call: severity ladder by user impact, commander/ops/comms roles and handoff, update cadence, one-action runbooks, blameless postmortems with owned actions, tabletop drills. Not for triage and status updates during a live outage (engineering:incident-response) or rollout plans (safe-deployment)."
 ---
 
 # Incident Response
