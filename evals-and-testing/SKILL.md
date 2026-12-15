@@ -1,6 +1,6 @@
 ---
 name: evals-and-testing
-description: "Use when judging whether a change to an LLM, RAG or agent product made it better: frozen golden set, old vs new on the same cases, exact McNemar with b/c counts, CI regression gate, failure-stage diagnosis. Not for trusting an LLM judge (judge-calibration) or evaluating Claude Code workflows (ecc:eval-harness)."
+description: "Use when setting up evals or judging whether a change to an LLM, RAG or agent product made it better: frozen golden set, old vs new on the same cases, exact McNemar with b/c counts, CI regression gate, failure-stage diagnosis. Not for RAG retrieval metrics such as Recall@k (rag-quality), trusting an LLM judge (judge-calibration) or evaluating Claude Code workflows (ecc:eval-harness)."
 ---
 
 # Evals and Testing

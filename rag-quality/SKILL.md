@@ -1,6 +1,6 @@
 ---
 name: rag-quality
-description: "Use when measuring, gating or debugging an existing RAG system: golden sets, Recall@k, citation and faithfulness checks, McNemar significance, CI regression gates, tenant-isolation tests, or tracing a bad answer to ingest, retrieve or generate. Not for picking a retrieval architecture (rag-patterns) or parsing PDFs (document-ingestion-and-ocr)."
+description: "Use when chunking, measuring, gating or debugging a RAG system: chunk size, wrong chunks, golden sets, Recall@k, citation and faithfulness, McNemar significance, CI regression gates, tenant-isolation tests, tracing a bad answer to ingest, retrieve or generate. Not for picking a retrieval design (rag-patterns), LLM or agent evals (evals-and-testing) or parsing PDFs (document-ingestion-and-ocr)."
 ---
 
 # RAG Quality

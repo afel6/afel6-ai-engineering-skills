@@ -13,6 +13,7 @@ Run from the repo root:
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -445,6 +446,24 @@ class SkillText(unittest.TestCase):
         text = self._read("how-to-build-a-skill", "SKILL.md")
         for key in ("name", "title", "description", "category", "include_in_prompt"):
             self.assertIn("`%s`" % key, text, key)
+
+    def test_build_skill_description_triggers_in_any_repo(self):
+        """The description said "for this repo", so a skill built in another repo never loaded it."""
+        for name in ("SKILL.md", "skill.yaml"):
+            text = self._read("how-to-build-a-skill", name)
+            match = re.search(r'^description: "(.*)"$', text, re.M)
+            assert match is not None, name
+            description = match.group(1)
+            self.assertTrue(description.startswith("Use before creating or changing any SKILL.md, in any repo"),
+                            name)
+            self.assertNotIn("this repo", description, name)
+
+    def test_build_skill_says_how_to_run_on_a_plugin(self):
+        """The checker reads fixed paths under --repo; the skill did not say how to run it on skills/<name>/."""
+        text = self._read("how-to-build-a-skill", "SKILL.md")
+        for words in ("skills/<name>", "--repo <plugin_root>", "`--all` finds skill folders only at the top",
+                      "a changed script inside a skill folder"):
+            self.assertIn(words, text, words)
 
     def test_build_skill_says_what_one_sources_entry_is(self):
         """SBC-05 and SBC-11 read one top-level bullet as one SOURCES.md entry; the skill did not say so."""

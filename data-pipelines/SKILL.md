@@ -1,6 +1,6 @@
 ---
 name: data-pipelines
-description: "Use when building or debugging a batch or webhook ingest that loads data others read: source contract, idempotent merge loads, dedupe keys, schema evolution, safe backfills, dbt-style quality checks, a run manifest. Not for streaming or CDC engines, warehouse modelling, or RAG chunking (rag-quality)."
+description: "Use when building or debugging a batch ETL or webhook ingest that loads data others read: source contract, idempotent merge loads, dedupe keys, schema evolution, safe backfills, dbt-style quality checks, a run manifest. Not for streaming or CDC engines, warehouse modelling, or RAG chunking (rag-quality)."
 ---
 
 # Data Pipelines

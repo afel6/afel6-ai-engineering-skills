@@ -1,11 +1,11 @@
 ---
 name: how-to-build-a-skill
-description: "Build or review a skill for this repo against one executable standard: provenance for every claim, a source type beside every token figure, no forbidden figure, a checker that can fail and survives non-ASCII input, regression tests, docs that match the code, Windows-safe scripts, stated licences and an install proof. Use before adding or changing a skill. Not for auditing an agent harness."
+description: "Use before creating or changing any SKILL.md, in any repo, and to review one. Holds it to one executable standard: provenance for every claim, a source type beside every token figure, no forbidden figure, a checker that can fail and survives non-ASCII input, regression tests, docs that match the code, Windows-safe scripts, stated licences and an install proof. Not for auditing an agent harness."
 ---
 
 # How to Build a Skill
 
-One build standard for every new or changed skill in this repo, with a checker that enforces it. Each rule exists because a skill here once shipped without it. This file is re-read on every turn, so it stays short; the detail is in `references/failure-modes.md`.
+One build standard for every new or changed skill, in this repo or any other, with a checker that enforces it. Each rule exists because a skill in this repo once shipped without it. This file is re-read on every turn, so it stays short; the detail is in `references/failure-modes.md`.
 
 ## 1. Run the standard
 
@@ -23,6 +23,15 @@ python "${CLAUDE_SKILL_DIR}/scripts/skill-build-check.py" --self-test
 - A probed script is stopped after 30 seconds, or after `--probe-timeout <seconds>`, and when it prints more than 8 MB; either one is a failure, and the script is not started again. It gets a short list of environment variables and its own process group. That is hygiene, not a sandbox.
 - `--only` limits the run to the named checks. `--all` checks every skill and the shared files of the repo. `--list-forbidden` prints `references/forbidden-figures.md`; add `--output <file>` to write it with LF line ends.
 - Off Windows the cp1252 console is simulated. A simulation is not a Windows run: say so in every report, and never mark a Windows criterion as passed on it.
+
+### Another repo or a plugin
+
+The checker reads fixed paths under `--repo`: `SOURCES.md` and `THIRD_PARTY_NOTICES.md` (SBC-05, SBC-11), test files in the `tests` folder of the repo's `scripts` folder (SBC-10), `install.py` (SBC-12) and, with `--base`, `CHANGELOG.md` and the repo's `scripts` folder (SBC-10). On a plugin that keeps each skill in `skills/<name>/`:
+
+- Run each skill folder with the plugin root as the repo: `python "${CLAUDE_SKILL_DIR}/scripts/skill-build-check.py" <plugin_root>/skills/<name> --repo <plugin_root>`. Without `--repo` the root is taken to be `skills/`, and SBC-05 reports that there is no `SOURCES.md`.
+- `--all` finds skill folders only at the top of `--repo`, so on a plugin it stops with exit 2. Run each folder in `skills/` on its own instead.
+- SBC-01 needs a `skill.yaml` beside each `SKILL.md`. Add one with the five keys; do not leave SBC-01 out.
+- Tests kept outside that `tests` folder fail SBC-10, and a plugin with no `install.py` leaves the SBC-12 install proof not run, which `--strict` fails. Report both as they stand, never as passed, and give separate evidence beside them: the test file that names each script, and the plugin's own install proof (`claude plugin validate <plugin_root>`, then install the plugin and load the skill). A stub `install.py`, or an `--only` list that drops a failing check, weakens the gate.
 
 ## 2. Build order
 
@@ -82,5 +91,6 @@ SBC-01 checks the folder structure: closed frontmatter with text after it, a nam
 - It finds a licence statement in an entry; it does not read the licence at the source.
 - SBC-11 knows these install commands: pip, pipx, uv, npm, pnpm, yarn, cargo, brew, go, gem, apt, dnf, yum, conda, mamba, choco, winget, scoop, apk, npx, uvx, and docker pull. A repo on another host, and a package installed another way, pass unseen.
 - SBC-06 does not compare a default value or an exit code in the docs with the script, and an option named with no script beside it in the same code span is not looked up.
+- With `--base`, the regression rule of SBC-10 reads only the scripts in the repo's `scripts` folder and the tests in its `tests` folder. On a plugin, a changed script inside a skill folder passes that rule unseen: list the changed files with `git diff --name-only <rev>` and match each changed script to a changed test by hand.
 - SBC-10 counts a test file that names the script; a file that names it and tests nothing passes. SBC-01 does not know which `category` values the repo uses.
 - Its Windows checks are static rules and a simulated console, and the static rules follow names: `open` under another name passes. Only a run on Windows proves a Windows fix.
