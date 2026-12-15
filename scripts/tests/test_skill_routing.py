@@ -142,17 +142,27 @@ class RoutingTable(unittest.TestCase):
         self.assertEqual(route(["RAG", "vector"], descriptions), set())
 
 
+def installed_plugin_roots(home=CLAUDE_HOME):
+    """(plugin name, install path) for each installed plugin version installed_plugins.json records.
+    Older versions left in the plugin cache are not installed and are not returned."""
+    installed = read_json(os.path.join(home, "plugins", "installed_plugins.json")) or {}
+    return [(key.split("@", 1)[0], entry["installPath"])
+            for key, entries in installed.get("plugins", {}).items()
+            for entry in entries if entry.get("installPath")]
+
+
 def installed_skill(name, home=CLAUDE_HOME):
-    """The installed SKILL.md for a skill name, or None. A plugin:skill name is looked up in the plugin
-    cache and in synced plugins (folders named by id, so their manifest gives the plugin name); a bare
-    name in ~/.claude/skills or in any installed plugin."""
+    """The installed SKILL.md for a skill name, or None. A plugin:skill name is looked up in the installed
+    version of that plugin and in synced plugins (folders named by id, so their manifest gives the plugin
+    name); a bare name in ~/.claude/skills or in any installed plugin."""
     plugin, skill = name.split(":", 1) if ":" in name else ("*", name)
     if plugin == "*":
         own = os.path.join(home, "skills", skill, "SKILL.md")
         if os.path.isfile(own):
             return own
+    found = [path for owner, root in installed_plugin_roots(home) if plugin in ("*", owner)
+             for path in [os.path.join(root, "skills", skill, "SKILL.md")] if os.path.isfile(path)]
     plugins = os.path.join(home, "plugins")
-    found = glob.glob(os.path.join(plugins, "cache", "*", plugin, "*", "skills", skill, "SKILL.md"))
     for path in glob.glob(os.path.join(plugins, "synced", "*", "*", "skills", skill, "SKILL.md")):
         root = os.path.dirname(os.path.dirname(os.path.dirname(path)))
         if plugin == "*" or manifest_name(root) == plugin:
