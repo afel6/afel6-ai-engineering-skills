@@ -1,0 +1,29 @@
+# When to denormalise
+
+**Materialised views**
+
+- A materialised view is a query result stored as a table, refreshed on demand. Use it when a query is expensive, runs often, and tolerates stale data for a known window, such as a dashboard aggregate refreshed every hour or a report refreshed nightly.
+- Refresh with REFRESH MATERIALIZED VIEW CONCURRENTLY when the view must stay readable during the refresh, per the PostgreSQL docs. The concurrent form needs a unique index on the view, and it is slower than a plain refresh, because it builds the new data and swaps it in without locking readers out. A plain refresh takes an ACCESS EXCLUSIVE lock and blocks every read until it finishes, so it is only safe in a maintenance window or on a view nobody reads directly.
+- State the refresh schedule and the staleness window in the same place as the view definition. A materialised view with no schedule is a stale cache with no owner, and the first person to notice is a user reading yesterday's numbers as today's.
+- Do not use a materialised view for data that must be fresh, for a query that is fast enough without one, or as a substitute for a missing index on the underlying tables. A materialised view over a query with a sequential scan is a cached sequential scan.
+- The trade-off is read speed for freshness and refresh cost. Reads become a single table scan, and writes pay a refresh that re-runs the whole query.
+- Failure modes, and what on-call sees: a refresh that never runs shows as a dashboard frozen at the same numbers for days, with no error, because the view is working and the data is old. A plain refresh on a popular view shows as reads timing out for the whole refresh duration, because every reader waits on the lock. A concurrent refresh without a unique index shows as the refresh failing outright, because the concurrent form requires one.
+- Worked check: query pg_matviews for your materialised views and confirm each one has a documented refresh schedule and a last refresh time you can check. Then run REFRESH MATERIALIZED VIEW CONCURRENTLY on your largest view and time it: that duration is the staleness window you must accept, and if the refresh takes longer than the window, the view can never be fresh.
+
+**Counter caches**
+
+- A counter cache is a stored count on a parent row, such as comments_count on a post, maintained by the database or the application instead of counted on every read. Use it when the count is read far more often than the children change, and the count query is measured slow.
+- Maintain it in the database with a trigger, not in application code, because application code has more writers than you remember: the API, a backfill, an admin action, a second service. A trigger fires for every writer. An application increment fires only for the writers that remembered to increment, and a retry increments twice.
+- Make the trigger handle insert, update and delete, including a child moving from one parent to another, which is an update that decrements one parent and increments another. A trigger that handles insert and delete but not a parent change drifts the moment a child is reparented.
+- Recompute the counter from the source of truth on a schedule and alert on drift, because a counter maintained by triggers is a denormalised copy, and every denormalised copy drifts eventually. The recompute query is the count from the child table grouped by parent, compared against the stored counter, and any nonzero difference is a drift to fix and a trigger gap to find.
+- Do not use a counter cache for a count that must be exact at the moment of reading and changes constantly, because the cache is only as fresh as its last maintenance, and under write load it is always slightly behind. Do not use one for a count nobody reads, because it is write overhead with no reader.
+- Failure modes, and what on-call sees: a counter maintained in application code shows as counts drifting after retries, failed requests, or direct database writes, with the drift growing slowly and no error. A trigger that misses reparenting shows as one parent's count too high and another's too low by the same amount, which is the signature of a missed update case. A counter with no recompute job shows as drift discovered by a user, months after it started.
+- Worked check: pick your most important counter cache and run the recompute query comparing the stored counter against the live count from the child table. Any nonzero difference is live drift. Then insert, delete, and reparent a child row in a transaction you roll back, and confirm the counter moves correctly in all three cases: if reparenting moves only one side, the trigger is incomplete.
+
+**Invalidation rules**
+
+- Every denormalised copy needs a written invalidation rule that names three things: what event invalidates it, what refreshes it, and how stale it may be. A copy with no rule is a copy that goes stale silently.
+- Prefer invalidating in the same transaction as the write, because the copy and the source then change together or not at all. A cache delete after commit can fail and leave the stale copy, and a refresh in a background job can lag behind the write by an unknown amount.
+- When the copy cannot be refreshed in the same transaction, use a version number or an updated_at timestamp on the source row, and have the reader check it. A reader that trusts a copy without checking a version trusts data it cannot verify.
+- Never invalidate by time alone unless the staleness window is a product decision written down. A time-to-live is a promise that stale data is acceptable for that long, and the product owner must have agreed to it.
+- Worked check: list every denormalised copy in your schema, one line each, with its invalidation event, its refresh mechanism, and its maximum staleness. Any line with a blank is a copy with no rule, and the next incident involving it will be discovered by a user, not a monitor.
