@@ -1,6 +1,6 @@
 ---
 name: load-testing
-description: "Use when planning, running or reading a load, stress, spike, soak or breakpoint test with k6, Locust or JMeter: SLO thresholds set before the run, open vs closed models, percentiles not means, finding the knee. Not for quick before/after timings (ecc:benchmark) or capacity design (system-design-fundamentals)."
+description: "Use when planning, running or reading a load, stress, spike, soak or breakpoint test with k6, Locust or JMeter: SLO thresholds set before the run, open vs closed models, percentiles not means, finding the knee. Not for quick microbenchmarks or capacity design (system-design-fundamentals)."
 ---
 
 # Load Testing
@@ -14,7 +14,7 @@ This skill does not repeat the other skills. For the bottleneck, autoscaling, qu
 ## Pre-register thresholds before you run anything
 
 - The decision this answers is what counts as passing, and it must be answered before the test runs, not after you have seen the numbers.
-- Write down three things in the repo before the run: the target p99 latency in milliseconds, the maximum error rate as a fraction, and the definition of the breaking point, for example the load at which p99 first exceeds the target for two consecutive minutes, or the load at which the error rate first exceeds the maximum. Commit that file next to the test script. The checker reads thresholds only from inside the result file, so copy the committed values into the result file's `thresholds` object; references/loadtest-check.md gives the result-file format.
+- Write down three things in the repo before the run: the target p99 latency in milliseconds, the maximum error rate as a fraction, and the definition of the breaking point, for example the load at which p99 first exceeds the target for two consecutive minutes, or the load at which the error rate first exceeds the maximum. Commit that file next to the test script. Copy the committed values into the result record's `thresholds` object; `references/loadtest-check.md` gives a suggested result format.
 - Use thresholds that come from the SLO, not from the last run. The SLO is the promise to users; the threshold is that promise written as a gate. If there is no SLO yet, write one first, even a rough one, and say it is rough. A threshold copied from a previous run is a description of the past, not a standard for the future.
 - Never pick a passing threshold after seeing the results. That is the load-testing version of testing by feel, and evals-and-testing says the same about any evaluation: a gate chosen after the run always passes.
 - Numbers, from the Grafana k6 tutorial on testing for performance: the tutorial's example SLOs are 99 percent of requests successful and 99 percent of requests under 1,000 milliseconds, written as thresholds `http_req_failed: ['rate<0.01']` and `http_req_duration: ['p(99)<1000']`. (Full detail in `references/worked-checks.md`.)
@@ -84,13 +84,11 @@ Types: smoke, average-load, stress, spike, soak (endurance) and breakpoint; each
 
 Tools: k6 (JavaScript, thresholds as code), Locust (Python user classes) and JMeter (GUI, plugins, many protocols). Keep the script, thresholds, seed script and result file in git. Read references/tools.md when picking a tool or writing its run command.
 
-## The executable standard: the optional checker or example in the full repository
+## Manual result review
 
-- Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-- The checker validates a load-test result file, in the flat JSON format or the k6 summary format, against the thresholds declared in that same file. A k6 summary needs extra trend stats and an added `thresholds` object; references/loadtest-check.md gives both formats. Run it with a manual review, add `--json` for machine-readable output, and add `--strict` to make warnings fail the run too. `--self-test` checks the script against the skill's own worked figures and needs no result file.
-- Exit code 0 means no failing check. 1 means a check failed, which includes a result file that cannot be read. 2 means no result file was given or the path does not exist. Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-- It fails the run on zero recorded requests, a missing p99, missing declared thresholds, or an error rate or p99 above the declared maximum. It also fails on figures that cannot be true, such as more errors than requests or a p99 below the p50, and it warns on a missing p99.9 or duration. Read references/loadtest-check.md when you need each rule and what the checker does not judge.
-- A passing run means only that the implemented checks passed. The skill's limits section still applies in full.
+- Review the recorded request count, error rate, p50, p99 and p99.9 against the thresholds committed before the run. Reject a result with zero requests, missing p99 or thresholds, contradictory counts, impossible percentile ordering, or a threshold breach.
+- Record any missing p99.9 or duration as a limitation, and show the request count beside the verdict. See `references/loadtest-check.md` for the suggested result format and review criteria.
+- A passing result means only that the measured run met its pre-registered thresholds. The skill's limits section still applies in full.
 
 ## Worked checks and failure modes
 

@@ -1,6 +1,6 @@
 ---
 name: evals-and-testing
-description: "Use when setting up evals or judging whether a change to an LLM, RAG or agent product made it better: frozen golden set, old vs new on the same cases, exact McNemar with b/c counts, CI regression gate, failure-stage diagnosis. Not for RAG retrieval metrics such as Recall@k (rag-quality), trusting an LLM judge (judge-calibration) or evaluating Claude Code workflows (ecc:eval-harness)."
+description: "Use when setting up evals or judging whether a change to an LLM, RAG or agent product made it better: frozen golden set, old vs new on the same cases, exact McNemar with b/c counts, CI regression gate, failure-stage diagnosis. Not for RAG retrieval metrics such as Recall@k (rag-quality), trusting an LLM judge (judge-calibration) or general-purpose coding-agent workflow tests."
 ---
 
 # Evals and Testing
@@ -27,15 +27,8 @@ Replace testing by feel with repeatable measurement: a change is a win only when
 - Run old and new with the same inputs, prompts and data. Change one thing at a time and name it in the run record.
 - Never judge a change by reading a few answers. Record before and after rates with the run date and commit, and keep the losing version in the record.
 - Give every case an id. The comparison must cover every row of both runs and the golden set. A missing, empty or invalid id (an id of spaces only counts as empty), or a duplicate id, must fail loudly and never drop a case.
-- Run the comparison:
-
-```
-Apply the corresponding checks manually in this light edition.
-```
-
-  `<dir>` holds `baseline.jsonl` and `candidate.jsonl` (and optionally `golden.jsonl`), one row per case: `{"id": "q-001", "correct": true}`. Run `--help` for the rest. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-- Exit code 0 means no check failed and 1 means one did. Exit code 2 means the run could not start: the folder or a run file is missing. Files are read as UTF-8, with or without a byte-order mark. `--self-test` recomputes the worked example's figures.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- Compare every row of the old and new results manually. Each run should use one row per case in the documented format, with a unique, non-empty id. Keep the files as UTF-8 and verify that no case has been silently omitted.
+- Re-run the complete comparison after every fix. Confirm it resolves the failing cases without hurting the others, and report any file or row that could not be checked.
 - Re-run the full set after every fix. Confirm the fix helped the failing cases without hurting the others.
 
 ## Keep the evaluator independent
@@ -74,7 +67,7 @@ Apply the corresponding checks manually in this light edition.
 
 - Set a threshold per rate before the change lands, in the repo, next to the reason it was chosen. One line per rate in a committed thresholds file is enough, for example `{"rate": "answer_correctness", "split": "test", "min": 0.85, "why": "..."}` (example values; use `max` for latency p95 and cost).
 - Block the merge on a significant regression, on a rate below its threshold, on a failing verify script, on a latency p95 above its threshold, or on any failing safety test.
-- the optional checker or example in the full repository checks only the paired `correct` outcomes in its files. Besides bad or missing rows, it fails a significant regression, a strictly worse candidate (regresses on cases, improves on none) and a lopsided one (regressions far outnumber gains; the cut-off is in the script's header comment). Releasing such a candidate needs an explicit human decision.
+- A paired comparison should use the `correct` outcomes for the same cases. Reject bad or missing rows, a significant regression, a strictly worse candidate (regresses on cases and improves on none), or a lopsided result where regressions far outnumber gains. Set the decision rule before the comparison; releasing a regressing candidate requires an explicit human decision.
 - The script reads no thresholds, latencies, verify results or safety tests. Give the per-rate thresholds, latency p95, the verify script and the safety tests each their own CI step that exits non-zero on a failure.
 - Run the gate on the pull request branch, not on main after the merge. Keep it small enough that the team runs it.
 

@@ -50,4 +50,4 @@ Turn values into words yourself, or mark them with `say-as`, per locale. Never r
 
 ## Sources
 
-W3C Speech Synthesis Markup Language (SSML) Version 1.1; W3C Note "SSML 1.0 say-as attribute values"; W3C Pronunciation Lexicon Specification (PLS) Version 1.0. Statuses are in the repository's source notes in the full repository.
+W3C Speech Synthesis Markup Language (SSML) Version 1.1; W3C Note "SSML 1.0 say-as attribute values"; W3C Pronunciation Lexicon Specification (PLS) Version 1.0. Verify current requirements against the specification version you implement.

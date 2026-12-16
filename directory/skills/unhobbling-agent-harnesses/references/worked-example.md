@@ -6,8 +6,8 @@ The setting: a support-desk agent loop, written for an earlier model generation,
 
 ## 1. Audit the code and the instructions separately
 
-- Run `/claude-api harness-audit` over the orchestration code. It reads harness code, not prompt text, and reports each finding with file:line, pattern and confidence, plus a proposed diff that it does not apply without your consent.
-- Run `/claude-api prompt-audit` over the system prompt, tool descriptions and skills (or `/doctor prompt-audit` for Claude Code's own CLAUDE.md and skills, after `claude update`). Expect it to flag the scripted reasoning (a reasoning scaffold) and the repeated checks (a verification ritual).
+- Review the orchestration code separately from the system prompt, tool descriptions and skills. Record each finding with file, line, pattern and evidence, then propose a change for approval.
+- In the prompt and skill review, look for scripted reasoning scaffolds and repeated verification rituals. Remove only what the paired evaluation shows to be unnecessary.
 - Freeze an evaluation set and record the baseline before changing anything: success, cost per task and early stops.
 
 ## 2. Replace the per-step reviewer with one completion check

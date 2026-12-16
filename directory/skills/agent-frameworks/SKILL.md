@@ -49,7 +49,7 @@ None of these projects publishes comparable latency, cost or benchmark numbers, 
 | Plain code routing | One loop, a handful of tools, short runs, restart is fine | [plain-code-routing.md](references/frameworks/plain-code-routing.md) |
 | Model-native tool calling | Routing needs model judgement over live data and the tool set is small | [model-native-tool-calling.md](references/frameworks/model-native-tool-calling.md) |
 
-Once you choose one, that option's own docs or skill win. For building directly on Claude, use the claude-api skill.
+Once you choose one, that option's own documentation wins. For building directly on Claude, use the provider's current API documentation.
 
 Read references/worked-example.md when you want one project's framework choice worked through.
 

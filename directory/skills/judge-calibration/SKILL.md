@@ -11,7 +11,7 @@ A judge is a model with opinions. It favours the answer shown first, the longer 
 
 ## Build the calibration split first
 
-- Label at least 50 items by hand before the judge sees them. The script fails a smaller split (`--min-items`). Fifty items catch only a gross miscalibration. At kappa 0.6 with the labels split evenly (po 0.8, pe 0.5), the approximate standard error is 0.11 and the 95% interval runs from about 0.38 to 0.82. Size the split for the precision you need, and keep it fixed for the whole calibration.
+- Label at least 50 items by hand before the judge sees them. Fifty items catch only a gross miscalibration. At kappa 0.6 with the labels split evenly (po 0.8, pe 0.5), the approximate standard error is 0.11 and the 95% interval runs from about 0.38 to 0.82. Size the split for the precision you need, and keep it fixed for the whole calibration.
 - Use items the judge will face in production: same kind of answer, claim and rubric.
 - Take human verdicts from someone who did not write the judge prompt, and record them before the judge runs.
 - Cover both outcomes. If the humans give the same label every time, kappa is 0 whatever the judge does, or undefined if the judge gives that same label every time too (see below), so the split cannot calibrate anything.
@@ -33,7 +33,7 @@ Each row has the human verdict, the judge verdict, and the judge verdict with th
 - These thresholds are pre-registered starting points, not established standards. Write your own down before running, for your task, and keep them beside the result.
 - Landis and Koch (Biometrics, 1977) label kappa 0.21-0.40 fair, 0.41-0.60 moderate, 0.61-0.80 substantial, 0.81-1.00 almost perfect. They called the bands arbitrary: use them as vocabulary, not as a pass mark.
 - Report kappa, not raw agreement. Raters who both say the common label agree by chance alone.
-- Report a 95% interval for kappa beside the point estimate, with n. Use the asymptotic standard error sqrt(po(1-po) / (n(1-pe)^2)) or a bootstrap over the rows. Call the judge calibrated only when the lower bound clears your floor. If the point estimate clears the floor but the lower bound does not, there is not enough evidence: label more items before you trust the judge. The script reports the interval as `kappa_low` and `kappa_high` and fails the run in that case (exit code 1), with or without `--strict`.
+- Report a 95% interval for kappa beside the point estimate, with n. Use the asymptotic standard error `sqrt(po(1-po) / (n(1-pe)^2))` or a bootstrap over the rows. Call the judge calibrated only when the lower bound clears your floor. If the point estimate clears the floor but the lower bound does not, there is not enough evidence: label more items before you trust the judge.
 - Read the disagreements. Decide whether the judge was wrong, the human was sloppy or the rubric is ambiguous.
 
 ## Fix what fails
@@ -43,20 +43,15 @@ Each row has the human verdict, the judge verdict, and the judge verdict with th
 - Self-preference: judge with a model that wrote none of the answers, or hide which model wrote which answer. Also watch for length bias hiding in ties: judge the decisive rows.
 - Never let the model under test write the human labels.
 
-## Run it and gate the scores
+## Review calibration and gate the scores
 
-```
-Apply the corresponding checks manually in this light edition.
-```
+- Compare the human and judge labels on the same unique items. Calculate agreement, Cohen's kappa, position-flip rate, verbosity-win rate and self-enhancement gap; compare each with thresholds chosen before evaluation.
+- Use a fresh split after changing the rubric or judge. Treat missing fields as unmeasured, not as a pass, and state what could not be checked.
 
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-
-Options: `--min-kappa`, `--max-flip-rate`, `--max-verbosity-win-rate`, `--max-self-enhancement-gap`, `--min-items`, `--strict`, `--json`, `--self-test`; run `--help` for details. A threshold outside the range its measure can take (rates 0 to 1, kappa -1 to 1, `--min-items` 1 or more) is refused with exit code 2. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-
-- Each row is one JSON object: `id`, `human`, `judge`, and optionally `judge_swapped`, `a_words`, `b_words`, `judge_model`, `a_model`, `b_model`. The position, length and self-preference checks report "skipped" when those fields are missing; each skip is a warning, which fails the run only under `--strict`.
+- Each row is one JSON object: `id`, `human`, `judge`, and optionally `judge_swapped`, `a_words`, `b_words`, `judge_model`, `a_model`, `b_model`. The position, length and self-preference measures cannot be computed when those fields are missing; mark them unmeasured rather than treating them as passing.
 - Every `id` counts once. A row that repeats an earlier id is a malformed row, so a split cannot be padded with copies; the ids 7 and "7" are the same item. A row that states a key twice (`judge` given two values, say) is malformed too, because a JSON reader would keep only the last value. Word counts must be finite numbers, zero or more. The file is read as UTF-8, with or without a byte-order mark.
-- It prints pass, fail or warning per check and exits non-zero when the judge is not calibrated. Without the script, compute the four measures above by hand on the same rows.
-- Keep the report file beside the scores it gates. It holds the item count, the four measures, the thresholds used and whether the judge was calibrated.
+- Review each measure against the same rows by hand. Do not treat a judge as calibrated when a required measure or threshold is missing.
+- Keep a calibration report beside the scores it gates. It holds the item count, the four measures, thresholds used and the decision about whether the judge was calibrated.
 - Trust no score from an uncalibrated judge: not as a headline, a gate or a tiebreaker.
 - Recalibrate when the judge prompt, the judge model or the task changes. A result expires when any of the three moves.
 - The rag-quality skill can gate its scores on this calibration report.

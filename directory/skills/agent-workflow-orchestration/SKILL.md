@@ -5,14 +5,14 @@ description: "Use when running LLM calls, tools or agents as a durable workflow:
 
 # Agent Workflow Orchestration
 
-Run model calls, tools, human approvals and whole agents as a workflow that survives a crash, a retry and a week-long wait without doing anything twice. Write the workflow as a spec first, check it with the script in section 6, then build it on an engine. Sources are named by title; their links and verification status are in source notes in the full repository of the skills repository, which is not installed with the skill.
+Run model calls, tools, human approvals and whole agents as a workflow that survives a crash, a retry and a week-long wait without doing anything twice. Write the workflow as a spec first, review it with the manual checklist in section 6, then build it on an engine. Sources are named by title; verify them against the current primary documentation for the version you use.
 
 ## 1. Workflow or agent
 
 - A workflow runs model calls and tools through code paths you wrote in advance; an agent lets the model choose its own steps and tools (Anthropic, "Building effective agents", December 2024). Start from the simplest thing that works: one model call with retrieval and examples, then a workflow, then an agent only when the steps cannot be named in advance.
 - Choose a workflow when you can draw the steps today, when each step can be checked on its own, and when cost, latency and audit must be predictable. Choose an agent when the path depends on what the model finds and you can afford more calls and compounding errors.
 - An agent can be one step inside a workflow: give that step kind `loop` with a step cap and a stop criterion. What happens inside the loop (state machine, tool scopes, approvals) belongs to agent-production.
-- Write the spec before the code: steps, edges, step kinds, timeouts, retry policies, side effects. The checker reads that spec; `references/workflow-spec.md` gives the format.
+- Write the spec before the code: steps, edges, step kinds, timeouts, retry policies and side effects. `references/workflow-spec.md` gives a format for documenting and manually reviewing it.
 
 ## 2. Pick the pattern
 
@@ -65,17 +65,11 @@ The five patterns and their "when to use" tests come from "Building effective ag
 - One trace per run, one span per step, with the workflow name, run id, step id and attempt number as attributes; a retry is a new attempt span under the same step, and a resumed run links to the run it resumes. Never put a prompt, an answer or the idempotency key's input values in an attribute.
 - Model, tool and agent spans inside a step follow otel-genai-tracing, which owns the names and the redaction rules.
 
-## 6. Check the spec
+## 6. Review the spec
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no workflow checker. Compare the spec by hand with every field and rule in `references/workflow-spec.md`. Check that the graph is well-formed, every path can terminate, timeouts and retry policies are bounded, side effects are idempotent, compensations are defined, approvals and fan-out have limits, and dead-letter behavior is explicit.
 
-Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). The checker runs `WFO-01`–`WFO-12` (structure, graph shape, termination, timeouts, side effects and keys, retry policies, compensations, human, fan-out, LLM and loop steps, dead letter); `references/workflow-spec.md` gives every field and what each check flags.
-
-Exit 0: no failing check (`--strict` also fails on a warning). Exit 1: a check failed. Exit 2: bad usage, an unreadable or malformed file, a file over 10 MB, or a spec with no steps, as one line on stderr with no traceback. The checker reads the spec, not your code: whether the code matches the spec, whether the target honours the key, and whether a timeout or a cap is sensible still need a person and the drills.
+Then compare the spec with the implementation and run the fault-injection drills in `references/durable-execution.md`. A well-formed spec alone does not prove that the code follows it, that a target honors an idempotency key, or that a timeout and cap are sensible.
 
 ## 7. Where this skill stops
 
@@ -88,4 +82,4 @@ Exit 0: no failing check (`--strict` also fails on a warning). Exit 1: a check f
 - `references/patterns.md`: the five patterns, their failure modes, and the workflow-or-agent test.
 - `references/durable-execution.md`: each durability rule with its engine primitive, and the failure drills.
 - `references/engines.md`: what each engine gives and what it leaves to you, as of December 2026.
-- `references/workflow-spec.md`: the spec format, every check, and what the checker cannot see.
+- `references/workflow-spec.md`: the spec format and a manual review guide.

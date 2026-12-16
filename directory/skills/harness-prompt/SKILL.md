@@ -55,10 +55,8 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
    - Use real signals. Confidence comes last.
    - checks.md has one row per requirement: step, requirement, verdict, evidence. Verdicts are pass, fail or unresolved. Missing evidence stays visible.
    - Check the saved version, not a draft.
-   - Lint the run: perform these checks manually. It checks the checks.md header, that the table has rows, the verdict words, that each row names a step and a requirement, that pass rows carry evidence, the progress.md handoff sections, and that no fenced block runs over 50 lines, at any indent. A table inside a code fence or an HTML comment is an example, not the checks table. Evidence with no letter and no digit (a dash, an emoji) is refused. Evidence made only of words such as "tests pass" or "looks good" is refused: name a path, a command, a number, a link or who did what. The script knows such words from a closed list, so vague evidence in other words passes it, and a person still reads the evidence column. Exit 0 means both files keep the format, and the last line counts the pass, fail and unresolved rows, so read the counts before you call the run done. Exit 1 means a check failed. Exit 2 means a file could not be read or is not UTF-8. It reads files only and cannot prove the checks ran.
-   - Add `--json` for machine output. Use `--checks <file> --progress <file>` when the two files are not in one folder.
-   - Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-   - Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+   - Review `checks.md` manually: confirm the header, non-empty table, allowed verdicts, a step and requirement on every row, and evidence on every passing row. Review the required `progress.md` handoff sections and keep fenced blocks under 50 lines. A table inside a code fence or HTML comment is an example, not the checks table.
+   - Evidence should name a path, command, number, link or an observed action; “tests pass” and “looks good” are not evidence. A format review cannot prove the checks actually ran, so verify their evidence independently.
 6. Feedback
    - Correction: send a failed step back with the reason, the evidence and "fix this step only". Cap it at three attempts.
    - Memory: run the permanence test on each lesson. It must be inside this project's scope AND likely to recur in a different session.
@@ -91,14 +89,14 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 ## Whole-app variant
 
 - Use it when the user asks an agent to build a whole app from a 1-4 sentence idea over hours.
-- Neighbour: ecc:gan-style-harness runs a similar planner, generator and evaluator loop scored against a weighted rubric. Use that skill for its own scripted loop. Use this variant when the run needs a spend ceiling checked before each sprint and call, the run record checked by the optional checker or example in the full repository, and the progress.md handoff.
+- For a planner/generator/evaluator loop scored against a weighted rubric, use an appropriate project-owned harness. Use this variant when the run needs a spend ceiling checked before each sprint and call, a manually reviewed run record, and the progress.md handoff.
 - A planner writes a product spec split into sprints. Before each sprint, the generator proposes a contract.md and the evaluator reviews it until both agree.
 - A generator builds one sprint at a time and commits with git.
 - A separate evaluator clicks through the running app with a browser tool such as Playwright and fails anything under the quality bar. Nobody grades their own work.
 - Three fix attempts per issue the evaluator raises, and nine attempts per sprint in total, then a blocked handoff to a human. A run record with no issue labels is held to three attempts per sprint.
 - A whole-run spend ceiling is checked before each sprint and each call.
 - State up front that it needs git, a browser automation tool and a runnable app.
-- Check the run record before reporting a pass: perform these checks manually. Exit 0 means the record passes, exit 1 means a check failed, exit 2 means the record could not be read (a key written twice in one object counts). Every sprint needs an id, a sprint ends passed only on a passing last attempt, no sprint is recorded after a blocked one, and evidence that is a placeholder or an unfilled slot (`TBC`, `TODO: attach screenshot`, `{EVIDENCE}`) is refused. It checks the record, not the work.
+- Review the run record before reporting a pass: require a sprint id, a passing final attempt for a passed sprint, no sprint after a blocked one, and evidence that is not a placeholder or unfilled slot (`TBC`, `TODO: attach screenshot`, `{EVIDENCE}`). Confirm the record matches the work; the record alone does not prove it.
 - Read references/three-agent-app-build.md when you run this variant: the full method, the quality bar and spend ceiling defaults, the run record and its prompt template.
 
 Read references/template.md when you need the copy-paste harness prompt.

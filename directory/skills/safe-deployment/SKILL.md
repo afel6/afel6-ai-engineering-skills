@@ -1,6 +1,6 @@
 ---
 name: safe-deployment
-description: "Use when planning how a change reaches production: CI and environment gates, rolling vs canary vs blue-green, pre-registered rollback thresholds, what a kubectl rollback restores, feature-flag lifecycle, deploy freezes. Not for Dockerfile or CI YAML (ecc:deployment-patterns), migration safety (database-design) or running an incident (incident-response)."
+description: "Use when planning how a change reaches production: CI and environment gates, rolling vs canary vs blue-green, pre-registered rollback thresholds, what a kubectl rollback restores, feature-flag lifecycle, deploy freezes. Not for Dockerfiles or CI configuration, migration safety (database-design) or running an incident (incident-response)."
 ---
 
 # Safe Deployment
@@ -88,12 +88,9 @@ This skill does not repeat the other skills. For the security gate before launch
 
 ## The release record
 
-- Every production deploy writes a release record before it starts, and a script checks it, not memory. The record is a JSON file, and the executable standard for this skill is `optional reference in the full repository`: the skill tells you what a safe release must contain, and the script fails the build when the record does not contain it. Read references/release-record.md for the field names and an example record that passes.
+- Every production deploy writes a release record before it starts. This bundle contains no release-record checker, so have the release owner review the record against `references/release-record.md` before deployment.
 - The record must contain a version, a rollback plan naming the mechanism and the target revision, pre-registered canary thresholds with the time they were registered and the time the deploy started, a migration-safety attestation, and a flag inventory. (Full detail in `references/worked-checks.md`.)
-- The script checks the record, not the system. (Full detail in `references/worked-checks.md`.)
-- Worked check: perform these checks manually and confirm it exits 0. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). Then read the output and confirm the number of checks beside the verdict matches the record: a pass on a record with no canary section is not a pass, it is a missing section, and the script says so.
-- Exit code 0 means no failing check. 1 means a check failed, which includes a record that cannot be read. 2 means the path does not exist, a folder does not hold exactly one `.json` file, or the waivers file cannot be read. Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-- To waive a reviewed finding, pass `--waivers <file>`. Use `optional reference in the full repository` as the starter template: each waiver needs a reason, an owner and an expiry date (one without them is skipped with a warning and waives nothing), and no waiver covers a record that could not be read. When the file has more than one finding with the waiver's id, add `"finding"` with text from the message of the one finding it covers; without it the waiver waives none of them, so a waiver for a warning cannot hide a failure.
+- The record documents intent; it does not prove that the live system follows it. Verify the deployed version, rollback target, canary observations, migration behavior, feature flags and freeze exceptions against the actual system. If a concern is accepted, document the reason, owner, scope and expiry; an exception must not cover an unreadable or incomplete record.
 
 ## Worked checks and failure modes
 

@@ -1,6 +1,6 @@
 # Other languages: selection, detection and locale profiles
 
-English is the default language of this skill and of the checker (`default_lang` is `en`). Every other language is a supported locale: it gets its own way of being chosen, its own normalisation profile, its own slices and limits, and its own voice. Arabic is worked through in `references/arabic.md`.
+English is the default language in this skill. Every other language is a supported locale: it gets its own way of being chosen, its own normalisation profile, its own slices and limits, and its own voice. Arabic is worked through in `references/arabic.md`.
 
 ## Choose the language: explicit first, detection second
 
@@ -8,7 +8,7 @@ English is the default language of this skill and of the checker (`default_lang`
 - **Auto-detect when you must,** and treat it as a classifier with errors of its own: run it on your audio, per accent and channel, and keep its confusion matrix. Short utterances ("yes", "OK", a name) are the hardest to detect.
 - **Fall back on low confidence.** Below a confidence you set from that measurement, keep the session's language, or the default, and ask ("Would you like to continue in English or Spanish?") instead of switching on a guess. Never switch the reply language on one uncertain turn.
 - **Keep the decision in the logs** beside the transcript (chosen or detected, the confidence, the fallback taken), so a bad slice can be traced to a wrong language.
-- **Tag the eval pairs with the language that was spoken,** not the one detected; score the detector on its own. The checker trusts `lang`.
+- **Tag the eval pairs with the language that was spoken,** not the one detected; score the detector on its own. Review the tag against the source audio.
 
 ## Code-switching
 

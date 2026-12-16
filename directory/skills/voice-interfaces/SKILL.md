@@ -75,7 +75,7 @@ Details: `references/accessibility-and-privacy.md`.
 - Tag every utterance with its language and slices, decide the required slices and their minimum size before you look at results, keep speakers apart, and freeze the test set.
 - Gate in CI on per-language and per-slice WER and CER limits and on the latency budget; a paired test in `evals-and-testing` decides whether a change is a win.
 
-Details: `references/eval-set-and-checker.md`.
+Details: `references/eval-set-and-review.md`.
 
 ## 9. Other languages, Arabic included
 
@@ -85,13 +85,8 @@ Details: `references/eval-set-and-checker.md`.
 
 Details: `references/locales.md`, `references/arabic.md`, `references/bidi-display.md`.
 
-## 10. Run the checker
+## 10. Review the evaluation
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no evaluator. Use `references/eval-set-and-review.md` to review the evaluation files and criteria manually. Confirm every language has a declared profile; every reported WER/CER names its normalization; Arabic WER is accompanied by CER; reported figures can be recomputed; required slices are present; error rates meet the predeclared limits; right-to-left display text is handled safely; and measured stage percentiles meet the latency budget.
 
-It prints the profile per language, WER and CER overall, per language and per slice, latency percentiles per stage, then runs `VOI-01`–`VOI-09`: a declared profile for every language (`VOI-01`), a normalisation named beside every reported figure and CER beside Arabic WER (`VOI-02`), reported figures recomputed (`VOI-03`), required slices present (`VOI-04`), WER and CER limits (`VOI-05`), right-to-left display strings (`VOI-06`–`VOI-08`, Arabic or right-to-left text, or a line with an RLO override), and the latency budget (`VOI-09`). Exit `0` no failing check (`--strict` also fails warnings), `1` a check failed, `2` bad usage or an unreadable or malformed file, one line and no traceback. Formats, defaults and what it cannot check: `references/eval-set-and-checker.md`.
+Compare results with the source audio and verify the reports against the underlying data. A file-level review cannot prove that the profile fits the speakers, that the evaluation set is representative, or that a reported measurement reflects production.

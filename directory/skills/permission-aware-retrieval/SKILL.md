@@ -55,25 +55,17 @@ Log one record per query: query id, time, principal, tenant, filter mode, `k`, h
 
 Keep these seven adversarial tests in CI, each with the expected result written first: `cross_tenant`, `revoked_user`, `removed_group`, `document_moved`, `cache_poisoning` across principals, `prompt_injection` asking for another user's data, and `citation_leak`. Setup, steps and pass conditions are in `references/adversarial-tests.md`.
 
-## 6. Executable check
+## 6. Review the access path
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no executable checker. Use `references/input-format.md` to understand the manifest and log fields, then manually verify each stage from authorization to model context:
 
-Python 3.10+, standard library only. On Windows call it with `python` (a stock install has no `python3`); elsewhere use `python3` if `python` is missing. The window and the rate above are illustrative own settings, not recommendations. Inputs, and a worked example that passes, are in `references/input-format.md`. Checks (`PAR-01`–`PAR-09`):
+- Every document and chunk has tenant, ACL and ACL version metadata; chunk references resolve; ids are unique; and each namespace belongs to one tenant.
+- Chunks are no wider than their source documents and their ACL versions match.
+- Every returned, cited, contextual or suggested id is readable by the principal. Citations come from the returned set; any leak fails the review.
+- Post-filter queries record `k` and the number trimmed, report shortfalls, and never fill gaps with unauthorized results.
+- Cache keys include tenant and permission scope. No key is shared across tenants or permission sets.
+- Confirm each ACL change reaches the index within the stated window.
+- Audit records include the fields in the reference format, and the number considered is not below the number returned and trimmed.
+- Every adversarial class has a test and every test has an expected result that was checked.
 
-- `PAR-01` every document and chunk carries tenant, ACL and ACL version; chunks point at real documents; ids are unique; a namespace holds one tenant; a principal id that is also a group id is a warning.
-- `PAR-02` no chunk is wider than its document. `PAR-03` chunk and document ACL versions match.
-- `PAR-04` every returned, cited, context or suggested id is readable by the principal, and every cited id comes from the returned set; any leak fails.
-- `PAR-05` post-filter queries record `k` and `trimmed`; the k-shortfall is reported, and fails above `--max-shortfall-rate`.
-- `PAR-06` cache keys carry the tenant and the permission scope (no ACL or index version is a warning), and no key is shared across tenants or permission sets.
-- `PAR-07` no ACL change took longer than the stated window to reach the index.
-- `PAR-08` audit-log fields are present and `considered` is not below the ids returned and trimmed; retrieved text under a known field name, at any depth, is a warning.
-- `PAR-09` every adversarial class has a test and every test passed.
-
-Exit `0` no check failed (`--strict` also fails warnings), `1` a check failed, `2` bad usage or unreadable or malformed input, as one line with no traceback.
-
-Not checked, needs a human: whether the manifest and the log tell the truth about the live index, whether the identity provider's groups are right, leaks through channels the log does not record (scores, facets, embeddings, errors), retrieved text logged under a field name PAR-08 does not know, and whether the tests attack hard enough. A passing run means only that these checks passed.
+Verify the manifest and log against the live index and identity provider. Include leak channels not captured by the log, such as scores, facets, embeddings and errors. A test set must exercise realistic attacks; a checklist alone is not proof of enforcement.

@@ -1,6 +1,6 @@
 ---
 name: vibecode-security
-description: "Use when auditing a web app an AI assistant built (Next.js, Vite, Supabase, Prisma) before it ships, or setting one up: secrets out of client code, tokens in localStorage, missing RLS/IDOR, raw SQL, prompt injection, local AI servers on 0.0.0.0, dependency cooldown, cross-account leak tests on staging. Not for one diff (ecc:security-review) or the launch record (launch-security-checklist)."
+description: "Use when auditing a web app an AI assistant built (Next.js, Vite, Supabase, Prisma) before it ships, or setting one up: secrets out of client code, tokens in localStorage, missing RLS/IDOR, raw SQL, prompt injection, local AI servers on 0.0.0.0, dependency cooldown, cross-account leak tests on staging. Not for a focused review of one code diff or the launch record (launch-security-checklist)."
 ---
 
 # Vibecode Security
@@ -11,7 +11,7 @@ Set up and audit a web app an AI assistant built, so it does not ship with the u
 
 | Risk | Check first | Detail |
 |---|---|---|
-| Secrets in client code | Run the script; look for NEXT_PUBLIC_ / VITE_ secrets | Before you build |
+| Secrets in client code | Review client-bound code and public environment prefixes for secrets | Before you build |
 | Stolen login token | `localStorage.getItem` in login code | Auth |
 | Other users' data | Server-side ownership check in every handler; RLS where queries run as the user; cross-account leak test | Database, Leak test |
 | SQL injection | `$queryRawUnsafe`, `Prisma.raw`, string-built SQL | Queries |
@@ -74,17 +74,13 @@ Run it only on staging, with test accounts you created. Never run it against pro
 - Delete test, on a throwaway record that B owns: `fetch('/api/invoices/2', {method: 'DELETE'}).then(async r => console.log(r.status))`, then read it back as B. If it is gone, the app leaks deletes.
 - Changing the id in the address bar covers GET only. Fix a leak with a server-side check in every handler: the signed-in user must own the record or its tenant, and the user and tenant come from the session, never from the request body or URL. RLS is a second layer only where queries run as the end user (for example the Supabase client with the user's JWT). A Supabase secret key bypasses RLS only when the request carries no user JWT (the token that identifies the signed-in user); with one, the request runs under that user's RLS policies. The legacy `service_role` key bypasses RLS too: Supabase calls it the legacy version of the secret key and is deprecating it in early 2027, so prefer a secret key. A superuser and the table owner bypass RLS too. Connect Prisma as a role that cannot bypass RLS: if its role owns the tables, RLS applies to it only when the table has `FORCE ROW LEVEL SECURITY`.
 
-## Run the audit
+## Review the app before release
 
-Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
+This bundle contains no executable security auditor. Review the project source, configuration, dependency inventory and staging behavior manually; a search for known patterns is useful but cannot prove a path safe.
 
-- perform these checks manually checks the greppable items (localStorage tokens, public-prefix secrets, raw SQL, `Math.random` tokens, `alg: none`, source maps, exposed `.git`, hardcoded secrets, 0.0.0.0 binds, CORS open to every origin with credentials, `dangerouslySetInnerHTML` fed with a non-constant value, debug mode left enabled, a fast password hash such as MD5 or SHA-1, a session cookie without HttpOnly or Secure) and exits 1 on a failure.
-- Seven checks are warnings, not failures, and a run with only warnings exits 0 (the report says so in one line): VIB-05 JWT `alg: none`, VIB-06 view without `security_invoker`, VIB-09 and VIB-12 hardcoded secret, VIB-10 0.0.0.0 bind, VIB-14 raw HTML, VIB-15 debug mode. A live key in code is therefore exit 0 without `--strict`. Before a launch run with `--strict` and fix, waive or ignore each one in writing.
-- Exit code 2 means the scan gives no verdict, with or without `--strict`: the path holds no readable source file, or the scan could not read part of it. In the second case it still prints its findings for the files it read, then one line on stderr naming the paths. Exit code 3 means the script itself crashed. Treat either result as not checked and report the error text.
-- perform these checks manually also fails on warnings (exit 1). Do not ship on a partial scan.
-- perform these checks manually omits excerpts. Use it when you share output.
-- perform these checks manually prints the same findings as JSON, for a CI step or another tool to read.
-- To waive a reviewed finding, pass `--waivers <file>`. Use `optional reference in the full repository` as the starter template: each waiver needs a reason, an owner and an expiry date.
-- The script finds a secret; it does not rotate it. See Before you build for what to do next.
-- Read references/audit-script.md when a scan reports coverage gaps or you need the limits of a check.
-- The rest of the checklists need a manual pass. Run `/security-review` before every commit, re-run the audit after each fix, and block the launch on any failing item.
+- Search for client-side tokens, public-prefix secrets, raw SQL, weak random tokens, `alg: none`, source maps, exposed `.git` data, hardcoded credentials, `0.0.0.0` binds, permissive credentialed CORS, unsafe HTML insertion, debug mode, fast password hashes and cookies missing `HttpOnly` or `Secure`.
+- Review views and database policies for tenant isolation, and exercise the cross-account read, write and delete tests in the staging leak test above.
+- Review prompt injection, SSRF, browser-controlled prices, rate limits and authorization paths manually; these require context beyond pattern matching.
+- Fix each finding or record a waiver with its reason, owner and expiry date. Revisit and remove waivers when they expire.
+- A source review cannot rotate an exposed secret or prove runtime behavior. If a secret leaked, revoke it at the provider, rotate it, inspect use of the old key and then remove it from the repository.
+- Read `references/audit-script.md` for additional examples of source patterns and their limitations. Run your organization’s approved security review and block release on unresolved critical or high-risk issues.

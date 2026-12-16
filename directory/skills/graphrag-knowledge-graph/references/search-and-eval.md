@@ -41,6 +41,6 @@ Sections 6 and 8 of the skill in detail. Reported results here are the sources' 
 - The LazyGraphRAG post reports comparable answer quality to GraphRAG global search at more than 700 times lower query cost (vendor self-eval, 5,590 news articles, 100 synthetic questions).
 - The BenchmarkQED post reports LazyGraphRAG with higher win rates than a vector RAG baseline in nearly all of its comparisons (vendor self-eval, 1,397 news articles, 200 questions).
 
-## Eval file for the checker
+## Manual evaluation record
 
-Write one question per line with its scope and each system's answer and citations; the format is in export-format.md. GraphRAG's own answers cite `[Data: Sources (...), Reports (...), Entities (...)]` by short id: map them to `cited_chunks` and `cited_summaries` as export-format.md says, or a grounded answer fails `GRG-10`. The checker tests that both scopes are present, that citations point at live chunks or existing summaries, and that the comparison is paired. It does not score the answers.
+Write one question per line with its scope and each system's answer and citations; the format is in `export-format.md`. GraphRAG's own answers cite `[Data: Sources (...), Reports (...), Entities (...)]` by short id: map them to `cited_chunks` and `cited_summaries` as `export-format.md` says. Manually confirm both scopes are present, citations point at live chunks or existing summaries, and the comparison is paired. This record format does not score the answers.

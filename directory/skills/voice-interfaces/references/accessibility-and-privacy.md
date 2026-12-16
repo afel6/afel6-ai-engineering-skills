@@ -33,4 +33,4 @@ This is engineering guidance, not legal advice. Check the law of every place you
 
 ## Sources
 
-WCAG 2.2 (W3C); WebVTT: The Web Video Text Tracks Format (W3C); GDPR text on EUR-Lex (Articles 4(14) and 9); EDPB Guidelines 02/2021 on virtual voice assistants (title and adoption date read on the EDPB page; the guideline text itself was not opened); Reporters Committee for Freedom of the Press, California Reporter's Recording Guide (a summary, not the statute). Statuses are in the repository's source notes in the full repository.
+WCAG 2.2 (W3C); WebVTT: The Web Video Text Tracks Format (W3C); GDPR text on EUR-Lex (Articles 4(14) and 9); EDPB Guidelines 02/2021 on virtual voice assistants (title and adoption date read on the EDPB page; the guideline text itself was not opened); Reporters Committee for Freedom of the Press, California Reporter's Recording Guide (a summary, not the statute). Confirm privacy and accessibility obligations against current official sources.

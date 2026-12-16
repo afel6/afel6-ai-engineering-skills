@@ -1,6 +1,6 @@
 # Schema design, constrained output and bounded repair
 
-Sources are named by title. Their links, and what was read, are in `source notes in the full repository` at the root of the afel6-ai-engineering-skills repository this skill comes from; that file is not installed with the skill.
+Sources are named by title. Verify each claim against the named source and keep the link and review notes with the project that uses the skill.
 
 ## The schema is the contract
 
@@ -31,7 +31,7 @@ JSON Schema 2020-12 keeps these apart: `required` checks only that a key is pres
 
 ## Getting schema-shaped output from Claude
 
-Send the schema as `output_config.format` with `type: "json_schema"` (the older `output_format` parameter is deprecated), or pass a Pydantic model to the Python SDK's `messages.parse()`, which sends it the same way. Mark tools whose inputs must match a schema with `strict: true`. Model ids, parameters and SDK calls change: before writing the request, load the `claude-api` skill if it is installed, for current model ids, `output_config.format` and `tool_choice` rules, or check the provider's current docs.
+Send the schema as `output_config.format` with `type: "json_schema"` (the older `output_format` parameter is deprecated), or pass a Pydantic model to the Python SDK's `messages.parse()`, which sends it the same way. Mark tools whose inputs must match a schema with `strict: true`. Model ids, parameters and SDK calls change: check the provider's current API documentation before writing the request.
 
 The schema file keeps every constraint the validator and the evaluator check. The request sends a copy without the constraints the API refuses, with the file's `$defs` moved to the root of the request schema, where `#/$defs/...` references resolve:
 

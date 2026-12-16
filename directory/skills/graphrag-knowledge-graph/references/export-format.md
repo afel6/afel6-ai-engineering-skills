@@ -1,6 +1,6 @@
-# Export format for `optional reference in the full repository`
+# Graph export format and manual review
 
-The checker reads one graph export and, with `--eval`, one eval file. It judges the export, not the store behind it: a section the export leaves out is not checked, and the run says so (`not checked` on the OK line, `not_checked` in `--json`).
+Use this format to review one graph export and, when available, one evaluation file. The export does not prove the store behind it is correct: identify and report any section or behavior the export leaves out.
 
 ## The export
 
@@ -33,8 +33,8 @@ JSON form: one object with the sections below. JSON Lines form: one object per l
 - An id is a non-empty string or a whole number; `41` and `"41"` name one record. `true`, `1.0` and `""` are not ids.
 - `level`, `graph_version`, `updated_at` and `built_at` are whole numbers of 0 or more; a boolean, a fraction, `NaN` or an infinite number is not.
 - A list of ids is a JSON array of ids. Other fields (`description`, `text`, embeddings) are ignored.
-- `chunks` and `entities` are required; an export with no entity has nothing to check and exits 2. A missing `relations`, `communities` or `summaries` section turns off the checks that need it.
-- A top-level key outside this table, such as `relationships`, is a `GRG-01` warning: a misspelt section is a check that does not run.
+- `chunks` and `entities` are required; an export with no entity cannot establish graph quality. If `relations`, `communities` or `summaries` is missing, record the corresponding review as not covered.
+- A top-level key outside this table, such as `relationships`, may indicate a misspelled section; resolve it before review.
 
 ## The eval file
 
@@ -60,14 +60,14 @@ GraphRAG's own search cites records by short id, as in `[Data: Sources (15, 16),
 - **`GRG-01` structure.** Every record is an object with its required fields of the right types; ids are unique within a section; a JSON Lines `kind` is one of the six. A record with a bad field is reported and the bad field is left out of the other checks.
 - **`GRG-02` provenance.** Every entity and relation has at least one source chunk, and every chunk it cites exists and is not `deleted`.
 - **`GRG-03` dangling relations.** `source` and `target` are existing entity ids.
-- **`GRG-04` likely duplicates (warning).** Two entities share a type and a name after normalisation: NFKD; combining marks dropped after a Latin, Greek, Cyrillic, Arabic or Hebrew letter (accents, vowel points) and kept after any other, where they are part of the word (a Devanagari or Thai vowel sign); the Arabic tatweel dropped; NFKC; case-folded; every run of characters that are not letters, digits or marks read as one space. Names that differ only in symbols, such as `C`, `C++` and `C#`, therefore share a key: mark them `distinct_from`. NFKD also splits some letters that are distinct in their own alphabet into a base letter and a mark, so `й` and `и`, `ї` and `і`, `ё` and `е`, `ñ` and `n`, and `ö` and `o` share a key too: `Мой Банк` and `Мои Банк`, or `Peña` and `Pena`, are reported as likely duplicates, and under `--strict` that warning fails the run. Mark such a pair `distinct_from` when they are two entities. A pair is not reported when either side lists the other in `distinct_from`. A group of more than 50 such entities is reported once, without the pair test.
+- **`GRG-04` likely duplicates (warning).** Review entities with the same type and names after Unicode normalization, case folding and punctuation removal. Names that differ only in symbols, such as `C`, `C++` and `C#`, may share a key; list genuinely distinct entities in `distinct_from`. Normalization can also merge distinct letters, so review examples such as `й` and `и`, `ї` and `і`, `ё` and `е`, `ñ` and `n`, and `ö` and `o` rather than merging blindly.
 - **`GRG-05` membership.** Every member is an existing entity, no community is empty or lists a member twice, and no entity is a member of two communities on one level. An entity in no level-0 community is a warning: no community summary covers it, so global search cannot see it (GraphRAG's `use_lcc` leaves out every entity outside the largest connected component).
 - **`GRG-06` hierarchy.** A level-0 community has no parent; any other has an existing parent exactly one level up; every member of a child is a member of its parent.
 - **`GRG-07` summary grounding.** A summary's community exists; it names at least one entity and every one is a member; it cites at least one chunk, and every cited chunk exists, is not deleted and is evidence of the community (cited by a member entity, or by a relation whose two ends are members). When the export has a `summaries` section, a community with no summary is a warning: global search cannot use it.
-- **`GRG-08` staleness.** A summary's `built_at` is not below its community's `updated_at` or any member entity's `updated_at`, and not above `graph_version`; no record's `updated_at` is above `graph_version`. A summary with no `built_at` in an export that has versions is a warning. With no version anywhere the check is named as not run.
+- **`GRG-08` staleness.** A summary's `built_at` is not below its community's `updated_at` or any member entity's `updated_at`, and not above `graph_version`; no record's `updated_at` is above `graph_version`. A summary with no `built_at` in an export that has versions needs review. Without version data, staleness is not established.
 - **`GRG-09` eval coverage.** Every question has a unique id, non-empty question text and a valid scope, and the file holds at least one local and one global question.
 - **`GRG-10` eval citations.** Every answer has text and cites at least one chunk or summary; each cited chunk exists in the export and is not deleted, and each cited summary exists.
-- **`GRG-11` paired comparison.** Every system that answers any question answers every question. One system only is a warning: there is no plain vector RAG arm to compare with. With no answers the check is named as not run.
+- **`GRG-11` paired comparison.** Every system that answers any question answers every question. One system only means there is no plain vector RAG arm to compare with. With no answers, a system comparison has not been performed.
 
 ## Mapping GraphRAG's output tables
 
@@ -86,14 +86,8 @@ GraphRAG writes parquet tables. Read them with your own tooling and write this e
 | `summaries[].source_chunks`, `entities` | The report table holds no chunk ids: take `source_chunks` from `communities.text_unit_ids` of the same community, and `entities` from the entities the report cites, which it cites by `human_readable_id`: map each to its `entities.id`. Drop `+more`; a reference lists at most five ids. A report whose context was too long is written from its sub-communities' reports and may cite only `Reports (n)`, where `n` is a sub-community's `community` number: take its `entities` from those sub-communities' `communities.entity_ids` (all members of this community, as `GRG-06` checks), or list the report for review. Never write an empty `entities`: `GRG-07` fails it |
 | `updated_at`, `built_at`, `graph_version` | GraphRAG keeps an ISO 8601 `period` instead: number your index runs and write the run that last changed each record |
 
-## Output and exit codes
+## Manual review and limitations
 
-Text output is one line per finding, `FAIL  GRG-03  graph.json  relations[0] r1 target e9 is not an entity` (a JSON Lines finding names its line, `graph.jsonl:14`), then on success one OK line that names what was not checked. In text output, on stdout and on the stderr line for a bad argument or for input the checker cannot use, every control, format character (bidi, zero-width, tag), line or paragraph separator and other default-ignorable character (such as a variation selector or the combining grapheme joiner) is printed as an escape such as `\u202e`; a message or error over 1,000 characters keeps its first and last 500. `--json` prints `export`, `eval`, `counts` (records per section), `failed`, `warnings`, `not_checked` and `findings`, with characters as read and escaped only where JSON requires it: escape them before you show a message to a person or an agent; each finding has `id`, `severity`, `file`, `line`, `message`, `evidence` and `remediation`.
+Validate the file as strict UTF-8 JSON or JSON Lines. Reject duplicate keys, malformed values, empty or missing required sections, and invalid references between chunks, entities, relations, communities and summaries. Record each finding with its file, line or record id, evidence and remediation. Escape control and bidirectional characters before displaying untrusted names or messages.
 
-| Exit | Meaning |
-| --- | --- |
-| `0` | No failing check. Warnings are printed. |
-| `1` | At least one check failed, or a warning under `--strict`. |
-| `2` | Bad usage; a missing, unreadable or non-UTF-8 file; malformed JSON or JSON Lines; a key stated twice in one object; a number too long to read; a section that is not a list; an export with no entity; an eval file with no question; for `--self-test`, a missing `optional reference in the full repository`; an internal error. One line on stderr, no traceback. |
-
-`--self-test` runs one clean export and eval and one planted fault per check, kept in `optional reference in the full repository` beside the script, and prints one line with the count of cases that behaved.
+The export cannot prove that source extraction was accurate, a citation supports its claim, a merge was correct, the evaluation questions are representative, or omitted data is safe. Compare important records with the live store and original sources.

@@ -50,11 +50,10 @@ AtlasKV has an official code release, linked from the paper: https://github.com/
 
 - Commit a fixed question set, with expected answers and supporting sources, before you run anything.
 - Select questions before the baseline runs, never by its result. A question the baseline fails stays in and counts against it.
-- Run the keyword floor first: perform these checks manually. It ranks facts by Jaccard keyword overlap and joins the top-k. It has no BM25 or dense retriever and no generator, so it is a minimum bar, not a RAG system.
-- Exit code 1 with one line means the fact set was refused or nothing was scored (no held-out question, a split value other than train or held_out, an empty answer). Exit code 2 means a bad option, such as `--top-k` below 1 or `--show-misses` below 0. `--json` prints the report as JSON and `--show-misses N` sets how many missed questions are listed (0 lists none).
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-- Run your real RAG pipeline (its own retriever and generator) on the same frozen held-out questions. Have it return the documents it used, and score each answer with score_generated_answer in `optional reference in the full repository`. Without this arm, report the result as "beats a keyword floor", never "beats RAG".
-- Score every arm with the same three results: answer correctness, source coverage, joint success. The command line scores only the keyword floor; references/eval-protocol.md shows how to call score_generated_answer for the memory model and your RAG pipeline.
+- Run a simple keyword-overlap baseline first. It ranks facts by Jaccard keyword overlap and joins the top-k. It has no BM25 or dense retriever and no generator, so it is a minimum bar, not a RAG system.
+- Ensure the fact set and held-out questions are valid, non-empty and scored exactly once. Record invalid, missing or unscored cases rather than silently dropping them.
+- Run your real RAG pipeline (its own retriever and generator) on the same frozen held-out questions. Have it return the documents it used, and manually score each arm according to `references/eval-protocol.md`. Without this arm, report the result as "beats a keyword floor", never "beats RAG".
+- Score every arm with the same three results: answer correctness, source coverage and joint success. Apply the same rubric and normalization to the keyword floor, memory model and RAG pipeline.
 - Score on the held-out split only.
 - Report single-document and multi-document questions separately, never pooled.
 - The bar is joint success, not answer accuracy alone. The memory model must beat the keyword floor's joint success to be worth trialling, and your RAG pipeline's joint success to replace it.
@@ -64,7 +63,7 @@ AtlasKV has an official code release, linked from the paper: https://github.com/
 - After an update, check at least three unchanged answers about different triples.
 - Treat each paper's figures as the paper's claims until your own trial on your own data confirms them.
 - Read references/eval-protocol.md before you build the fact set or score either arm: the scorer rules (numbers, signs, units, negation, Unicode tokens) and a worked example.
-- The update-path trial in references/atlaskv.md has a reproducible fixture at `optional further reading in the full repository`, checked by the your project test suite with a stub encoder.
+- `references/atlaskv.md` describes a small update-path fixture. Repeat its before/after questions with a stub encoder, check that unchanged facts remain intact, then repeat with the intended encoder before relying on the result.
 
 ## Check before you ship
 

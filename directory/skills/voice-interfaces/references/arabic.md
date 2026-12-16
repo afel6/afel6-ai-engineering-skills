@@ -32,7 +32,7 @@ Dialect identification is hard: MGB-3 ran a five-class task (Egyptian, Levantine
 
 ## The Arabic profile
 
-Declare `"ar": "standard"` or every step. The checker applies NFC first and splits on white space last; the steps run in this order:
+Declare `"ar": "standard"` or specify every step. Apply NFC first and split on white space last; the steps run in this order:
 
 | Step | What it changes | Turn it off when |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ Declare `"ar": "standard"` or every step. The checker applies NFC first and spli
 
 - The alef, alef maqsura and ta marbuta mappings are the characters of CAMeL Tools' `normalize_alef_ar`, `normalize_alef_maksura_ar` and `normalize_teh_marbuta_ar`; its `dediac_ar` removes U+064B to U+0652 and U+0670 only. The Open Universal Arabic ASR Leaderboard removes punctuation and diacritics, normalises hamza and madda forms and turns Eastern Arabic digits Western; to compare with its numbers, match those steps and say what you did about ta marbuta and alef maqsura, which it does not mention.
 - Read a generic normaliser before you reuse it on Arabic. Whisper's `BasicTextNormalizer` replaces every mark, symbol and punctuation character with a space after NFKC, so a diacritised كَتَبَ becomes three letters; its diacritics option decomposes text (NFKD) and drops nonspacing marks, which also removes the hamza from أ and إ. Both were checked by running the same `unicodedata` operations on those words.
-- Normalisation cannot fix number words against digits (خمسة and 5), transliteration (ايميل and email) or dialect spellings with no standard (Egyptian ده and دا): give a second reference. The MGB-3 challenge collected four transcriptions per test utterance for that reason and scored a multi-reference WER; the checker scores the single closest reference, which is not the same number, so say which you report.
+- Normalisation cannot fix number words against digits (خمسة and 5), transliteration (ايميل and email) or dialect spellings with no standard (Egyptian ده and دا): give a second reference. The MGB-3 challenge collected four transcriptions per test utterance for that reason and scored a multi-reference WER; a single closest-reference score is not the same number, so state which you report.
 
 ## CER beside WER
 
@@ -73,8 +73,8 @@ Arabic writes clitics into the word: the conjunctions و and ف, the preposition
 
 ## Display
 
-Arabic transcripts on a screen need direction set per line and isolates around numbers and English words: `references/bidi-display.md`. Those rules, and the checker's `VOI-06` to `VOI-08`, apply only where Arabic (or other right-to-left) text is shown.
+Arabic transcripts on a screen need direction set per line and isolates around numbers and English words: `references/bidi-display.md`. Review those display rules only where Arabic (or other right-to-left) text is shown.
 
 ## Sources
 
-Open Universal Arabic ASR Leaderboard (arXiv:2412.13788); Arabic MGB-3 (Ali, Vogel and Renals, arXiv:1709.07276); MGB-2 (arXiv:1609.05625); Miao and McLoughlin (arXiv:1912.09003); Whisper (arXiv:2212.04356); MMS (arXiv:2305.13516); CAMeL Tools and Whisper normaliser source code; Glottolog's entries for Hijazi, Najdi and Gulf Arabic; DLA Piper's Data Protection Laws of the World pages for Saudi Arabia and the UAE (a law firm's summary, not the official text). Statuses are in the repository's source notes in the full repository.
+Open Universal Arabic ASR Leaderboard (arXiv:2412.13788); Arabic MGB-3 (Ali, Vogel and Renals, arXiv:1709.07276); MGB-2 (arXiv:1609.05625); Miao and McLoughlin (arXiv:1912.09003); Whisper (arXiv:2212.04356); MMS (arXiv:2305.13516); CAMeL Tools and Whisper normaliser source code; Glottolog's entries for Hijazi, Najdi and Gulf Arabic; DLA Piper's Data Protection Laws of the World pages for Saudi Arabia and the UAE (a law firm's summary, not the official text). Confirm legal requirements against current official legislation and seek qualified advice.

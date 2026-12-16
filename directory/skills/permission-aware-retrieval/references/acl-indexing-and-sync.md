@@ -73,8 +73,8 @@ ids. Use groups, not users, in filters; split very large lists as the engine's d
   reconciliation that compares source ACLs with the index, because events get lost.
 - Bump `acl_version` and set `acl_synced_at` on every write; keep `acl_changed_at` from the source.
 - State the staleness window you accept (your own setting; no source gives one that fits every
-  product) and measure the lag of every change against it. `optional reference in the full repository` PAR-07
-  fails a change that took longer, including one that has not arrived yet.
+  product) and measure the lag of every change against it. Escalate any change that takes longer,
+  including one that has not arrived yet.
 - Vendor sync is not instant. Azure's docs say ADLS ACL changes are picked up by a roughly daily
   automatic refresh or an explicit resync, and that permission refresh gives no immediate revocation
   and no corpus-wide freshness guarantee. Plan for that gap.

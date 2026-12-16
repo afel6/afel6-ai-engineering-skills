@@ -37,12 +37,12 @@ Family 3, "Hiding or distorting resource signals":
 8. No sense of time. A time limit the agent cannot see elapsing. Instead, show the real time and token limits it should plan around, and say whether to finish quickly or use the resources available.
 9. Boosters. Emphatic words (IMPORTANT, MUST, CRITICAL) used to push effort; the article: "Boosters are now a secondary, uncalibrated effort signal." Instead, set the effort parameter, and try higher effort before adding instructions. Article (provider self-eval): "be extra careful on every ticket" added a refund-history check and raised cost about 11% (1.59¢ to 1.77¢).
 
-## Run the audits
+## Review the harness
 
-- Claude Code instructions (CLAUDE.md, skills): run `claude update` in a terminal, then `/doctor prompt-audit` in a session.
-- A custom harness on the Claude Platform: `/claude-api prompt-audit` checks prompts, tool descriptions and skills; `/claude-api harness-audit` checks the harness code itself.
-- Audit the two layers separately. The claude-api skill's harness audit (skills/claude-api/shared/harness-audit.md in the anthropics/skills repository) reads harness code, not prompt text. Its prompt audit (shared/prompt-audit.md) reads prompts, skills and tool descriptions, framed as "'Every token earns its place' is the frame; 'make it short' is not."
-- Both produce a report, each finding with file:line, the pattern and a confidence, plus a proposed diff. They never apply edits without your consent, and "An audit that finds nothing should change nothing."
+- Read Claude Code project instructions and skills directly. For a custom harness, inspect the system prompt, tool descriptions, orchestration code and safety boundaries separately.
+- Use the bundled `agent-harness-audit` guidance to record findings with file, line, pattern and evidence. Propose changes for approval rather than applying a broad rewrite based on an audit label.
+- Re-review prompts and harness code separately: a code audit does not assess prompt text, and a prompt review does not establish that the harness enforces a boundary.
+- A review that finds no evidence of a problem should not trigger a speculative change.
 - The harness audit treats effort, max_tokens, caps, timeouts and budgets as per-model "values for a measurement to set, not guards to remove". Change them by measuring, never by deleting them.
 
 ## Keep what must stay

@@ -1,6 +1,6 @@
-# Recursive Improvement Loop — Run Record Schema and Checker Reference
+# Recursive Improvement Loop — Run Record Schema and Review Guide
 
-This reference documents the `run.json` record validated by `optional reference in the full repository` (`RIL-01`–`RIL-06`) and maps each check back to the upstream `google-research/harness2` implementation.
+This reference documents the `run.json` record and maps its fields to the upstream `google-research/harness2` implementation. Use it as a manual review guide; no run-record checker is included in this bundle.
 
 ## Minimal valid `run.json`
 
@@ -91,5 +91,5 @@ This reference documents the `run.json` record validated by `optional reference 
 ## What a passing check does not prove
 
 - It checks the run record, not the underlying execution: it cannot verify that the editor actually ran on `edit_ids`, that the network egress firewall blocked Hugging Face / GitHub during rollouts, or that the grading rubric is free from bias.
-- For statistical significance between baseline and winner on `holdout_ids`, pair this check with `evals-and-testing` (`optional reference in the full repository`).
-- For LLM-based grading of candidate outputs, calibrate the judge first with `judge-calibration` (`optional reference in the full repository`).
+- For statistical significance between baseline and winner on `holdout_ids`, use the paired comparison method in `evals-and-testing`.
+- For LLM-based grading of candidate outputs, calibrate the judge first with `judge-calibration`.

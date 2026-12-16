@@ -62,9 +62,8 @@ Read references/worked-example.md when you want a concrete example of the method
 - Add the limits beside the results, including what is still empty, unmeasured or synthetic only.
 - A strong README carries the problem, the approach, the demo, the architecture diagram, how to run it and a live video.
 - Keep the README honest, and remove any claim that has no committed result behind it.
-- Copy the verify template `optional reference in the full repository` into your repo, write one claim per committed number with the command that recomputes it from its source, and run it before every release: perform these checks manually (optional `--timeout SECONDS` and `--json`). The run passes only when every claim passes, and a claims file with zero claims fails. A claim that restates a number instead of recomputing it proves nothing. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-- Next to the template sit `optional reference in the full repository` (the claims file format) and a working example, `optional reference in the full repository` with its data file `optional reference in the full repository`. Try it: perform these checks manually prints three PASS lines and exits 0.
-- Verify exit codes: 0 every claim passed, 1 a claim failed, 2 the claims file is unusable (missing, not UTF-8, malformed, zero claims, duplicate ids, an unknown key, an empty or wrongly typed field) or `--timeout` is not a number above 0. Start Python commands with the word `{python}`, which stands for the Python running the template. No shell is run: a command string with `|`, `&&`, `;` or `>` outside quotes fails without being run, and so does a command that only prints (`echo`, `printf`, `true`).
+- Keep a project-owned claim register for every committed result. Each entry should state the claim, source data, exact recomputation method, expected value, date, and owner. Recompute the result from its source before each release; a claim that only repeats a number proves nothing.
+- Reject an empty, malformed or ambiguous claim register and any entry with a missing source or unverifiable result. Report which claims passed, failed or could not be checked.
 
 ## Deploy and monitor, briefly
 
@@ -98,9 +97,9 @@ Read references/worked-example.md when you want a concrete example of the method
 - Confirm the architecture is drawn and every data source, tool and review step is named.
 - Confirm the system runs from a fresh clone with the steps in the README, and the demo video shows the real system.
 - Confirm the measured results are committed with the set size, the split and the date, and the limits are stated beside them.
-- Confirm the verify run passes on every committed claim before the release goes out, and that no README number lacks a claim that recomputes it.
+- Confirm every committed claim has a source and was recomputed before release, and that no README number lacks supporting evidence.
 - Confirm tenant isolation tests pass where the project serves more than one tenant, and mark them not applicable with a written reason where it serves one user; monitoring is live and the alerts are set.
 - Confirm the demo and the signal for the intended audience — the post or video where that audience actually reads, on the timing that fits them — are ready to go out with the repo.
 - Confirm the two minute demo and the failure story are recorded and rehearsed.
 
-- This skill ships no checker that grades your project. The template at `optional reference in the full repository` is a starting point you adapt to your own claims: it proves only the claims you wrote, and a claim it never checks is a claim it never proves.
+- This skill provides review criteria, not a checker or a claim-register template. Your own register proves only the claims it actually recomputes; a claim it never checks is a claim it never proves.

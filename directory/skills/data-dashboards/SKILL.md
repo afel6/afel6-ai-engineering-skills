@@ -5,7 +5,7 @@ description: "Use when designing or reviewing dashboards people act on: decision
 
 # Data Dashboards
 
-A dashboard earns its place when someone changes a decision because of it. This skill is the design and the review of such a dashboard: what it is for, what each number means, how time and freshness are shown, which chart answers which question, who may see which rows, and how you prove the numbers are right. It ends with a checker that reads a dashboard spec. Detail lives in the references; this file holds the rules.
+A dashboard earns its place when someone changes a decision because of it. This skill is the design and the review of such a dashboard: what it is for, what each number means, how time and freshness are shown, which chart answers which question, who may see which rows, and how you prove the numbers are right. The references give a manual review standard for the dashboard specification.
 
 ## 1. Start from the decision and the audience
 
@@ -47,24 +47,15 @@ A dashboard earns its place when someone changes a decision because of it. This 
 - Mark model and prompt versions on the time axis, and show the date of the last eval run beside the pass rate.
 - Hand-offs: the metric names and emitting them belong to `otel-genai-tracing`; the cost-per-task arithmetic to `token-economics-and-caching`; the pass-rate method to `evals-and-testing`, and `judge-calibration` before an LLM judge's verdicts count. Detail: `references/llm-dashboards.md`.
 
-## 7. Executable standard: the optional checker or example in the full repository
+## 7. Review the dashboard spec
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no dashboard checker. Use `references/dashboard-check.md` to review the dashboard and metrics catalogue manually. Confirm the audience and decision are explicit; every panel metric has a definition, unit, owner, grain, numerator and denominator; latency uses percentiles; freshness is visible; thresholds have a source and sensible scale; charts avoid misleading encodings; color is not the only signal; contrast is adequate; shared dashboards enforce tenant filtering; and the time zone, window and partial periods are clear.
 
-- Python 3.10+, standard library only. On Windows run `python` or `py -3`; `python3` is often missing there.
-- The spec is one JSON file: the dashboard (audience, decision, time zone, freshness, tenant sharing, palette, panels) and the metrics catalogue. The format, each rule and the house defaults are in `references/dashboard-check.md`.
-- Checks `DSH-01`–`DSH-14`: audience and decision; panel metrics in the catalogue; definition, unit, owner and grain; numerator and denominator; latency as percentiles; freshness shown; thresholds sourced and on scale; chart anti-patterns; colour-only meaning; contrast; tenant filter on shared dashboards; time zone, window and partial periods; chart fits the question (warning); refresh faster than the data (warning).
-- Exit 0 no failing check; 1 a check failed (`--strict` also fails on warnings); 2 bad usage, an unreadable or malformed spec, or an internal error, as one line with no traceback.
-- It reads the spec, not the live dashboard: it cannot tell whether the numbers are right, whether the tenant filter holds, or whether the audience acts on it. A passing run means only that the implemented checks passed.
+Check that each chart answers the stated question and that refresh frequency does not exceed data freshness. Finally, compare the specification with the live dashboard and source data. A sound spec alone does not prove the displayed numbers or access controls are correct.
 
 ## 8. When another skill wins
 
 - Emitting spans, metrics and their names: `otel-genai-tracing`. Cost per task and cache savings: `token-economics-and-caching`. Reading load-test results: `load-testing`. Whether a change made the model better: `evals-and-testing`.
 - Alerting, paging and what to do when a panel goes red: `incident-response`, with SLOs and error budgets in `system-design-fundamentals`. Loads, data tests and freshness checks: `data-pipelines`. Schema, row-level security and slow queries: `database-design`.
 - Chart styling, palettes and plotting code in a given library: a general data-visualisation skill (such as `dataviz`) wins; use this skill for what the dashboard shows and whether it can be trusted.
-- Building the dashboard itself (an HTML page, or a Grafana or BI dashboard): a dashboard-building skill or the platform's own documentation wins. This skill supplies the metric definitions and the spec, and `optional reference in the full repository` reviews the result.
+- Building the dashboard itself (an HTML page, or a Grafana or BI dashboard): a dashboard-building skill or the platform's own documentation wins. This skill supplies metric definitions and a review spec; verify the result against the live dashboard.

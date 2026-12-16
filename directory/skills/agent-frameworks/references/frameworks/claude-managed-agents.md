@@ -9,4 +9,4 @@
   - It keeps session history until deleted.
   - It is not currently eligible for Zero Data Retention or a HIPAA BAA.
   - It is in beta on the Claude API, Amazon Bedrock, Claude Platform on AWS and Claude Models on Google Cloud (Anthropic managed). It is not listed for Vertex AI (Google managed) or Microsoft Foundry. Off the Claude API, some features and session behaviour differ (https://platform.claude.com/docs/en/managed-agents/overview).
-- Details and setup: the claude-api skill.
+- Details and setup: consult the provider's current API documentation.

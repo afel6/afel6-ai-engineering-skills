@@ -39,26 +39,19 @@ Cut avoidable context bloat during work without losing decisions, blockers, file
 
 - Observation masking (cost roughly halved against the raw agent, about `53%`, at a solve rate that matches LLM summarisation; JetBrains, arXiv:2508.21433, independent) and context editing (`84%`, Anthropic provider self-eval) are harness/provider features that skill text cannot enable. Prefer harnesses that mask/compact, but never report those figures as savings achieved by this skill.
 
-## 6. Executable standard
+## 6. Review the handoff record
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no executable checker. Use `references/record-format.md` and manually verify each record:
 
-The record is one JSON file; every field, every rule and what is left out is in `references/record-format.md`. Rules (`TAC-01`–`TAC-09`):
+- Keep working turns as labelled bullets within the format's word and sentence limits. Preserve code, diffs, tracebacks, quoted text and paths verbatim; fence other stack traces.
+- Preserve required decisions, blockers and numbers exactly. Do not round verified values; label percentages or gains with their source type or measurement method.
+- Use increasing turn ids without gaps. Do not remove or overwrite earlier turns when prior turns are supplied.
+- Include an explainer only when a deliverable was requested, and include it once with the required diagram, walkthrough and named sections.
 
-- `TAC-01` working turns are labelled bullets, at most `40` words and `3` sentences each, with no filler from the script's closed lists. Fenced blocks, unfenced unified diffs, Python tracebacks, `at`-frame stack traces, inline code, quoted text and paths are verbatim and never judged; fence any other stack-trace format.
-- `TAC-02` required decisions, blockers and numbers (optionally errors, paths, tests) appear verbatim.
-- `TAC-03` verified numbers appear exactly, not rounded and not after `~`/`about`/`roughly` (`0.874` beside `0.9`, or `212.7 ms` beside `213 ms`, is a warning: `--strict` fails it); a percentage beside a saving or gain word names its source type or how it was measured.
-- `TAC-04` turn ids are `T<number>`, increasing with no gap; earlier turns are not deleted or overwritten when `previous_turns` is given.
-- `TAC-05` an explainer in any mode needs `deliverable_requested: true`, there is one only, and it holds a fenced diagram, a walkthrough, and sections for architecture, models/tools with a pinned version, data and numbers.
+The reference format identifies additional fields and exclusions. Manually compare the conversation with the output; a compact handoff must not distort user wording or omit a blocker.
 - `TAC-06` before/after line and word counts are whole numbers and match recomputation.
 - `TAC-07` (when `handoff` is given) the four typed fields only, files named as paths, no decision repeated from `previous_handoff`.
 - `TAC-08` (when `reads` is given) every read is targeted and no unchanged file is read twice.
 - `TAC-09` no verbatim block or sub-agent return over `50` lines, no more than `2` passing-test lines, no diff that reprints unchanged lines (more than `6` in a row).
 
-The rest is not checked by the script, needs a human: paraphrased code, commands or errors that are not listed in `required_items`; numbers that are not listed in `verified_numbers`; filler outside the closed lists; the chat-terseness ceiling of section 1; the five-word note boundary and user-prompt compression; cache hygiene (section 3); harness or provider figures reported as skill savings (section 5); and whether the record itself is complete. Optional parts the record leaves out are named on the OK line as not checked.
-
-Exit `0` no failing check, `1` a check failed (`--strict` also fails on warnings), `2` bad input or internal error: fails closed with one clean line on stderr.
+The record is a review aid, not proof that the conversation meets every criterion. Manually check paraphrased code, commands or errors; unlisted numbers and filler; the chat-terseness ceiling of section 1; the five-word note boundary and user-prompt compression; cache hygiene (section 3); harness or provider figures reported as skill savings (section 5); and whether the record itself is complete. Name any omitted optional parts as not checked.

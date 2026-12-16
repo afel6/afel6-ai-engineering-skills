@@ -72,7 +72,7 @@ This skill does not repeat the other skills. For message queues, idempotency key
 
 ## Know the failure modes by their symptoms
 
-- A silent partial load shows as a run that succeeded with a row count below the source count and no error. Look at rows read versus rows written in the run manifest, and at the source count for the same window. A count that is close but not equal is worse than a count that is zero, because zero gets noticed. For a file source, list the input files in the manifest's `source_files` and record each as loaded, rejected or quarantined; the checker fails an input file in none of them.
+- A silent partial load shows as a run that succeeded with a row count below the source count and no error. Look at rows read versus rows written in the run manifest, and at the source count for the same window. A count that is close but not equal is worse than a count that is zero, because zero gets noticed. For a file source, list the input files in the manifest's `source_files` and record each as loaded, rejected or quarantined; manually investigate any input file in none of those lists.
 - Schema drift shows as a new column appearing, a column disappearing, or a type changing in the source, while the pipeline keeps running. Look at the source schema recorded in the manifest against the schema the loader expected. A loader that selects columns by position instead of by name breaks silently on a reordered source.
 - Late data shows as rows arriving after the window closed, so the daily total for a day changes after it was published. Look at the maximum event timestamp in the store against the run window, and at whether any row has an event date earlier than the last run's high-water mark.
 - Duplicate delivery shows as the same source row appearing twice with the same key, or twice with different keys because the key was generated at load time. Look at the count of distinct keys against the row count. A generated key hides duplicates by design, so never generate the dedup key at load time.
@@ -83,18 +83,18 @@ This skill does not repeat the other skills. For message queues, idempotency key
 
 ## Observe the run, not just the output
 
-- Write a run manifest for every run, in JSON, beside the data: pipeline name, run id, code version, schema version, source snapshot, window start and end, high-water mark, rows read, rows written, rows deduped, rows quarantined, the supersessions recorded on the run, and the result of every quality check with its threshold. Read references/pipeline-check.md for an example manifest and the keys the checker reads. A manifest is the pipeline's memory, and a pipeline without one has no past.
+- Write a run manifest for every run, in JSON, beside the data: pipeline name, run id, code version, schema version, source snapshot, window start and end, high-water mark, rows read, rows written, rows deduped, rows quarantined, the supersessions recorded on the run, and the result of every quality check with its threshold. Read `references/pipeline-check.md` for a sample manifest and manual review criteria. A manifest is the pipeline's memory, and a pipeline without one has no past.
 - Compare rows in against rows out on every run, and alert when the difference is larger than the declared tolerance. The comparison is the cheapest check in this skill, and the one most often skipped.
 - Classify every failure into one stage before fixing anything: extract, validate, transform, load, or check. Track failure counts by stage over time, and work on the stage with the most failures first. The rag-quality skill says the same about its own stages.
 - Never log full row content by default, because a log is a second copy of the data. Log ids, counts, keys and the failing check name. A trace that shows a filing id is useful; a trace that shows the filing text is a leak.
-- Worked check: run the manifest checker, perform these checks manually, against a fictional manifest for the filings pipeline, then against a manifest with a row-count mismatch and one with a failed check marked success. The good manifest must pass, the mismatch must fail with the counts beside the verdict, and the failed check marked success must fail, because a run cannot be both failed and successful. The checker is the executable half of this skill.
+- Worked check: review the fictional manifest for the filings pipeline, then compare it with a manifest that has a row-count mismatch and one with a failed check marked success. The first should be internally consistent; the mismatch and the failed check marked success should be rejected, with counts beside the verdict. A run cannot be both failed and successful.
 
 ## Check before you ship
 
 - Confirm the source contract is written and the loader enforces it, not just the happy path.
 - Confirm a re-run of the last load adds zero rows, and a re-run of the last backfill changes zero rows.
 - Confirm every quality check has a pre-registered threshold, a stated response of block, quarantine or warn, and a test that proves it fires.
-- Confirm the run manifest is written on every run and the checker's report is read in CI.
+- Confirm the run manifest is written on every run and its status, counts and quality checks are reviewed before the data is used.
 - Confirm the webhook handler rejects a delivery with a bad signature, and one with a stale signed timestamp where the provider sends one, and that neither reaches the raw store or the dataset.
 - Confirm the schema change path is expand and contract, with the old version readable until every consumer has moved.
 - Confirm the failure modes above each have a named alert and a named owner, not just a log line.
@@ -106,12 +106,11 @@ This skill does not repeat the other skills. For message queues, idempotency key
 - It does not cover warehouse modelling, such as star schemas or slowly changing dimensions. It covers getting data in cleanly and reproducibly; what the warehouse does with it is a separate decision.
 - It does not cover data governance, access control, or retention law. A pipeline that loads personal data it should not hold is a governance failure, not a pipeline failure, and no check in this skill catches it.
 
-## Executable standard
+## Manual review standard
 
-- Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-- perform these checks manually checks a run manifest for completeness, rows in against rows out, failed checks inside a successful run, and the schema version; it also takes `--strict`, `--json` and `--self-test`. It is Experimental. Run it in CI as a non-blocking report and read its findings; do not fail the build on it until its checks are validated. Read references/pipeline-check.md when you need the per-check detail.
-- Exit code 0 means no failing check. A consistent manifest with status `failed` also exits 0, and its headline says the run failed: gate on the status as well as the exit code. 1 means a check failed, which includes a manifest that cannot be read. 2 means the path does not exist or a folder does not hold exactly one `.json` file. Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
-- The checker reads the manifest, not the data, so it cannot catch a wrong transform, a silently dropped column, or a check whose threshold was chosen after the fact. Those still need the worked checks above and a human reading the manifest.
+- Review every manifest for completeness, a consistent row-count reconciliation, a valid status, and a recorded schema version. Read `references/pipeline-check.md` for the required fields and supersession review.
+- Compare the manifest with the source snapshot and the loaded data. The manifest alone cannot catch a wrong transform, a silently dropped column, or a threshold chosen after the fact.
+- A consistent manifest with `status: "failed"` records a failed run; never treat internal consistency as a successful load.
 
 ## Worked checks and failure modes
 

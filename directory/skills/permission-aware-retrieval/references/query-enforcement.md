@@ -31,8 +31,8 @@ When you must post-filter:
   with a cap of 100 and p = 0.05 the user still gets about 5 of 10, so pre-filter that user instead;
 - record `k`, `considered` (the number fetched), the number trimmed and the number returned for
   every query;
-- report the share of short queries and the results missing; `--max-shortfall-rate` in
-  `optional reference in the full repository` turns a stated limit into a gate;
+- report the share of short queries and the results missing; choose and enforce a maximum
+  shortfall rate as part of your own quality gate;
 - never fill the gap with unpermitted results, and trim before the reranker or the model sees the set;
 - measure Recall@k inside the permitted set (rag-quality), or the shortfall hides as a quality drop.
 

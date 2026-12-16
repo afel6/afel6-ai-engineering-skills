@@ -4,7 +4,7 @@ The detail behind sections 4 and 5 of the skill.
 
 ## Chart by question
 
-The mapping below is a house default, the same one `optional reference in the full repository` uses for its DSH-13 warning. Change the chart when the question changes, not the question to fit a chart you like.
+The mapping below is a house default, not a universal rule. Change the chart when the question changes, not the question to fit a chart you like.
 
 | question | chart |
 | --- | --- |
@@ -19,9 +19,9 @@ The mapping below is a house default, the same one `optional reference in the fu
 
 ## Anti-patterns
 
-- **Dual value axes.** In "Dual-Scaled Axes in Graphs: Are They Ever the Best Solution?" Stephen Few shows that where two lines on different scales cross means nothing, and says he could not think of a situation that warrants them in light of better solutions, such as two separate graphs, or both series on one common scale (his example shows each month as a percent of January). Grafana's dashboard best-practices guide does allow a right-hand axis for a series with a different unit, so the checker only warns.
+- **Dual value axes.** In "Dual-Scaled Axes in Graphs: Are They Ever the Best Solution?" Stephen Few shows that where two lines on different scales cross means nothing, and says he could not think of a situation that warrants them in light of better solutions, such as two separate graphs, or both series on one common scale (his example shows each month as a percent of January). Grafana's dashboard best-practices guide does allow a right-hand axis for a series with a different unit; manually review any such choice and explain why it is necessary.
 - **Bars that do not start at zero.** The data.europa.eu data visualisation guide, "Starting bars at zero": when the scale does not start at zero, bar lengths are no longer proportional to the values. A line chart may zoom to the range of its data, because it encodes position, not length.
-- **Pies with many slices, and anything 3D.** In "Save the Pies for Dessert" Few shows that slices are compared by angle and area, which people judge poorly, and that tilted 3-D pies change how the slices appear to compare. The checker's maximum of 5 slices is a house default; change it with `--max-pie-slices N`. Past a few slices, use a sorted bar.
+- **Pies with many slices, and anything 3D.** In "Save the Pies for Dessert" Few shows that slices are compared by angle and area, which people judge poorly, and that tilted 3-D pies change how the slices appear to compare. Keep pie charts to a few slices; five is a house default, not a universal limit. Past a few slices, use a sorted bar.
 - **Stacks for comparing middle layers.** Only the bottom layer of a stacked bar or area chart sits on a common baseline. When the question is about a middle layer, give it its own panel.
 - **A colour scale with no stated meaning.** A gradient or a red-to-green fill needs its values in a legend or on the marks.
 
@@ -30,7 +30,7 @@ The mapping below is a house default, the same one `optional reference in the fu
 - WCAG 2.2 success criterion 1.4.1 Use of Color (Level A): colour is not the only visual means of conveying information. Its failure F13 is a chart that conveys information by colour only. Give every colour-coded meaning a second cue: a direct label on the line, a shape or line style per series, an icon or a text status ("stale", "below SLO").
 - 1.4.11 Non-text Contrast (Level AA): graphical objects needed to understand the content need a contrast ratio of at least 3:1 against adjacent colours; its Understanding document uses pie charts and line graphs as examples. Hold every series colour to at least 3:1 against the background, and slices against their neighbours or separated by a border.
 - 1.4.3 Contrast (Minimum) (Level AA): text needs at least 4.5:1, large text at least 3:1. Axis labels, legends and numbers on tiles are text.
-- The checker computes the ratio as WCAG defines it: (L1 + 0.05) / (L2 + 0.05) over relative luminance, with the sRGB linearisation threshold 0.04045 (0.03928 before May 2021, which WCAG says makes no practical difference).
+- Compute the contrast ratio as WCAG defines it: (L1 + 0.05) / (L2 + 0.05) over relative luminance, with the sRGB linearisation threshold 0.04045 (0.03928 before May 2021, which WCAG says makes no practical difference).
 - Look at the dashboard once in greyscale. If two series or two states can no longer be told apart, the second cue is missing.
 
 ## Performance
@@ -59,4 +59,4 @@ The mapping below is a house default, the same one `optional reference in the fu
 - Reconcile every headline number against a source query written apart from the panel, over a closed past window (last full month), and keep that query in git beside the dashboard. A mismatch is a bug in one of them; find which before anyone reads the dashboard.
 - Run data tests on the tables the panels read. In dbt a data test is a select that returns the failing rows, and the built-in generic tests are unique, not_null, accepted_values and relationships. The pipeline side of this belongs to `data-pipelines`.
 - Give each metric a fixture: a few known rows with a known answer, so a change to the definition shows up as a failed test, not a quiet change in a chart.
-- Re-run the reconciliation and the fixtures after every catalogue change, then run `optional reference in the full repository` on the spec.
+- Re-run the reconciliation and fixtures after every catalogue change, then manually review the spec and compare it with the live dashboard.

@@ -1,6 +1,6 @@
 ---
 name: database-design
-description: "Use when designing or reviewing a Postgres (PostgreSQL) schema, migration, slow query, pool or transaction: constraints, enum vs lookup, JSONB vs columns, timestamptz, lock-safe DDL, EXPLAIN (ANALYZE, BUFFERS), PgBouncer modes, isolation and 40001 retries, RLS. Not for ORM migration code (ecc:database-migrations) or a quick index lookup (ecc:postgres-patterns)."
+description: "Use when designing or reviewing a Postgres (PostgreSQL) schema, migration, slow query, pool or transaction: constraints, enum vs lookup, JSONB vs columns, timestamptz, lock-safe DDL, EXPLAIN (ANALYZE, BUFFERS), PgBouncer modes, isolation and 40001 retries, RLS. Not for ORM-specific migration code or a quick index lookup."
 ---
 
 # Database Design
@@ -116,14 +116,15 @@ Start from the queries, not the tables. A schema that fits the writes and fights
 - The rule from rag-quality applies here without exception: a tenant filter is unconditional and never traded for recall or performance. (Full detail in `references/worked-checks.md`.)
 - Do not use row-level security as a substitute for a tenant column and a filter in the application. (Full detail in `references/worked-checks.md`.)
 
-## Executable standard
+## Manual migration review
 
-- `optional reference in the full repository` scans SQL migration files for unsafe patterns (DB-01 to DB-14) and names the file and line of each finding. It is Experimental: its false-positive and false-negative rates are unproven, so run it in CI as a non-blocking report and read its findings; do not fail the build on it until its checks are validated.
-- Perform these checks manually, and with `--strict` to make warnings fail the run too; it prints text, or JSON with `--json` (`--no-evidence` leaves the quoted SQL out of either), and exits 0 when clean, 1 on a failing check, and 2 when it gives no verdict: the folder holds no readable `.sql` file (it does not read Python or other migration formats), or part of the folder could not be read, with or without `--strict`. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing). Use `optional reference in the full repository` (a DB-02 waiver for one migration file) as the starter template when waiving a reviewed finding with `--waivers`; a waiver matches when its id and its file, relative to the scanned folder, both match the finding.
-- Exit code 3 means the script itself crashed. Treat the result, and exit code 2, as not checked and report the error text.
-- The script reads migrations for unsafe changes, not for schema quality. Its one schema-quality check is DB-14: a column named after a table the scanned files create (`user_id` beside `users`) with no REFERENCES and no FOREIGN KEY. It does not see a missing foreign key on a column named otherwise (`owner_id`, `created_by`), it does not check that a foreign key column has an index, and it does not judge normal form, types or constraints. Review those against this skill by hand.
-- What the script cannot check, and you must: whether a DROP COLUMN was genuinely preceded by a deprecation, whether an index is the right index rather than merely a concurrent one, whether a migration was tested against production-sized data, whether a rollback was tested, and whether the deploy order matches expand and contract. (Full detail in `references/worked-checks.md`.)
-- Worked check: perform these checks manually against your migrations directory, then run it with `--strict`, and confirm both exit codes. Run `--self-test` to confirm the script still passes its own two examples. Then write one unsafe migration fixture and one safe fixture for each check, run the script against both, and confirm the unsafe one fails and the safe one passes. The your project test suite does exactly this.
+Use `references/db-check.md` and `references/worked-checks.md` to inspect SQL migrations for destructive changes, safe rollout order, indexes, constraints and rollback behavior. This bundle contains no migration checker; do not treat an omitted, unreadable or non-SQL migration as reviewed.
+
+The review criteria cover unsafe schema changes, including destructive operations, and a narrow naming-based foreign-key check. They do not prove schema quality: manually review foreign keys with non-obvious names, indexes, normalization, types, constraints and production-scale behavior.
+
+For each rule, create a safe and an unsafe migration example in the project that owns the migrations. Confirm the unsafe case is caught and the safe one is accepted. Record reviewed exceptions with the rule, file, reason, owner and expiry; verify the exception still applies before each release.
+
+The review cannot establish whether a deprecation truly preceded a column removal, whether an index is the right index rather than merely concurrent, whether production-sized data was tested, whether rollback was exercised, or whether deploy order follows expand-and-contract. Verify these separately.
 - Read references/db-check.md when you need the rule list DB-01 to DB-14 and what each one flags, or when the migrations are for SQLite or another engine that is not PostgreSQL.
 
 ## What this skill deliberately does not cover
@@ -132,7 +133,7 @@ Start from the queries, not the tables. A schema that fits the writes and fights
 - Migration deployment, rollout, rollback verification and deploy order live in safe-deployment; this skill covers what a migration contains, not how it ships.
 - Tenant-filtered retrieval and citation mechanics live in rag-quality, and the retrieval permission model (ACLs on chunks, trimming, cache scope) in permission-aware-retrieval; this skill writes the RLS policies they rely on and does not repeat their retrieval checks.
 - Guarded SQL access from an agent, including the read-only runner, lives in agent-production.
-- Choosing a database engine, Postgres versus MySQL versus a document store versus a key-value store, is not covered here. This skill assumes PostgreSQL and says so in its description; references/db-check.md says which script checks still hold on SQLite. An engine choice needs its own comparison with measured workloads.
+- Choosing a database engine, Postgres versus MySQL versus a document store versus a key-value store, is not covered here. This skill assumes PostgreSQL and says so in its description; `references/db-check.md` notes which review criteria also apply to SQLite. An engine choice needs its own comparison with measured workloads.
 - Backup, point-in-time recovery, and high-availability failover are not covered here. They are operational concerns with their own runbooks, and a schema skill that pretends to cover them would do both jobs badly.
 
 ## Worked checks and failure modes

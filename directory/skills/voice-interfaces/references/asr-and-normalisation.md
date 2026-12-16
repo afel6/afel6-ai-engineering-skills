@@ -6,9 +6,9 @@ A vendor's WER is one number on someone else's audio, under someone else's norma
 
 1. Collect audio from your real channels (8 kHz phone calls, the app's microphone, car Bluetooth), with consent that covers evaluation (`references/accessibility-and-privacy.md`).
 2. Transcribe it with a written guide, adding a second reference where two forms are both right.
-3. Tag the slices (`references/eval-set-and-checker.md`): accent, gender, age band, noise, channel, domain, language.
+3. Tag the slices (`references/eval-set-and-review.md`): accent, gender, age band, noise, channel, domain, language.
 4. Run every candidate on the same audio and segmentation, and record its settings: model version, language set or detected, streaming or batch, keyword list.
-5. Score all of them with one config: perform these checks manually.
+5. Score all of them with one normalization configuration.
 6. Compare two candidates on the same utterances with the paired test in `evals-and-testing` before you call one better.
 7. Then weigh streaming support, latency (`references/architecture-and-turn-taking.md`), cost per call (`token-economics-and-caching`), keyword support, and where audio is processed and kept.
 
@@ -31,7 +31,7 @@ Public results shortlist candidates; they do not choose for you:
 
 ## The English profile
 
-The checker applies Unicode NFC first and splits on white space at the end, always. Every other step is declared in the config, as `"standard"` (all on) or one by one, and runs in this order:
+Apply Unicode NFC first and split on white space at the end. Declare every other normalization step in the configuration, either as `"standard"` (all on) or individually, and apply them in this order:
 
 | Step | What it changes | Turn it off when |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ How it differs from Whisper's English normaliser (`whisper/normalizers/english.p
 - British and American spellings, and compound words ("e-mail", "email"): give a second reference.
 - Accents on Latin letters in names and loanwords ("José" against "Jose", "café" against "cafe"): each is a word error, as it is not under Whisper's normaliser; give a second reference.
 
-Give a second reference wherever two writings are both right; the checker scores the closest one.
+Give a second reference wherever two writings are both right; report the closest-reference score and state that multi-reference scoring differs.
 
 ## The generic profile and other languages
 
@@ -71,4 +71,4 @@ Any language key other than `en` and `ar` uses the generic profile: `nfkc`, `str
 
 ## Sources
 
-Open ASR Leaderboard (Srivastav and colleagues, arXiv:2510.06961); Racial disparities in automated speech recognition (Koenecke and colleagues, PNAS 2020); RFC 3551; RFC 7874; Twilio Media Streams WebSocket messages; Whisper's text normaliser source code. Statuses are in the repository's source notes in the full repository.
+Open ASR Leaderboard (Srivastav and colleagues, arXiv:2510.06961); Racial disparities in automated speech recognition (Koenecke and colleagues, PNAS 2020); RFC 3551; RFC 7874; Twilio Media Streams WebSocket messages; Whisper's text normaliser source code. Verify current behavior against the specifications and versions you use.

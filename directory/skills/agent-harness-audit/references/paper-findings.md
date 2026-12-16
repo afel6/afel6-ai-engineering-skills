@@ -30,6 +30,6 @@ Every figure below is the paper's report on the code it studied. It is not a mea
 
 - The paper describes harnesses completing a turn from tool to platform in the first half of 2026: importable SDKs, marketplaces, switching-cost tooling, enterprise governance, agents addressable as models behind an OpenAI-compatible API, and a meta-harness orchestrating eleven vendor harnesses behind one API.
 - It closes with 18 design recommendations pinned to the observed code. Its 90-line minimum-viable-harness scaffold implements ten of them. Use the recommendations as the checklist for your scaffold.
-- The scaffold (Listing 3, section 16.10) is in `optional reference in the full repository`. The paper calls it "A minimum viable harness, ~90 LoC Python. Illustrative scaffold, not production code."
+- The scaffold is Listing 3, section 16.10. The paper calls it "A minimum viable harness, ~90 LoC Python. Illustrative scaffold, not production code." Review the cited paper before adapting its sample.
 - The paper omits sandbox, multi-agent and MCP/Skills on purpose, because its corpus shows divergence on those.
 - Build the core first (loop, tools, context, safety). Add orchestration, model-integration extras and extensions only when a real need forces them.

@@ -32,4 +32,4 @@ Speech recognition will mishear some of what matters. Design the conversation so
 
 ## Sources
 
-FCC Declaratory Ruling FCC 24-17, CG Docket No. 23-362; 47 CFR 64.1200. Statuses are in the repository's source notes in the full repository.
+FCC Declaratory Ruling FCC 24-17, CG Docket No. 23-362; 47 CFR 64.1200. Verify current legal requirements against official sources before implementation.

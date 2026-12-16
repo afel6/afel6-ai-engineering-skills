@@ -1,21 +1,23 @@
-# What the optional checker or example in the full repository checks
+# Manual load-test result review
 
-Each finding line starts with its severity and a check id, LOAD-01 to LOAD-08; the id is given in brackets after each rule below. `--self-test` prints three lines: LOAD-S1 the skill's worked error rate recomputes, LOAD-S2 its illustrative run passes, and LOAD-S3 a p99 above the maximum fails LOAD-05.
+This bundle contains no result-file validator. Review the measurements and thresholds together; a result is evidence only for the workload, data, environment and duration actually tested.
 
-- It fails the run when zero requests were recorded (LOAD-01; a result file that cannot be read is also LOAD-01), which is the empty-evaluation lesson: a verdict with no evidence is not a pass. It prints the request count beside every verdict, so the reader can see how many requests the verdict rests on.
-- It fails the run when p99 is absent and only a mean is reported (LOAD-02), because a mean hides the tail.
-- It fails the run when the declared thresholds are missing from the result file (LOAD-03). This is a presence check only: the script cannot tell when the thresholds were written, so confirming that the thresholds file was committed before the run stays a manual check.
-- It fails the run when the error rate exceeds the declared maximum (LOAD-04), and when p99 exceeds the declared maximum (LOAD-05). When the file gives both an error count and an error rate, the higher of the two (count divided by requests, or the stated rate) is the one compared with the maximum.
-- It fails the run on figures that cannot be true (the request count under LOAD-01, latencies under LOAD-02, errors under LOAD-04, the duration under LOAD-07), because a result file that contradicts itself is not evidence: a request count that is not a whole number; a negative or fractional error count, or more errors than requests; an error rate outside 0 to 1; an error count and an error rate that disagree by more than 0.0005 and by more than 5 percent of the larger; a negative latency, a p99 of 0, or percentiles out of order (p50 above p99, or p99 above p99.9); a duration of zero or less.
-- It fails the run on a result file that writes the same key twice in one object, such as a second `thresholds` object after the first: a JSON reader would keep only the last, so the file is refused as unreadable.
-- It fails the run on a threshold that can never fire (LOAD-03): a `p99_ms_max` that is not above 0, or a `max_error_rate` outside 0 to below 1. A `max_error_rate` of 5, written for 5 percent, is the common case; write 0.05.
-- It warns when p99.9 is absent (LOAD-06), because the tail beyond p99 is then unmeasured, and when the duration is missing (LOAD-07), because the run length is then unknown.
-- It prints one headline line, LOAD-08, with p99, the error rate and the request count. The line is labelled PASS when no check failed on the file and INFO when one did, so the figures of a failed run are never printed beside the word PASS.
-- What it does not do: it does not judge whether the load was realistic, whether the environment was production-like, whether the thresholds were the right ones, or whether the system would survive real traffic, a deploy, or a dependency outage. A passing run means only that the implemented checks passed. The skill's limits section still applies in full.
+## Required measurements
 
-## The result-file format
+Record the tool, run date, code version, environment, workload shape, duration and request count. Include the number of failed requests or an error rate, p50, p99 and p99.9 latency, and achieved throughput. Keep p99 and the error rate beside the thresholds declared before the run. A mean alone cannot describe tail latency.
 
-- The checker reads thresholds only from inside the result file; there is no thresholds argument. Copy the values from the thresholds file you committed before the run into the result file's `thresholds` object, unchanged.
-- Flat format, one JSON object: `requests` (count), `errors` (count of failed requests) or `error_rate` (fraction), `p50_ms`, `p99_ms`, `p999_ms`, `mean_ms`, `duration_s`, and `thresholds` with `p99_ms_max` (milliseconds) and `max_error_rate` (fraction). It fails when `requests` is missing or zero, when `p99_ms` or either threshold is missing, or when both `errors` and `error_rate` are missing; it warns when `p999_ms` or `duration_s` is missing. Example: `{"tool": "k6", "duration_s": 600, "requests": 120000, "errors": 45, "p50_ms": 180, "p99_ms": 950, "p999_ms": 2100, "mean_ms": 210, "thresholds": {"p99_ms_max": 1000, "max_error_rate": 0.01}}`.
-- k6 summary: a file with a top-level `metrics` object, written by `k6 run --summary-export` or as `JSON.stringify(data)` from `handleSummary()`. It reads `avg`, `p(50)`, `p(99)` and `p(99.9)` from `http_req_duration`, the error rate from `http_req_failed`, the request count from `http_reqs`, and the duration from `state.testRunDurationMs` or, when that is absent, a top-level `duration_s`. Run k6 with `--summary-trend-stats "avg,med,p(50),p(99),p(99.9)"`, because the default trend stats leave out the percentiles the checker reads, and add the top-level `thresholds` object, which k6 never writes.
-- k6 v1.5.0 added an opt-in machine-readable summary (`--new-machine-readable-summary` or `K6_NEW_MACHINE_READABLE_SUMMARY`) that its release notes say will become the default in k6 v2. It lists metrics under `results.metrics`, a shape the checker does not read, so it reports zero requests. Leave it off (it is still off by default in k6 v2.4.0); if your k6 writes that shape anyway, write the flat format instead.
+Confirm the request count is positive; counts and duration are plausible and non-negative; errors do not exceed requests; error rate is between zero and one and agrees with the error count; and percentiles are non-negative and in order (`p50 <= p99 <= p99.9`). If p99.9 or duration is unavailable, state that limitation explicitly.
+
+Reject a run if its declared p99 or error-rate threshold is exceeded. A missing p99 or missing threshold means the run cannot be evaluated against the stated standard. Confirm the thresholds were committed before the run by inspecting their history; merely copying them into a result record does not prove they were pre-registered.
+
+Do not treat a result with zero requests, contradictory fields, duplicate JSON object keys or unreadable data as a pass. State the request count beside every verdict. A passing result means only that the measured run met the recorded thresholds.
+
+## Recording results
+
+A flat JSON record can use `requests`, `errors` or `error_rate`, `p50_ms`, `p99_ms`, `p999_ms`, `mean_ms`, `duration_s`, and `thresholds` containing `p99_ms_max` and `max_error_rate`. Express `max_error_rate` as a fraction (for example, 0.01 for one percent), not as a whole-number percentage.
+
+For k6, preserve its summary metrics, including p50, p99, p99.9, failed-request rate, request count and run duration. Configure the tool to emit the required percentiles and include the pre-registered thresholds in the run record. Do not discard fields needed to interpret or independently review the result.
+
+## What this review cannot prove
+
+The figures alone do not show whether the load was realistic, the environment production-like, the thresholds appropriate, or the system resilient to deployment or dependency failure. Review the workload, seed data, environment and monitoring separately. Follow the limits in `../SKILL.md`.

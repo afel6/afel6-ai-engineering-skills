@@ -1,6 +1,6 @@
 # Durable execution: the rules, the primitives, the drills
 
-Each rule names the failure it prevents and the primitive that implements it. Engine details were checked against pages of each engine's documentation opened in December 2026, listed in source notes in the full repository of the skills repository (not installed with the skill); `engines.md` has the rest. Where a rule is a house default rather than an engine fact, it says so.
+Each rule names the failure it prevents and the primitive that implements it. Engine details were checked against pages of each engine's documentation opened in December 2026; `engines.md` has the corresponding engine comparisons. Where a rule is a house default rather than an engine fact, it says so.
 
 ## Checkpoint and resume
 

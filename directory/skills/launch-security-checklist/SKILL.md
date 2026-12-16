@@ -1,6 +1,6 @@
 ---
 name: launch-security-checklist
-description: "Use when making the go/no-go call for a public launch: tick or waive (with approver and expiry) each account, team-access, storage, API-key, header, rate-limit, backup, payment, domain and legal item, and run the two-tenant storage test. Not for code-level review (ecc:security-review) or auditing AI-written code (vibecode-security)."
+description: "Use when making the go/no-go call for a public launch: tick or waive (with approver and expiry) each account, team-access, storage, API-key, header, rate-limit, backup, payment, domain and legal item, and run the two-tenant storage test. Not for code-level security review or auditing AI-written code (vibecode-security)."
 ---
 
 # Launch Security Checklist
@@ -93,9 +93,6 @@ A pass needs the denied write as well as the denied read. The database-design sk
 
 ## The launch-gate record
 
-Record the result as `launch-gate.json`: surfaces, one status per item, the two-tenant steps and the launch-night checks. Check it with a manual review (options: `--json`, `--strict`). The launch is blocked until it passes. Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-
-- Exit code 0 means the gate passes, 1 that a check failed (with `--strict`, a warning too), 2 that the file could not be read or is not valid JSON.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+Record the result as `launch-gate.json`: surfaces, one status per item, the two-tenant steps and the launch-night checks. This bundle contains no executable gate; the launch owner must review the JSON and its evidence against `references/launch-gate-schema.md`. The launch is blocked until each applicable item passes or has a valid, unexpired waiver.
 
 Read references/launch-gate-schema.md when writing or fixing the record.

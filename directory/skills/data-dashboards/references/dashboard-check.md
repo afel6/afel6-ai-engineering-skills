@@ -1,15 +1,6 @@
-# What the optional checker or example in the full repository checks
+# Manual dashboard review
 
-`optional reference in the full repository` reads one dashboard spec, a JSON file that describes a dashboard and the metrics catalogue it reads, and checks it against the rules of this skill. It reads the spec, not the live dashboard: write the spec from the dashboard's own export or keep it in git beside the dashboard code.
-
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
-
-On Windows use `python` (or `py -3`); `python3` is often missing there. Python 3.10 or newer, standard library only.
+Review the dashboard spec, metrics catalogue and live dashboard against the criteria below. Keep the spec beside the dashboard implementation and verify the actual numbers and access controls independently; a valid spec cannot prove the live dashboard is correct.
 
 ## The spec format
 
@@ -51,7 +42,7 @@ One JSON object with two keys, `dashboard` and `metrics`. A leading byte-order m
 }
 ```
 
-The file is malformed (exit 2, one line) when the top level is not an object; `dashboard` or `metrics` is missing or not an object; `dashboard.panels` is missing, not a list or empty; a panel is not an object; or a catalogue entry is not an object. Every other wrong value is a finding. A panel is named by its `id` when that is a non-empty string, otherwise as `panels[<index>]`. "Non-empty" below means a string with at least one character that is not whitespace.
+Treat the spec as malformed when the top level is not an object; `dashboard` or `metrics` is missing or not an object; `dashboard.panels` is missing, not a list or empty; a panel is not an object; or a catalogue entry is not an object. Review every other wrong value as a finding. Name a panel by its non-empty `id`, otherwise by its position (for example, `panels[0]`). "Non-empty" below means a string with at least one non-whitespace character.
 
 ## The checks
 
@@ -76,8 +67,8 @@ Numbers are JSON numbers; `true` and `false` are never read as numbers. A string
 
 ### Where the limits come from
 
-- 3:1 for graphical objects and 4.5:1 for normal text are the WCAG 2.2 success criteria 1.4.11 Non-text Contrast and 1.4.3 Contrast (Minimum), computed with the WCAG relative-luminance formula. They are not configurable. Large text needs only 3:1 under 1.4.3; the checker holds all text to 4.5:1, so it can warn on large text that passes.
-- The pie maximum of 5 slices is a house default, not a sourced figure. Change it with `--max-pie-slices N` (a whole number above 0).
+- 3:1 for graphical objects and 4.5:1 for normal text are the WCAG 2.2 success criteria 1.4.11 Non-text Contrast and 1.4.3 Contrast (Minimum), computed with the WCAG relative-luminance formula. They are not configurable. Large text needs only 3:1 under 1.4.3; a review using a stricter 4.5:1 threshold for all text may flag large text that otherwise passes.
+- A maximum of 5 pie slices is a house default, not a sourced figure. Choose and document a different project-specific maximum if appropriate.
 - The question-to-chart mapping of DSH-13 is a house default, and DSH-13 only warns:
 
 | question | chart words accepted |
@@ -93,13 +84,13 @@ Numbers are JSON numbers; `true` and `false` are never read as numbers. A string
 
 A chart's words are its lower-cased text split at every character that is not an ASCII letter or digit, so `stacked_bar` is `stacked` and `bar`.
 
-## Output and exit codes
+## Manual review process
 
-- Each finding prints as `SEVERITY  DSH-NN  <file>  <message>`, then a summary line with the panel and metric counts and the totals. `--json` prints one object: `file`, `panels`, `metrics_checked`, `failed`, `warnings` and `findings`, each finding with `id`, `severity`, `file`, `line` (always 0), `message`, `evidence` and `remediation`.
-- Control, format, line-separator and paragraph-separator characters (Unicode categories Cc, Cf, Zl and Zp: bidi overrides, U+2028 and U+2029 among them) in a quoted value, the file name or an error line are printed in Python's `unicode_escape` form (U+202E prints as a backslash and `u202e`), so a spec cannot reorder or hide part of a line, or split it into a forged one.
-- `--self-test` runs a good spec and one planted fault per check, and prints one line with the count of cases that passed.
-- Exit 0: no check failed (warnings are printed). 1: a check failed, or a warning under `--strict`, or a self-test case failed. 2: bad usage, a path that is missing, a folder, a special file (anything that is not a regular file, such as the Windows device `CON` or a pipe; it is refused before it is opened) or unreadable, a file that is not UTF-8, malformed JSON or a malformed spec, or an internal error, as one line on stderr with no traceback.
+- Parse the JSON and confirm the required top-level objects, panel list and catalogue entries are present and well formed.
+- Review each metric and panel against the criteria above. Record the panel id, issue, evidence and remediation; distinguish blocking defects from warnings that require explanation.
+- Escape or quote control and bidirectional characters in shared evidence so they cannot reorder or hide parts of a report.
+- Reconcile displayed values against an independent source query, then compare the specification with the rendered dashboard and run the two-tenant access test where applicable.
 
 ## What it does not check
 
-Whether the numbers are right (reconcile them against a source query, as the skill says), whether the definitions match the code that computes them, whether the decision is the one the audience faces, whether a percentile was averaged across hosts or time windows, whether the source of a threshold exists, whether a tenant filter really holds (run the two-tenant test), query cost and cache settings, and everything a person sees only on the rendered dashboard. A passing run means only that the implemented checks passed.
+This review does not prove that the numbers are right, definitions match the code that computes them, the decision serves the audience, percentiles were aggregated correctly, a threshold's source exists, a tenant filter works, queries are affordable, or the rendered dashboard is accessible. Verify each against its source or runtime behavior.

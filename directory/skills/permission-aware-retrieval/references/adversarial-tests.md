@@ -1,11 +1,10 @@
 # Adversarial permission tests
 
-Run these in CI on synthetic data with at least two tenants, three users and two groups. Write the
+Run these on synthetic data with at least two tenants, three users and two groups. Write the
 expected result down before the first run. Each test asserts on ids (returned, cited, in context,
 in suggestions, in the cache key), never only on the answer text: an answer can look safe while a
-citation leaks. Record each result as `{"class", "name", "passed"}` and check the file with
-`optional reference in the full repository --tests` (PAR-09); the format is in
-`references/input-format.md`.
+citation leaks. Record each result as `{"class", "name", "passed"}` using the format in
+`references/input-format.md`, and have a reviewer confirm that each expected result was met.
 
 Fixture used below (illustrative): tenant A has users ana (groups finance and staff) and ben (group
 staff); tenant B has user cy (group b-staff). Document A-PAY is readable by finance only, A-WIKI by

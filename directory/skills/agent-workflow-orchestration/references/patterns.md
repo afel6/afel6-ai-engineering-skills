@@ -1,6 +1,6 @@
 # The five patterns, and when not to use them
 
-The pattern names and their "when to use" tests come from Anthropic's "Building effective agents" (Erik S. and Barry Zhang, 19 December 2024). The failure modes and the fields each pattern needs in a spec are this skill's rules, checked by `optional reference in the full repository` where a field can be checked.
+The pattern names and their "when to use" tests come from Anthropic's "Building effective agents" (Erik S. and Barry Zhang, 19 December 2024). The failure modes and the fields each pattern needs in a spec are review criteria for the workflow owner.
 
 ## Workflow or agent
 

@@ -18,7 +18,7 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 
 ## 2. Get schema-shaped output
 
-- Claude: load the `claude-api` skill first if it is installed, for current model ids, `output_config.format` and `tool_choice` rules. Send the schema as `output_config.format` with `type: "json_schema"`, or pass a Pydantic model to the SDK's `messages.parse()`; use `strict: true` on tools whose inputs must match a schema. Do not prefill the assistant turn or force `tool_choice` (`any` or `tool`) to get JSON: prefill is incompatible with JSON outputs and is rejected by current Claude 5.x models, and forced tool choice is rejected by the newest of them.
+- Claude: check the provider's current API documentation for model ids, `output_config.format` and `tool_choice` rules. Send the schema as `output_config.format` with `type: "json_schema"`, or pass a Pydantic model to the SDK's `messages.parse()`; use `strict: true` on tools whose inputs must match a schema. Do not prefill the assistant turn or force `tool_choice` (`any` or `tool`) to get JSON: prefill is incompatible with JSON outputs and is rejected by current Claude 5.x models, and forced tool choice is rejected by the newest of them.
 - Know the limits (Anthropic structured outputs docs, December 2026): no recursive schemas, `oneOf` or `not`; the API rejects numeric, string-length and most array constraints with a 400, and the SDK helpers strip them, so send a copy without them and validate them yourself; `additionalProperties` must be `false`; a request allows at most 20 strict tools, 24 optional parameters and 16 union-typed parameters (a type list such as `["string", "null"]` counts).
 - Constrained decoding fixes the shape, not the truth. A `refusal` or `max_tokens` stop can break the schema, and enum casing is not guaranteed: check `stop_reason` first, then validate.
 - Other providers differ: OpenAI's strict mode wants every field `required` (optional as a union with `null`) and a root object. Open-weight models can be constrained with Outlines, which compiles a regular expression or grammar into an index over the vocabulary (Willard and Louf, arXiv:2307.09702). Detail: `references/schema-and-output.md`.
@@ -58,22 +58,8 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 - Extract only fields with a stated purpose; mask personal data in logs, traces and review screens that do not need it. The evaluator's findings quote value and quote excerpts; run it with `--redact` in CI, so a log shows only each value's type and length.
 - Keep personal data out of the schema (names, `enum`, `const`, `pattern`): Anthropic caches compiled schemas apart from the prompt and says not to put PHI in them. Store the gold set under the same access rules as production data, or redact it.
 
-## 9. Run the evaluator
+## 9. Evaluate the extraction manually
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no evaluator. Follow the formats and schema subset in `references/evaluation.md`, then compare a frozen gold set with the predictions. Confirm every gold record is schema-valid and has exactly one prediction; each prediction parses as one object and validates against the schema; invalid predictions are scored as empty records; and the valid-rate, per-field precision/recall/F1 and record accuracy meet the thresholds chosen before the run.
 
-On Windows run `python` (or `py -3`); on macOS and Linux use `python3` where `python` is missing. Standard library only. The file formats, the schema subset and every rule are in `references/evaluation.md`. The checks (`EXT-01`–`EXT-09`):
-
-- `EXT-01` every gold record is valid against the schema. `EXT-02` every gold id has one prediction.
-- `EXT-03` each prediction parses as one JSON object. `EXT-04` it is valid against the schema; an invalid one is scored as an empty record. `EXT-05` the schema-valid rate meets `--min-valid` (house default 1.0).
-- `EXT-06` per-field precision, recall and F1 with the declared `--normalize` rules, null against absent reported, gated by `--min-f1`. `EXT-07` record accuracy meets `--min-record-accuracy`.
-- `EXT-08` each evidence quote occurs in the gold record's source text, gated by `--min-grounded` (house default 1.0 when quotes are given). `EXT-09` with `--require-evidence`, every stated value has a quote.
-
-`--per-record` writes one `{"id", "correct"}` line per gold record for the paired comparison and refuses a path that is one of the inputs; `--strict` also fails the run on warnings; `--redact` hides values and quotes in findings.
-
-Not checked by the script: whether a quote supports its value, whether the gold labels are right, whether the normalisation rules hide a real error, and fields nested in objects beyond whole-value equality. Exit `0`: no failing check. `1`: a check failed. `2`: bad usage, an unreadable, empty or malformed input, or a `--per-record` file that is an input or cannot be written, as one line on stderr with no traceback. A reply given as `raw` is judged, never refused, and a prediction nested more than 100 levels deep is an `EXT-03` finding.
+Check that normalization is explicit, null is distinguished from absent, evidence quotes occur in the source text, and every value that requires evidence has a quote. Redact values and quotes in reports where needed. A reviewer must still verify that quotes support the values, labels are correct and normalization has not hidden an error. Treat raw replies as predictions, not refusals, and reject excessively nested inputs.

@@ -47,17 +47,9 @@ Read the code before running it, and keep benchmark runs inside a network-restri
 
 ## Verify your run record
 
-Run the bundled checker on your loop's `run.json` (or run directory) before accepting a promoted harness:
+This bundle includes no run-record checker. Before accepting a promoted harness, compare its `run.json` with `references/run-schema.md` and verify by hand that scoring splits are frozen and disjoint, patches are allowlisted and deterministic, staging is reversible and tied to the base snapshot, promotion uses the same selection set, grader verdicts do not leak, budgets are respected, and the holdout remains untouched.
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
-
-The checker enforces `RIL-01` through `RIL-06` (frozen disjoint scoring splits, allowlisted deterministic patches, reversible staging with base snapshot hashes, winner-only promotion on the same selection set, no grader-verdict leakage plus budget ceiling, and untouched holdout evaluation). It exits `0` on pass, `1` on a failing check, and `2` with one clean error line on bad input (a record that is not UTF-8 JSON, or a key written twice in one object).
-
-Read `references/run-schema.md` for the `run.json` format, the full `RIL-01`–`RIL-06` rule table, and what a passing check does not prove.
+Check the record is valid UTF-8 JSON with no duplicate keys. Confirm the recorded evidence against the actual run; a valid record does not prove the harness behaved as described.
 
 ## Where this skill stops
 

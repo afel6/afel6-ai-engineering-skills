@@ -1,6 +1,6 @@
 # Showing Arabic transcripts: bidirectional text
 
-This file applies only where Arabic, or other right-to-left text, is actually shown. An English-only product needs none of it, and the checker reads a display string only when its pair is Arabic, its `display_dir` is `rtl`, it holds a right-to-left letter, or it holds an RLO override, which draws even Latin letters and digits right to left (`Order <RLO>1234<PDF>` shows 4321).
+This file applies only where Arabic, or other right-to-left text, is actually shown. An English-only product needs none of it. Review rendered strings when their language is Arabic, `display_dir` is `rtl`, or they contain a right-to-left letter or RLO override, which can draw even Latin letters and digits right to left (`Order <RLO>1234<PDF>` shows 4321).
 
 Arabic runs right-to-left; Latin words, digits and most code run left-to-right. Every screen and every plain-text channel that shows a transcript has to resolve the two, and the Unicode Bidirectional Algorithm (UAX #9, read in its Unicode 18.0.0 revision) decides how. Know the few rules that cause most transcript bugs.
 
@@ -41,8 +41,8 @@ Write these controls with escapes in code (`\u2066`), never as literal invisible
 - An Arabic line with a Latin brand and a model number: `اشتريت iPhone 15 جديد`.
 - A line with a newline inside a highlighted span (an isolate that crosses lines).
 
-Put the rendered strings in the pairs file's `display` field with their `lang` and `display_dir`, and perform these checks manually: `VOI-06`, `VOI-07` and `VOI-08` read them (rules in `references/eval-set-and-checker.md`). The checker reads Unicode controls, not HTML; check markup by eye on a real screen.
+Put rendered strings in the pairs file's `display` field with their `lang` and `display_dir`, then review Unicode controls under the rules in `references/eval-set-and-review.md`. A text review cannot verify HTML rendering; check markup by eye on a real screen.
 
 ## Sources
 
-Unicode Standard Annex #9, Unicode Bidirectional Algorithm (Unicode 18.0.0, revision 52); W3C Internationalization, "Inline markup and bidirectional text in HTML" and "Structural markup and right-to-left text in HTML". Statuses are in the repository's source notes in the full repository.
+Unicode Standard Annex #9, Unicode Bidirectional Algorithm (Unicode 18.0.0, revision 52); W3C Internationalization, "Inline markup and bidirectional text in HTML" and "Structural markup and right-to-left text in HTML". Check the current standard and platform behavior before implementation.

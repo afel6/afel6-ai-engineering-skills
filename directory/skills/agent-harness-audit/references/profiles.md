@@ -27,7 +27,7 @@ Sources: LangChain, "Tuning Deep Agents to Work Well with Different Models" (Apr
 - For Opus, the changes LangChain reports are all prompting, focused on tool usage and planning. No tool renames.
 - Add a tool_result_reflection block: after receiving tool results, carefully reflect on their quality and determine optimal next steps before proceeding. Use thinking to plan and iterate on this new information, then take the best next action.
 - Add a tool_usage block: when a task depends on the state of files, tests or system output, use tools to observe that state directly rather than reasoning from memory. Read files before describing them. Run tests before claiming they pass. Search the codebase before asserting a symbol does or does not exist. Active investigation with tools is the default mode of working.
-- For thinking and effort settings on current Claude models, use the claude-api skill (its thinking and effort reference and its model migration guide). When a model version changes, read the vendor's migration guide.
+- For thinking and effort settings on current Claude models, consult the provider's current API and model migration documentation. Revisit the profile whenever a model version changes.
 
 ## Never transplant a tuned harness
 

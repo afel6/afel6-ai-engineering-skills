@@ -63,15 +63,8 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Cheaper indexes exist: FastGraphRAG extracts noun phrases instead of calling a model, and LazyGraphRAG defers model calls to query time. Their cost figures are Microsoft's own (vendor self-eval) and are in references/build-and-update.md.
 - Evaluate both question sets against plain vector RAG on the same questions: pairwise LLM judging of comprehensiveness, diversity and empowerment in counterbalanced order (calibrate the judge with judge-calibration first), directness as a control, citation correctness, and the paired test from evals-and-testing. Protocol: references/search-and-eval.md.
 
-## 9. Run the check
+## 9. Review the export
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+This bundle includes no graph checker. Use `references/export-format.md` to map the export into the documented format, then review provenance, dangling relations, likely duplicates, community membership and hierarchy, and whether summaries are grounded and current. For an evaluation, check question coverage, answer citations and paired answers against a fixed question set.
 
-It checks provenance, dangling relations, likely duplicates, community membership and hierarchy, summary grounding and staleness, and with `--eval` question coverage, answer citations and paired answers (`GRG-01`–`GRG-11`). The export format, each rule and how to map GraphRAG's own output tables are in references/export-format.md.
-
-Not checked, needs a person: whether an extraction is true to its chunk, whether a citation supports its sentence, whether a merge was right, whether the questions are a fair sample, and any part the export leaves out (named on the OK line). Exit `0` no failing check, `1` a check failed (`--strict` also fails on warnings), `2` bad usage or an unreadable, malformed or empty file, as one line with no traceback.
+A person must still verify that extracted facts match their source chunks, citations support the claims, merges were correct and the questions are representative. Record any export data that was unavailable; a partial export cannot prove the omitted checks.

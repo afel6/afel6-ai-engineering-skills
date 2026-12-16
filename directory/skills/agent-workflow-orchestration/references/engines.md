@@ -1,6 +1,6 @@
 # Engines by need, as of December 2026
 
-Every engine fact below was checked against a page of the engine's own documentation opened in December 2026; source notes in the full repository of the skills repository (not installed with the skill) lists those pages. Defaults change between releases, so check the current docs of the version you pin. No engine here was benchmarked for this skill, and none is ranked: pick by the primitive you need, where the state must live, and who will operate it.
+Every engine fact below was checked against a page of the engine's own documentation opened in December 2026. Defaults change between releases, so check the current documentation for the version you pin. No engine here was benchmarked for this skill, and none is ranked: pick by the primitive you need, where the state must live, and who will operate it.
 
 ## First: do you need an engine?
 

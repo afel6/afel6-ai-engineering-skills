@@ -7,7 +7,7 @@ description: "Use when designing the layers of a company AI assistant that answe
 
 Design a company AI assistant as layers around the model: identity, grounding, tools, access control, injection defence, routing and replayable traces. A model alone is not the product; the layers are.
 
-Hand-offs: RAG quality -> rag-quality; retrieval design -> rag-patterns; parsing PDFs and scans -> document-ingestion-and-ocr; agent loops -> agent-production; enforcing tool rules in code -> agent-harness-safety; the fixed question set -> evals-and-testing; spans and attributes -> otel-genai-tracing; SDK code -> claude-api (a skill outside this pack; without it, read the provider's API reference); cost and routing -> token-economics-and-caching.
+Hand-offs: RAG quality -> rag-quality; retrieval design -> rag-patterns; parsing PDFs and scans -> document-ingestion-and-ocr; agent loops -> agent-production; enforcing tool rules in code -> agent-harness-safety; the fixed question set -> evals-and-testing; spans and attributes -> otel-genai-tracing; SDK code -> consult the provider's API reference; cost and routing -> token-economics-and-caching.
 
 ## Decide: hosted API or your own model
 
@@ -83,7 +83,7 @@ Store for replay:
 - Retrieved document ids and versions.
 - Prompt version and model version.
 - Tool calls and their responses (redacted like the trace).
-- Generation settings as sent: max tokens, reasoning settings (effort and thinking mode on current Claude models; see claude-api, a skill outside this pack), and sampling parameters (temperature, top_p, seed) only where the provider accepts them.
+- Generation settings as sent: max tokens, reasoning settings (effort and thinking mode on current Claude models; check the current API reference), and sampling parameters (temperature, top_p, seed) only where the provider accepts them.
 
 What each item proves:
 

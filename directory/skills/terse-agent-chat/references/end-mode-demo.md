@@ -2,6 +2,8 @@
 
 This is a worked example of an **opt-in end-mode explainer artifact**, produced **only** because the user explicitly requested a deliverable/handoff (ordinary fix, build, and test tasks end with result + blocker only).
 
+The project, dataset, source paths, run results and test counts below are hypothetical examples; none of their implementation files, tests or data are included in this bundle.
+
 ## Architecture Diagram
 
 ```mermaid
@@ -15,14 +17,14 @@ flowchart LR
 
 ## Plain-Language Walkthrough
 
-This pipeline validates a 40-row diagnostic dataset before any downstream evaluation runs. Each row is checked statically without executing untrusted code. If every row has a valid ID, required text fields, and a source reference, the pipeline writes a SHA-256 manifest so downstream runs can prove the file did not change. If anything is missing or malformed, it fails closed with one stderr line and exit code `2`.
+A project-owned pipeline could validate a 40-row diagnostic dataset before any downstream evaluation runs. Each row can be checked statically without executing untrusted code. If every row has a valid ID, required text fields and a source reference, the project's tool can write a SHA-256 manifest so downstream runs can prove the file did not change. If anything is missing or malformed, the tool should fail closed and report the problem without exposing sensitive data. This example describes an implementation a project would need to provide; it is not included in this bundle.
 
 ## Specialist Detail
 
-- **Architecture:** Single-pass Python static validator reading UTF-8 JSONL line by line, computing canonical LF SHA-256 digests, and writing an immutable manifest JSON. No network calls, no external packages, POSIX-normalised relative paths (`/`).
-- **Models and tools:** Deterministic rule engine (no ML model); Python `3.13.1` standard library only (`argparse`, `hashlib`, `json`, `os`, `sys`), tested with `unittest`.
-- **Data:** 40 synthetic diagnostic rows (`data/diagnostics_sample.jsonl`), UTF-8 encoded, 0 missing IDs, 0 malformed JSON lines.
-- **Exact verified numbers (local test run):**
+- **Architecture:** A project could implement a single-pass Python static validator that reads UTF-8 JSONL line by line, computes canonical LF SHA-256 digests, and writes a manifest JSON. No network calls, no external packages, POSIX-normalised relative paths (`/`).
+- **Models and tools:** An illustrative deterministic rule engine (no ML model); Python `3.13.1` standard library only (`argparse`, `hashlib`, `json`, `os`, `sys`), with project-owned `unittest` tests.
+- **Data:** A hypothetical set of 40 synthetic diagnostic rows, UTF-8 encoded, with 0 missing IDs and 0 malformed JSON lines. The example dataset is not included.
+- **Illustrative example counts (not run or verified in this bundle):**
   - Rows validated: `40` (`40/40` passed, `0` failed)
   - Unit tests: `18 passed` (`0` failed, `0` skipped)
   - Runtime: `0.142 s` wall-clock on local workstation

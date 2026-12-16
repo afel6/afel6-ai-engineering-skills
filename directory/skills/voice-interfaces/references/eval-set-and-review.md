@@ -1,6 +1,6 @@
-# Eval set, regression gate and the checker's input
+# Evaluation set, regression gate and manual review
 
-The checker scores what the files hold. It cannot hear the audio, so a set that leaves out an accent, a channel or a language passes on the part it does not hold. Design the set first, then let the checker hold you to it.
+This reference describes a manual evaluation protocol. It cannot hear the audio, so a set that leaves out an accent, channel or language cannot establish quality for it. Design the set first, then review the results against it.
 
 ## Slices to tag
 
@@ -16,14 +16,14 @@ The checker scores what the files hold. It cannot hear the audio, so a set that 
 | `dialect` (Arabic) | `msa`, `gulf`, `egyptian`, `levantine`, `maghrebi`, `iraqi` | Scope it to Arabic: `lang=ar/dialect` (`references/arabic.md`). |
 
 - Decide the required slices and the minimum number of utterances per slice before you look at a result. `min_utterances` defaults to 1, which only proves the slice is present (a house default, not a sample size); set your own.
-- Count speakers too: many utterances from one speaker are weak evidence about a slice, and the checker counts utterances only.
+- Count speakers too: many utterances from one speaker are weak evidence about a slice; report both utterance and speaker counts.
 - Keep speakers apart between tuning and test sets, and freeze the test set while you compare systems; the paired comparison is in `evals-and-testing`.
 - Write a transcription guide before anyone transcribes: digits or number words, fillers kept or dropped, spelling of brand names, and a second reference where two forms are both right.
 
 ## The regression gate
 
 1. Freeze the test set and the config (normaliser, required slices, limits, latency budget) in the repository.
-2. Run the checker in CI on every change of model, prompt, vendor setting or normaliser, with `--strict` once the set is stable.
+2. Run the same review on every change of model, prompt, vendor setting or normaliser; require all declared limits once the set is stable.
 3. Set limits from your first measured baseline and what the product needs, per language and per slice; never loosen one to make a run pass without recording why.
 4. A limit catches a slice that got worse than the line; whether a change is a real win is the paired test in `evals-and-testing`.
 
@@ -41,7 +41,7 @@ One object per line; blank lines are skipped; a UTF-8 byte-order mark is accepte
 | `display` | no | string | The transcript line exactly as the UI shows it, with any Unicode controls. |
 | `display_dir` | no | `"rtl"`, `"ltr"` or `"auto"` (default) | The direction the UI gives that line. |
 
-A line that is not a JSON object, lacks `ref` or `hyp`, holds a wrong type, repeats a key, or holds `NaN` or `Infinity` stops the run with exit 2 and names the line. Other fields (audio path, duration) are ignored.
+Reject a line that is not a JSON object, lacks `ref` or `hyp`, holds a wrong type, repeats a key, or contains `NaN` or `Infinity`. Identify the line and do not silently ignore malformed input. Other fields (audio path, duration) are not part of this format.
 
 ```json
 {"id": "u-0042", "lang": "en-US", "ref": ["email me at noon", "e-mail me at noon"], "hyp": "Email me at 12", "slices": {"accent": "indian", "channel": "telephony_8k"}}
@@ -61,7 +61,7 @@ A line that is not a JSON object, lacks `ref` or `hyp`, holds a wrong type, repe
 | `slice_limits` | object of slice: limits | `VOI-05` | Per-slice limits that replace `limits`; those of `lang=xx` also apply to every `lang=xx/...` slice unless that slice has its own. |
 | `latency` | object with `marks` and `budget_ms` | `VOI-09` | The marks in their order, and per stage (a mark after the first, or `total`) an object of percentile (`p50`, `p95`, `p99.9`) to milliseconds. |
 
-A slice is `overall`, `lang=xx`, `dimension=value`, or `lang=xx/dimension=value`, where `xx` is a lower-case primary subtag. An unknown key, an unknown step or one outside that language's profile, a value of the wrong type, or a number that is negative, not finite or too large for a float stops the run with exit 2: a misspelt key would be a check that never runs.
+A slice is `overall`, `lang=xx`, `dimension=value`, or `lang=xx/dimension=value`, where `xx` is a lower-case primary subtag. Reject an unknown key, an unknown step or one outside that language's profile, a value of the wrong type, or a negative, non-finite or unrepresentably large number. A misspelled key must not silently disable a check.
 
 ```json
 {
@@ -104,31 +104,20 @@ Percentiles are nearest-rank: the value at rank ceil(p / 100 × n) of the sorted
 
 `VOI-06` to `VOI-08` read a display string only when its pair is Arabic, its `display_dir` is `rtl`, it holds a right-to-left letter, or it holds an RLO override (U+202E), which draws even Latin letters and digits right to left; other English-only lines are not read. A paragraph that fails `VOI-06` is not read for `VOI-08` or the other `VOI-07` rules; digits inside an RLO override are still reported, because the override runs to the paragraph end.
 
-## Running it
+## Manual review and reporting
 
-```bash
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-Apply the corresponding checks manually in this light edition.
-```
+For each language and required slice, report WER and CER with the normalization profile, sample count and limit. Recompute any reported figure from the pairs. Report latency percentiles for each stage alongside the relevant budget, and identify any slice or stage that could not be evaluated. Escape bidirectional controls and other format characters when displaying names or evidence.
 
-Text output: one line per declared profile (`normalisation en (en profile): nfkc, ...`), one line per slice (`lang=en: 120 pairs, WER 0.0830 (...), CER 0.0410 (...)`), one line per latency stage (`latency total: 300 turns, p50 880 ms, p95 1540 ms (budget p50 900 ms, p95 1600 ms)`), one line per finding, then one verdict line, OK or FAIL, that counts failing checks and warnings apart and names the checks that did not run. Format controls in printed names and messages are shown as `<U+202E>`. Line `0` means the whole file. With more than one language in the set, every slice is also listed per language (`lang=ar/channel=telephony_8k`); a scoped slice the config names is always listed. `--json` prints one object: `file`, `turns`, `config`, `default_lang`, `normalisation`, `overall`, `slices` (each with `langs`), `latency`, `findings` (each with `id`, `severity`, `file`, `line`, `message`, `evidence`, `remediation`), `not_run`, `failed` (failing findings), `warnings` (warning findings; `--strict` fails the run on them, it does not count them as failing). A rate with no reference text is `null`.
+Set a maximum transcript length appropriate to the task. Split longer recordings into utterances and report omissions; do not silently exclude long text. Keep excerpts in findings short and redact personal content as needed.
 
-`--max-chars` (house default 5000) is the longest normalised text the checker scores; edit distance grows with the product of the two lengths, so split long recordings into utterances, or raise the value. It does not apply to `display`: the display checks take time in proportion to the line, and the `evidence` of a `VOI-06` or `VOI-07` finding is an excerpt of at most 40 characters of the line, its middle cut to ` ... ` when longer. `optional reference in the full repository` must sit beside `optional reference in the full repository`; the installer copies it.
-
-| Exit | Meaning |
-| --- | --- |
-| `0` | No failing check. Warnings are printed. |
-| `1` | A check failed, or a warning under `--strict`. |
-| `2` | Bad usage, a missing or unreadable file, text that is not UTF-8, a malformed pair, turn or config, `--turns` with no `latency` in the config, a text over `--max-chars`, a missing `optional reference in the full repository`, or an internal error. One line on stderr, no traceback. |
+Reject unreadable or malformed pairs, turns and configuration. Do not claim a pass if required inputs, profiles, slices or latency marks are missing.
 
 ## Not checked, needs a human
 
 - Whether the references are right and the transcription guide was followed; whether the tags describe the speakers, and how many speakers stand behind each slice.
 - Whether a difference between two systems is significant (`evals-and-testing`).
-- Whether the language tags are right: the checker trusts `lang`; score your language detector separately.
+- Whether the language tags are right: this protocol trusts `lang`; score your language detector separately.
 - TTS quality, read-back wording, consent records, and barge-in behaviour.
-- Display strings written as HTML: the checker reads Unicode controls only. A left-to-right line with controls and no right-to-left letters is not read unless it holds an RLO override, so an RLI or RLE around Latin digit groups there is not checked.
+- Display strings written as HTML require a separate markup review. A left-to-right line with controls and no right-to-left letters may not be covered by the checks described here, so review isolates around Latin digit groups separately.
 - Bidi cases outside its rules: bracket pairs other than the one after right-to-left text, mirrored glyphs, and punctuation that belongs to an opposite-direction phrase. Bracket pairs are matched by character name (LEFT and RIGHT, OPENING and CLOSING), not by the Unicode bracket property, which Python does not ship.
 - Lists and scores: `VOI-07` treats digit groups split by spaces or a hyphen after right-to-left text as one number, so a list of separate numbers (`5 7 9`) or a score (`3 - 2`) fails although its right-to-left order may be what you want. Isolate it, or read the finding and leave it.

@@ -1,6 +1,6 @@
 ---
 name: system-design-fundamentals
-description: "Use when choosing which scaling mechanism fixes a measured bottleneck: load balancer, CDN, cache, rate limit, autoscaling, replicas, sharding, queue, idempotency key, circuit breaker or SLO alert, each with its trade-off and a check. Not for Postgres detail (database-design), running load tests (load-testing) or REST shape (ecc:api-design)."
+description: "Use when choosing which scaling mechanism fixes a measured bottleneck: load balancer, CDN, cache, rate limit, autoscaling, replicas, sharding, queue, idempotency key, circuit breaker or SLO alert, each with its trade-off and a check. Not for Postgres detail (database-design), running load tests (load-testing) or API design."
 ---
 
 # System Design Fundamentals

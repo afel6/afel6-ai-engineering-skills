@@ -1,6 +1,6 @@
 ---
 name: real-world-testing
-description: "Use when writing a pre-release manual QA pass for a mobile app or mobile-web checkout: incoming calls, app kill, low battery, dropped network, retried payments that must charge once, real-device runs, a per-platform pass/fail record. Optional add-on: generated-UI polish, de-slop and WCAG contrast checks. Not for automated browser suites (ecc:e2e-testing) or LLM evals (evals-and-testing)."
+description: "Use when writing a pre-release manual QA pass for a mobile app or mobile-web checkout: incoming calls, app kill, low battery, dropped network, retried payments that must charge once, real-device runs, a per-platform pass/fail record. Optional add-on: generated-UI polish, de-slop and WCAG contrast checks. Not for automated browser testing or LLM evals (evals-and-testing)."
 ---
 
 # Real World Testing

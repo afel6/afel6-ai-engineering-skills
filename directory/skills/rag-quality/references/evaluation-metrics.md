@@ -4,11 +4,11 @@ Definitions to use with the rag-quality skill. Report the set size and the split
 
 ## Recall at k
 
-For each golden question, the share of its relevant passages that appear in the top k retrieved passages, averaged over the scored questions. This is what `optional reference in the full repository` reports as Recall@k. Questions with no relevant passage listed are skipped and counted separately. Report k, the set size and the split.
+For each golden question, the share of its relevant passages that appear in the top k retrieved passages, averaged over the scored questions. Calculate this as Recall@k. Questions with no relevant passage listed are skipped and counted separately. Report k, the set size and the split.
 
 ## Hit at k
 
-The share of golden questions for which at least one relevant passage appears in the top k retrieved passages. It is guaranteed to equal Recall at k only when every question has exactly one relevant passage. Never report a Hit at k figure as Recall at k. `optional reference in the full repository` does not compute hit@k.
+The share of golden questions for which at least one relevant passage appears in the top k retrieved passages. It is guaranteed to equal Recall at k only when every question has exactly one relevant passage. Never report a Hit at k figure as Recall at k. Calculate Hit@k separately; it is not interchangeable with Recall@k.
 
 ## Precision
 

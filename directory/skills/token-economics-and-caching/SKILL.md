@@ -1,6 +1,6 @@
 ---
 name: token-economics-and-caching
-description: "Use when estimating or cutting what an LLM feature costs to run: cost per completed task, prompt-cache write vs read break-even, per-call token budgets, cheap-model-first fallback routing, proving a saving from logs. Not for writing Claude caching code (claude-api) or cloud infrastructure bills."
+description: "Use when estimating or cutting what an LLM feature costs to run: cost per completed task, prompt-cache write vs read break-even, per-call token budgets, cheap-model-first fallback routing, proving a saving from logs. Not for implementing provider-specific caching code or cloud infrastructure bills."
 ---
 
 # Token Economics and Caching
@@ -17,19 +17,11 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Log tokens in and out, cache hits, cache-write tokens, cost and latency for every invocation, before you change anything.
 - Rank tasks by total cost and work on the costliest first. Report latency p50 and p95 beside cost.
 - Verify both logs before judging a saving: recompute each row's cost from its tokens and prices, and judge on the recomputed costs. A row that cannot be verified withholds the verdict. A lower bill on the same usage and prices is a discrepancy, not a saving.
-- Run the checker with your real prices (its docstring and `--help` describe the completed-field rules and the checks). In `prices.json`, all prices are per 1,000 tokens: `input_per_1k` and `output_per_1k` are your model's vendor prices; `cached_input_per_1k` and `cache_write_per_1k` are the input price times the read and write multipliers in references/pricing.md. For a local model, add `local_input_per_1k` and `local_output_per_1k` at your amortised rate. These six are the only keys: any other key (a misspelt one included), a negative price or a value that is not a number stops the run with exit 2 and `bad prices`. Any price you leave out keeps a toy default (1 per 1k input, 3 per 1k output, 1.25 per 1k cache write, cached reads 0); the defaults exist only for the worked example, so never judge a real saving on them.
-
-```
-Apply the corresponding checks manually in this light edition.
-```
-
-- To audit one log, or every `.json` log in a folder, pass its path instead of `--before` and `--after`: perform these checks manually.
+- This bundle includes no cost calculator. Use the actual provider prices and the cache multipliers in `references/pricing.md`; keep any local-model rate as an explicit amortized estimate. Do not use example prices to judge a real saving.
+- Audit each invocation log manually. Recompute row costs from token counts and the chosen prices, confirm that cache-read and cache-write tokens are parts of the total input rather than extra tokens, and include failed invocations in total cost.
+- Compare before and after runs on the same completed tasks. Withhold a savings claim if a row is missing, malformed, incomplete or cannot be reconciled with its token counts and prices.
 - Log rows: `input_tokens` is the whole input, and `cached_input_tokens` and `cache_write_tokens` are parts of it, so a row where their sum is above `input_tokens` is refused. Anthropic's usage reports them apart (`input_tokens` is only the uncached part), so log `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` as `input_tokens`, `cache_read_input_tokens` as `cached_input_tokens` and `cache_creation_input_tokens` as `cache_write_tokens`. OpenAI's `prompt_tokens` already includes `cached_tokens`.
-- Options: `--method cache|routing|filtering` names the saving you claim, and the claim is refused if that method's inputs did not move. `--budget N` warns when one task's total passes N. `--cost-decimals N` says the log rounds each cost to N decimals; each row may then be half a unit of the last decimal off, in an audit and in a comparison, but the log total must still be within 0.5 percent. `--free-models a,b` adds model-name fragments priced at the local rate. `--strict` makes warnings fail the run. `--json` prints the report as JSON. `--verbose` prints the arithmetic for each row. `--self-test` recomputes the worked example below. `--prices '{...}'` gives prices inline instead of in a file.
-- A model is priced at the local rate when a whole part of its name is `local`, `localhost`, `localai` or `ollama` (`ollama/llama3.3`, `llama3:local`), or when it matches `--free-models`. A hosted model whose name only contains those letters (`acme-localization-v2`) is priced as hosted. The report lists every model it priced at the local rate; read that list.
-- Each finding line names its check: COST-01 a row's stated cost does not match its recomputation; COST-02 the worked-example self-test; COST-03 a task's total passes `--budget` (a warning); COST-04 the saving is not supported, or the verdict is withheld; COST-05 a row, or a whole log, cannot be verified; COST-06 the cache write surcharge is above the read saving.
-- Exit code 0 means every row verified and no check failed. 1 means a check failed: a cost that does not match, a log with no rows, a row that could not be verified (the run reports incomplete coverage), a log that cannot be read (a row that writes the same key twice is refused, since a JSON reader keeps only the last), or a saving that is not supported. 2 means the input could not be used: no log at that path, bad prices, or `--before` without `--after`.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- Record the method and any per-task budget before comparing results. Treat duplicate JSON keys, invalid prices, incomplete rows and unverifiable totals as failures, not as savings. When a report is generated, list all models priced at an assumed local rate and identify that rate.
 
 ## Use prompt caching where it helps
 
@@ -47,7 +39,7 @@ Apply the corresponding checks manually in this light edition.
 
 - Write down a budget before you build the prompt, and load context on demand.
 - Filter tool outputs in code and send a count plus the top rows (see mcp-code-mode).
-- Adopt `headroom` (context-compression proxy/library) as the "how to save" tool for shrinking repeated prompts and tool payloads before they hit the model, then verify the actual before/after bill with `optional reference in the full repository` rather than trusting headline compression percentages. Do not rebuild a custom compressor when `headroom` already fits.
+- Adopt `headroom` (context-compression proxy/library) as the "how to save" tool for shrinking repeated prompts and tool payloads before they hit the model, then verify the actual before/after bill from invocation logs rather than trusting headline compression percentages. Do not rebuild a custom compressor when `headroom` already fits.
 - Compact history with a short summary when it passes its share of the budget.
 - Prefer a few well-ranked snippets over many weak ones (see rag-quality).
 - Define what happens over budget: refuse, truncate the lowest-priority content, or escalate to a human. Log it, and test it with a long input. Never let a call exceed its budget silently.

@@ -68,7 +68,7 @@ Store, per record: chunks (id, document id, text, content hash, deleted, updated
 - Hierarchical Leiden recursively splits communities until a size limit; GraphRAG's `cluster_graph` settings are `max_cluster_size`, `use_lcc` and `seed`. With `use_lcc` on, only the largest connected component is clustered: count the entities left with no community, because global search cannot see them.
 - The Leiden paper shows Louvain can return badly connected and even disconnected communities, and Leiden guarantees connected ones (author self-eval in the paper's experiments).
 - The GraphRAG paper's summaries work bottom-up: a leaf community fills its context with element summaries ranked by degree until the token limit; a higher level uses its members' summaries when they fit and swaps in sub-community summaries when they do not.
-- A summary cites the entities and relations it uses. GraphRAG's reports carry a title, a summary, findings and a rank; keep the entity ids and chunk ids beside them, which is what `GRG-07` checks.
+- A summary cites the entities and relations it uses. GraphRAG's reports carry a title, a summary, findings and a rank; keep the entity ids and chunk ids beside them so a reviewer can verify grounding (`GRG-07`).
 
 ## Incremental update
 

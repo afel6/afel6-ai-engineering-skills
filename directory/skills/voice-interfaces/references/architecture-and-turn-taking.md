@@ -34,11 +34,11 @@ A voice product feels slow or rude for two reasons: it waits too long after the 
 
 - Log a timestamp per stage for every turn, on one clock: end of user speech, endpoint decided, final ASR result, first LLM token, first TTS audio, first audio played to the user. In a speech-to-speech session use the marks it exposes (end of speech, first audio delta, audio played).
 - The number users feel is end of user speech to first audio played. Report p50 and p95 for every stage and end to end, per channel; a mean hides the slow tail.
-- Write the budget down before you measure, per stage, from the product's needs; there is no default that fits every product. Then gate it in CI on recorded audio replayed at real-time speed: perform these checks manually checks every stage's percentiles against the budget (`VOI-09`; format in `references/eval-set-and-checker.md`).
+- Write the budget down before you measure, per stage, from the product's needs; there is no default that fits every product. Then gate it in CI on recorded audio replayed at real-time speed: manually compare each stage's percentiles with the budget (format in `references/eval-set-and-review.md`).
 - Measure on the deployment target, over the real network path (the phone carrier, the user's mobile network), not on a developer machine.
-- Turns that end before the reply (the caller hung up, the user barged in) lack the later marks. The checker leaves them out of those stages and warns; count them, because the slowest turns are often the abandoned ones.
+- Turns that end before the reply (the caller hung up, the user barged in) lack the later marks. Exclude them from stages they did not reach, but count them separately because the slowest turns are often the abandoned ones.
 - Per-stage spans with these timestamps belong in your traces (`otel-genai-tracing`); keep audio and full transcripts out of them by default.
 
 ## Sources
 
-OpenAI API documentation, "Voice activity detection (VAD)" (realtime guide). Statuses are in the repository's source notes in the full repository.
+OpenAI API documentation, "Voice activity detection (VAD)" (realtime guide). Verify current behavior against the documentation for the API version you use.

@@ -9,18 +9,16 @@ Choose the simplest retrieval pattern that fixes a measured failure. Metrics and
 
 Sources: Semantic, Hybrid, GraphRAG, Corrective, Self-RAG, Agentic and Multimodal follow Shirin Jam's short guide "All the RAG in 45 seconds". Keyword is the standard BM25 baseline. Cache-Augmented Generation is from Chan and colleagues (arXiv:2412.15605). Section-tree retrieval draws on STAIR and PageIndex.
 
-Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
-
 ## Start simple and move up only on measured failure
 
 - Start with a keyword search baseline when the corpus has exact identifiers, codes, names or tickers, and with Semantic retrieval when the questions are about meaning and paraphrase. Choose the starting pattern by where the evidence lives; the patterns below are independent choices, not a ladder.
-- Validate the routing decision before adopting a complex pattern. Write a record with these fields, then perform these checks manually and read the ROUTE-01 to ROUTE-06 findings:
+- Before adopting a complex pattern, write a record with these fields and compare the baseline and candidate manually:
   - the keyword baseline and the candidate pattern, measured on the same questions;
   - quality, cost and latency per query for both;
   - thresholds pre-registered before the run;
   - the adoption decision.
 
-  Example record, from the script's docstring (illustrative figures, not from any run):
+  Example record (illustrative figures, not from any run):
 
   ```json
   {"question_set": "golden-100",
@@ -41,9 +39,8 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
    "run_id": "run-2026-12-05-a"}
   ```
 
-- A record missing the baseline, the paired cost and latency table, or the pre-registered thresholds fails the check. A decision of "adopt" also fails when the candidate's correct count minus the baseline's correct count is below min_quality_gain, or when the candidate's p50 latency or cost per query is above its pre-registered maximum. Three more things fail it: a negative threshold, a min_quality_gain between 0 and 1 (it is a count of correct answers, not a rate), and a candidate arm that is the baseline's pattern or is not the pattern named in candidate_pattern. An "adopt" with no gain in correct answers fails unless the candidate is faster or cheaper. A record with no run_id or question_set gets a warning. A record that states a key twice in one object fails as unreadable (ROUTE-01), because a JSON reader keeps only the last value. The check compares raw counts against thresholds only. It does not test significance, so a pass is not the paired per-question evidence a real decision needs. Before adopting, run the exact McNemar test from evals-and-testing on the per-question outcomes of both patterns, and record b, c and p beside the decision.
-- Exit code 0 means no check failed and 1 means one did. `--strict` makes warnings fail too, `--json` prints the findings as JSON, and `--self-test` checks the skill's own example record.
-- Exit code 3 means the script itself crashed. Treat the result as not checked and report the error text.
+- Reject an incomplete record without a baseline, paired cost and latency measurements, or thresholds chosen before the run. Check that the adoption decision meets the minimum quality gain and maximum latency and cost, that thresholds are non-negative, and that the candidate is not the baseline pattern. If there is no quality gain, adopt only when the candidate is faster or cheaper and that trade-off was pre-registered. Record a run id and question set.
+- The raw counts do not test statistical significance. Before adopting, run the paired McNemar test described in `evals-and-testing` on per-question outcomes, and record b, c and p beside the decision.
 - Define the failure in words before changing the pattern, and name the questions the current pattern gets wrong.
 - Move up only when a measured failure proves the simpler pattern cannot do the job.
 - Change one thing at a time, and re-measure after each change.

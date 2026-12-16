@@ -109,15 +109,15 @@ Keep a JSON record and check it before reporting a pass. All costs use one curre
 }
 ```
 
-Check it with a manual review. Exit 0 means the record passes. It checks the record, not the work.
+Review the record manually against the criteria below. A complete record can make the review traceable, but it does not prove that the work or evidence is genuine.
 
 What the record must hold, beyond the cap and the ceiling:
 
 - Each sprint has its own `id`, names `planner_spec`, `contract` and `generator_output` as text, and has a `status` of `passed` or `blocked`.
 - Every attempt, failed or passed, carries `evidence` as text. A blank string, `TBD`, `n/a`, `...` or evidence promised for later (`screenshot to follow`) is not evidence; full-width letters read as their plain forms.
 - A `blocked` sprint carries the `handoff` with all four fields filled, however few attempts it spent.
-- A `blocked` sprint's last attempt is not a pass, and a `passed` sprint's last attempt is a pass and its `handoff` is `null`. A record whose status disagrees with its last verdict or its handoff fails (ORC-05).
-- Exit 1 means a check failed. Exit 2 means the file could not be read: missing, not UTF-8 (a byte-order mark is fine), not JSON, or nested too deeply.
+- A `blocked` sprint's last attempt is not a pass, and a `passed` sprint's last attempt is a pass and its `handoff` is `null`. Treat disagreement between the status, last verdict or handoff as a review finding.
+- Confirm that the file is present, valid UTF-8 (a byte-order mark is fine), valid JSON and within any project-defined nesting limits.
 
 ## Source
 
