@@ -41,7 +41,7 @@ Chooses the next lever for a plateaued LLM system (hand-written harness tuning, 
 - Recompile when the model changes, and version the compiled prompt beside the model name and date.
 - Watch for metric gaming, hardest at rung 3: read a sample of high scorers and ask whether they are actually good; if not, fix the metric before another round.
 - Report the cost of the rung beside its gain, priced with token-economics-and-caching (or a plain table of calls x tokens x price per run). A gain that costs more than the problem is worth is not a win.
-- Vet any outside package or MCP server before you add it for a rung (an optimizer library, a training framework, a connector): take it from a maintained source, pin the version, and read what it can access; agent-harness-safety covers MCP server pinning.
+- Vet any outside library or connector a rung relies on (an optimizer library, a training framework, an MCP server) before adopting it: prefer a maintained source, fix the exact version you evaluated, and read what it can access; agent-harness-safety covers connector review.
 
 ## Worked check: prove the rung earned its place
 

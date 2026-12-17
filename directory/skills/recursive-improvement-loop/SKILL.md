@@ -32,13 +32,11 @@ Source: Google Research's Harness² (*Harness²: Recursive Agent Harnessing for 
 5. **Score every candidate on the same selection set.** Score the incumbent (`base_score`) and every staged candidate on the exact same `select_ids` with the same grading rule and seed. Keep the incumbent on any tie, regression, or margin below the pre-registered `min_margin`; promote at most one strict winner per round and restore rejected candidates to base.
 6. **Respect the budget ceiling and evaluate on holdout once.** Check `spent <= budget_ceiling` before each round. When the loop stops, run the unchanged baseline and the final winner on `holdout_ids` once, and report both scores with the split size and cost.
 
-## Try the upstream local demo
+## The upstream local demo
 
-In a separate checkout of `google-research/harness2` (Linux, Python 3.12, a project virtual environment), the credential-free demo exercises both parallel and sequential recursion with deterministic scripted edits (`DemoProposer`) and real Python executions (`summarize.py` reconciling signed ledger amounts on `ledger-1` and `ledger-2`):
+The upstream repository ships a local demo that needs no accounts or API keys and targets Linux with Python 3.12. It exercises both parallel and sequential recursion with deterministic scripted edits (`DemoProposer`) and real Python executions (`summarize.py` reconciling signed ledger amounts on `ledger-1` and `ledger-2`), with `k` set to 2. The repository's own README describes how to run it.
 
-Create a Python 3.12 virtual environment in that checkout, add the package to it in editable mode with its render extra, then start the `harness2-demo` entry point with `runs/demo` as the output folder and `k` set to 2.
-
-Read the code before running it, and keep benchmark runs inside a network-restricted environment.
+Use a separate checkout, read the code before running it, and keep benchmark runs inside a network-restricted environment.
 
 ## Verify your run record
 
