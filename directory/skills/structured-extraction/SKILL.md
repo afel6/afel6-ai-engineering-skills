@@ -5,7 +5,7 @@ description: "Use when an LLM extracts typed fields from text, emails, transcrip
 
 # Structured Extraction
 
-Turn unstructured input into records a program can load: one schema, output constrained to it, validation with a capped repair loop, a verbatim quote behind every value, a review queue for what fails, and a field-by-field evaluation that gates each change in CI. The input here is already text; layout parsing and OCR come first, in `document-ingestion-and-ocr`. Depth is in `references/schema-and-output.md`, `references/provenance-and-review.md` and `references/evaluation.md`.
+Turn unstructured input into records a program can load: one schema, output constrained to it, validation with a capped repair loop, a verbatim quote behind every value, a review queue for what fails, and a field-by-field evaluation that gates each change in CI. The input here is already text; layout parsing and OCR come first, in `document-ingestion-and-ocr`.
 
 Neighbours: loading extracted records, idempotent upserts and dedupe keys across documents belong to `data-pipelines`; citation faithfulness of a RAG answer belongs to `rag-quality`. Field values, a quote per field and field-level F1 stay here.
 
@@ -18,10 +18,10 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 
 ## 2. Get schema-shaped output
 
-- Claude: check the provider's current API documentation for model ids, `output_config.format` and `tool_choice` rules. Send the schema as `output_config.format` with `type: "json_schema"`, or pass a Pydantic model to the SDK's `messages.parse()`; use `strict: true` on tools whose inputs must match a schema. Do not prefill the assistant turn or force `tool_choice` (`any` or `tool`) to get JSON: prefill is incompatible with JSON outputs and is rejected by current Claude 5.x models, and forced tool choice is rejected by the newest of them.
+- Claude: check the provider's current API documentation for model ids, structured-output format and `tool_choice` rules. Send the schema as the output config's `format` field with `type: "json_schema"`, or pass a Pydantic model to the SDK's parse helper for messages; use `strict: true` on tools whose inputs must match a schema. Do not prefill the assistant turn or force `tool_choice` (`any` or `tool`) to get JSON: prefill is incompatible with JSON outputs and is rejected by current Claude 5.x models, and forced tool choice is rejected by the newest of them.
 - Know the limits (Anthropic structured outputs docs, December 2026): no recursive schemas, `oneOf` or `not`; the API rejects numeric, string-length and most array constraints with a 400, and the SDK helpers strip them, so send a copy without them and validate them yourself; `additionalProperties` must be `false`; a request allows at most 20 strict tools, 24 optional parameters and 16 union-typed parameters (a type list such as `["string", "null"]` counts).
 - Constrained decoding fixes the shape, not the truth. A `refusal` or `max_tokens` stop can break the schema, and enum casing is not guaranteed: check `stop_reason` first, then validate.
-- Other providers differ: OpenAI's strict mode wants every field `required` (optional as a union with `null`) and a root object. Open-weight models can be constrained with Outlines, which compiles a regular expression or grammar into an index over the vocabulary (Willard and Louf, arXiv:2307.09702). Detail: `references/schema-and-output.md`.
+- Other providers differ: OpenAI's strict mode wants every field `required` (optional as a union with `null`) and a root object. Open-weight models can be constrained with Outlines, which compiles a regular expression or grammar into an index over the vocabulary (Willard and Louf, arXiv:2307.09702).
 
 ## 3. Validate, then repair a bounded number of times
 
@@ -32,9 +32,9 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 ## 4. Keep a quote behind every value
 
 - Ask for an evidence list beside the record: for each non-null field, a short verbatim quote from the source (a list of `{field, quote}` items, because a map type comes back empty under Claude's structured outputs). Check in code that each quote occurs in the source text; a value whose quote is not there is ungrounded and goes to review.
-- Emails and transcripts: values never come from quoted replies, forwarded headers or signatures unless the field asks for them, and a transcript quote keeps its speaker and turn (`references/provenance-and-review.md`).
-- Claude's Citations feature cannot be combined with `output_config.format` (the API returns a 400). Either carry quotes in the schema, or use citations with one `field: value` line per field and parse the lines in code.
-- A grounded quote is not a correct value: whether the value follows from its quote stays a human check (`references/provenance-and-review.md`).
+- Emails and transcripts: values never come from quoted replies, forwarded headers or signatures unless the field asks for them, and a transcript quote keeps its speaker and turn.
+- Claude's Citations feature cannot be combined with the output config's `format` field (the API returns a 400). Either carry quotes in the schema, or use citations with one `field: value` line per field and parse the lines in code.
+- A grounded quote is not a correct value: whether the value follows from its quote stays a human check.
 
 ## 5. Route uncertain records to a person
 
@@ -51,15 +51,15 @@ Neighbours: loading extracted records, idempotent upserts and dedupe keys across
 
 - Build the gold set from real inputs: every source type and layout, every field with stated and unstated cases, multi-value and conflicting cases, noisy OCR, every language you serve. Freeze it, pin it to the schema version, and have two people label a sample.
 - Score each field: a wrong value is one false positive and one false negative; null and absent are separate states; list fields are matched as multisets. Report precision, recall and F1 per field, record accuracy and the schema-valid rate. Declare normalisation before the run.
-- Gate pull requests on pre-registered thresholds with the evaluator below. To decide whether a new prompt or model beats the old one, write per-record results for both runs (`--per-record`) and compare them, paired, with `evals-and-testing`.
+- Gate pull requests on pre-registered thresholds with the evaluator below. To decide whether a new prompt or model beats the old one, write per-record results for both runs and compare them, paired, with `evals-and-testing`.
 
 ## 8. Handle personal data
 
-- Extract only fields with a stated purpose; mask personal data in logs, traces and review screens that do not need it. The evaluator's findings quote value and quote excerpts; run it with `--redact` in CI, so a log shows only each value's type and length.
+- Extract only fields with a stated purpose; mask personal data in logs, traces and review screens that do not need it. The evaluator's findings quote value and quote excerpts; run it in redacted mode in CI, so a log shows only each value's type and length.
 - Keep personal data out of the schema (names, `enum`, `const`, `pattern`): Anthropic caches compiled schemas apart from the prompt and says not to put PHI in them. Store the gold set under the same access rules as production data, or redact it.
 
 ## 9. Evaluate the extraction manually
 
-This bundle includes no evaluator. Follow the formats and schema subset in `references/evaluation.md`, then compare a frozen gold set with the predictions. Confirm every gold record is schema-valid and has exactly one prediction; each prediction parses as one object and validates against the schema; invalid predictions are scored as empty records; and the valid-rate, per-field precision/recall/F1 and record accuracy meet the thresholds chosen before the run.
+This bundle includes no evaluator. Confirm every gold record is schema-valid and has exactly one prediction; each prediction parses as one object and validates against the schema; invalid predictions are scored as empty records; and the valid-rate, per-field precision/recall/F1 and record accuracy meet the thresholds chosen before the run.
 
 Check that normalization is explicit, null is distinguished from absent, evidence quotes occur in the source text, and every value that requires evidence has a quote. Redact values and quotes in reports where needed. A reviewer must still verify that quotes support the values, labels are correct and normalization has not hidden an error. Treat raw replies as predictions, not refusals, and reject excessively nested inputs.

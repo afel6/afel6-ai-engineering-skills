@@ -114,11 +114,10 @@ Sources: Semantic, Hybrid, GraphRAG, Corrective, Self-RAG, Agentic and Multimoda
 - Pay a full read of every document to build the tree (on a large corpus narrow with hybrid search first), plus a fallback to flat chunks.
 - Skip it for unstructured text, short documents and single-fact lookups.
 - Measure section retrieval and answer support as two separate numbers against the flat baseline.
-- Read references/structured-retrieval.md when you build or evaluate a section tree: build steps, fallbacks, the sources' reported figures and the measurement.
 
 ## RAG vs Graph RAG vs Agentic RAG
 
-- This comparison follows a diagram by DailyDoseofDS.com: Avi Chawla, "RAG vs. Graph RAG vs. Agentic RAG", https://blog.dailydoseofds.com/p/rag-vs-graph-rag-vs-agentic-rag.
+- This comparison follows a diagram by Avi Chawla of Daily Dose of Data Science, "RAG vs. Graph RAG vs. Agentic RAG".
 - Plain RAG: one retrieval pass; embed the documents, retrieve the most similar passages, pass them as context, answer.
 - Graph RAG: entities and relationships extracted from the documents go into a graph database beside the vectors; the query retrieves nodes, relationships and passages.
 - Agentic RAG: an agent picks tools (web search, a database, APIs), gathers context and loops until it has enough to answer.

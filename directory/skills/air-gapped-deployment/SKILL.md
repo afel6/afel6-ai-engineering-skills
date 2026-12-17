@@ -5,7 +5,7 @@ description: "Use when an AI system must run offline or local-first: STRICT vs L
 
 # Air-Gapped Deployment
 
-This skill covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers. Read references/worked-example.md when you want a concrete case of a local-first system with a hosted fallback.
+This skill covers what must stay offline, how to size hardware, how to pick a quantized model, how to build the local stack, how to get models and updates in without a network, how to keep private data private, and how to maintain the system once it ships. Copy the method, not any example numbers.
 
 ## Pick a profile before you build
 
@@ -58,7 +58,7 @@ This skill covers what must stay offline, how to size hardware, how to pick a qu
 - Keep every service on the isolated network, and list every service in one place with its port and its purpose.
 - Block outbound network access at the firewall for the machine that holds the data, and do not rely on the application to police itself.
 - Confirm the hosted fallback is off by default, and that turning it on needs an explicit action, not a missing setting. In the STRICT profile there is no fallback to turn on at all: confirm no hosted endpoint and no hosted credential exists anywhere in the config.
-- Review every hosted call manually, including calls behind helpers and calls whose URL is assembled dynamically. Confirm the request itself is enclosed by the per-request authorization check; a flag mentioned elsewhere or an early return is not sufficient. `references/airgap-check.md` provides a standalone egress and credential review checklist.
+- Review every hosted call manually, including calls behind helpers and calls whose URL is assembled dynamically. Confirm the request itself is enclosed by the per-request authorization check; a flag mentioned elsewhere or an early return is not sufficient.
 - Keep the local mode working in CI, because a local mode that is only tested by hand will break silently.
 
 ## Prove nothing leaves the machine
@@ -73,21 +73,21 @@ This skill covers what must stay offline, how to size hardware, how to pick a qu
 
 ## Call-home paths to close
 
-- Hugging Face libraries: set `HF_HUB_OFFLINE=1`. It makes no HTTP calls to the Hub and uses only cached files, and a file missing from the cache raises an error, so a model loaded by hub name fails loudly instead of downloading. Offline mode also disables Hugging Face telemetry. `HF_HUB_DISABLE_TELEMETRY=1` disables telemetry of the Hugging Face libraries (transformers, datasets, gradio and others) on its own.
-- vLLM collects usage stats by default. Disable them with `VLLM_NO_USAGE_STATS=1` or `DO_NOT_TRACK=1`, or by creating the file `~/.config/vllm/do_not_track`.
-- Qdrant: the self-hosted open-source image collects anonymized usage statistics by default. Turn them off by setting the `QDRANT__TELEMETRY_DISABLED` environment variable to true, setting the config option `telemetry_disabled` to true, or passing the CLI option `--disable-telemetry`.
+- Hugging Face libraries: set the `HF_HUB_OFFLINE` environment variable to 1. It makes no HTTP calls to the Hub and uses only cached files, and a file missing from the cache raises an error, so a model loaded by hub name fails loudly instead of fetching from the network. Offline mode also disables Hugging Face telemetry. Setting `HF_HUB_DISABLE_TELEMETRY` to 1 disables telemetry of the Hugging Face libraries (transformers, datasets, gradio and others) on its own.
+- vLLM collects usage stats by default. Disable them by setting `VLLM_NO_USAGE_STATS` or `DO_NOT_TRACK` to 1, or by creating an empty do_not_track file in vLLM's folder under the user's config directory.
+- Qdrant: the self-hosted open-source image collects anonymized usage statistics by default. Turn them off by setting the `QDRANT__TELEMETRY_DISABLED` environment variable to true, setting the config option `telemetry_disabled` to true, or passing the server's disable-telemetry command-line option.
 - Any other dependency: check its own docs for a telemetry switch. The network-off proof catches what you missed.
 
 ## Get models and updates in without a network
 
-- Download models and packages on a connected machine that holds no private data.
-- Verify the checksum of every file you download, and record the checksum next to the file.
+- Fetch models and packages on a connected machine that holds no private data.
+- Verify the checksum of every file you bring in, and record the checksum next to the file.
 - Transfer the verified files to the offline machine on removable media, and scan the media before you plug it in.
 - Pin every version: the model file, the runtime, the vector store, the database and every library.
-- Keep a manifest of what is installed on the offline machine, with a version and a checksum for each item.
+- Keep a manifest of what is deployed on the offline machine, with a version and a checksum for each item.
 - Update one thing at a time, and re-run the eval set after each update, so a regression has one suspect.
-- Never fetch a model from an unverified link, and never skip the checksum because the download looked fine.
-- Load a transferred model into Ollama offline: verify the GGUF file's checksum after transfer, write a Modelfile containing `FROM /path/to/file.gguf` (for a split GGUF keep the shard names and use `FROM /path/to/model-*.gguf`), then run `ollama create <name>` in the folder that holds the Modelfile.
+- Never fetch a model from an unverified link, and never skip the checksum because the transfer looked fine.
+- Load a transferred model into Ollama offline: verify the GGUF file's checksum after transfer, write a Modelfile whose FROM line gives the path to the GGUF file (for a split GGUF keep the shard names and point FROM at them with a wildcard), then use Ollama's create command with the model name, in the folder that holds the Modelfile.
 - Ollama does not quantize GGUF models during import, so quantize before transfer, for example with llama.cpp's `llama-quantize`.
 
 ## Keep private data private

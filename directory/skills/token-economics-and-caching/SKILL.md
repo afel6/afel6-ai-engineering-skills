@@ -17,7 +17,7 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Log tokens in and out, cache hits, cache-write tokens, cost and latency for every invocation, before you change anything.
 - Rank tasks by total cost and work on the costliest first. Report latency p50 and p95 beside cost.
 - Verify both logs before judging a saving: recompute each row's cost from its tokens and prices, and judge on the recomputed costs. A row that cannot be verified withholds the verdict. A lower bill on the same usage and prices is a discrepancy, not a saving.
-- This bundle includes no cost calculator. Use the actual provider prices and the cache multipliers in `references/pricing.md`; keep any local-model rate as an explicit amortized estimate. Do not use example prices to judge a real saving.
+- This bundle includes no cost calculator. Do not use example prices to judge a real saving.
 - Audit each invocation log manually. Recompute row costs from token counts and the chosen prices, confirm that cache-read and cache-write tokens are parts of the total input rather than extra tokens, and include failed invocations in total cost.
 - Compare before and after runs on the same completed tasks. Withhold a savings claim if a row is missing, malformed, incomplete or cannot be reconciled with its token counts and prices.
 - Log rows: `input_tokens` is the whole input, and `cached_input_tokens` and `cache_write_tokens` are parts of it, so a row where their sum is above `input_tokens` is refused. Anthropic's usage reports them apart (`input_tokens` is only the uncached part), so log `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` as `input_tokens`, `cache_read_input_tokens` as `cached_input_tokens` and `cache_creation_input_tokens` as `cache_write_tokens`. OpenAI's `prompt_tokens` already includes `cached_tokens`.
@@ -33,7 +33,6 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Measure the hit rate weekly and after every prompt change; a small edit can break the prefix.
 - Provider prompt caches are keyed by the provider on the exact prefix and isolated by organization (and by workspace on some platforms), so a request hits only a prefix it sent in full. Check the vendor's cache-isolation docs, including what any key you set yourself (such as OpenAI's `prompt_cache_key`) does.
 - In a multi-tenant system, scope every cache you key yourself (response, semantic, retrieval, embedding) to the tenant, for example `sha256(tenant_id + "::" + doc_id)`, or keep one such cache per tenant. A key on the query or chunk hash alone serves one tenant's cached answer or content to another.
-- Read references/pricing.md when you need current vendor multipliers; check the vendor page, prices change.
 
 ## Hold a token budget per call
 

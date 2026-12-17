@@ -27,23 +27,23 @@ The user counts below are estimates, not measurements. Use them to guess where t
 
 Each row is one mechanism. Read the reference file before you add it: it holds the use and do-not-use rules, the failure modes, the vendor numbers (with their read dates) and a worked check.
 
-| The bottleneck you measured | The mechanism | What it costs or how it fails | Reference file |
-| --- | --- | --- | --- |
-| One replica failing takes the service down, or traffic is uneven | Load balancer | A new hop and single point of failure; a too-shallow health check keeps sending traffic to a broken replica | Read references/load-balancing.md when you add or debug a balancer |
-| Repeat traffic for static or public content hits the origin | CDN | Stale content until the TTL; a fragmented cache key lowers the hit rate; private content cached leaks | Read references/cdn.md when content is public and users are spread out |
-| Reads far outnumber writes and the result is expensive | Cache | A second copy that goes stale; stampede, penetration, avalanche; a new failure domain | Read references/caching.md when you add a cache or debug stale data |
-| One client or tenant can starve the rest | Rate limit | Too tight rejects good traffic; retry storms; the limiter store failing | Read references/rate-limiting.md when you cap callers or see 429s |
-| Load varies and stateless replicas can serve any request | Autoscaling (horizontal scaling) | Cost, thrashing, slow scale-up; no help for a single-writer or hot-key bottleneck | Read references/autoscaling.md when adding replicas for load |
-| A selective query scans too many rows | Index | Write cost, storage and unused-index bloat; a wrong index type is ignored | Read references/indexing.md when a query is slow |
-| Reads outgrow one database, or failover is needed | Replication (read replicas) | Replication lag, failover loss, split brain | Read references/replication.md when you add replicas or choose sync versus async |
-| One table or write rate exceeds one machine and most queries share a key | Sharding | Cross-shard queries, a wrong or monotonic shard key, hot shards, painful rebalancing | Read references/sharding.md before you split data |
-| Nodes join and leave often in a key-value or cache layer | Consistent hashing | No range scans; uneven rings; a hot key still hotspots its owners | Read references/consistent-hashing.md when you place keys across nodes |
-| Replicas or regions serve stale reads | Consistency level (eventual, session, strong) | Read-your-writes and monotonic-read violations, lost updates | Read references/eventual-consistency.md when you choose or debug a consistency level |
-| Slow or bursty work blocks the request path | Queue and background jobs | Depth, age, poison messages, duplicates; a second system to run | Read references/queues.md when work can be deferred |
-| Retries or at-least-once delivery cause duplicate side effects | Idempotency key | A key store; in-flight races, expired or reused keys | Read references/idempotency.md on every mutating endpoint that charges or creates |
-| One team or capability needs its own scaling or release cadence | Microservices | Network calls, partial failure, a distributed monolith | Read references/microservices.md before splitting a monolith |
-| One slow dependency exhausts the caller's threads | Circuit breaker and bulkhead | Tuning risk: trips on noise or never trips; half-open floods | Read references/circuit-breakers.md when a remote call can hang |
-| You cannot tell how the system fails, or alerts are noisy or silent | Observability, SLOs and burn-rate alerts | Cost, alert fatigue, cardinality explosion, slow burns with no page | Read references/slo-alerting.md when you set SLOs or alerts |
+| The bottleneck you measured | The mechanism | What it costs or how it fails |
+| --- | --- | --- |
+| One replica failing takes the service down, or traffic is uneven | Load balancer | A new hop and single point of failure; a too-shallow health check keeps sending traffic to a broken replica |
+| Repeat traffic for static or public content hits the origin | CDN | Stale content until the TTL; a fragmented cache key lowers the hit rate; private content cached leaks |
+| Reads far outnumber writes and the result is expensive | Cache | A second copy that goes stale; stampede, penetration, avalanche; a new failure domain |
+| One client or tenant can starve the rest | Rate limit | Too tight rejects good traffic; retry storms; the limiter store failing |
+| Load varies and stateless replicas can serve any request | Autoscaling (horizontal scaling) | Cost, thrashing, slow scale-up; no help for a single-writer or hot-key bottleneck |
+| A selective query scans too many rows | Index | Write cost, storage and unused-index bloat; a wrong index type is ignored |
+| Reads outgrow one database, or failover is needed | Replication (read replicas) | Replication lag, failover loss, split brain |
+| One table or write rate exceeds one machine and most queries share a key | Sharding | Cross-shard queries, a wrong or monotonic shard key, hot shards, painful rebalancing |
+| Nodes join and leave often in a key-value or cache layer | Consistent hashing | No range scans; uneven rings; a hot key still hotspots its owners |
+| Replicas or regions serve stale reads | Consistency level (eventual, session, strong) | Read-your-writes and monotonic-read violations, lost updates |
+| Slow or bursty work blocks the request path | Queue and background jobs | Depth, age, poison messages, duplicates; a second system to run |
+| Retries or at-least-once delivery cause duplicate side effects | Idempotency key | A key store; in-flight races, expired or reused keys |
+| One team or capability needs its own scaling or release cadence | Microservices | Network calls, partial failure, a distributed monolith |
+| One slow dependency exhausts the caller's threads | Circuit breaker and bulkhead | Tuning risk: trips on noise or never trips; half-open floods |
+| You cannot tell how the system fails, or alerts are noisy or silent | Observability, SLOs and burn-rate alerts | Cost, alert fatigue, cardinality explosion, slow burns with no page |
 
 ## Build order for a solo builder
 

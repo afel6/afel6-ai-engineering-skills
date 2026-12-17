@@ -12,7 +12,6 @@ A dashboard earns its place when someone changes a decision because of it. This 
 - Write down before any panel: the decision the dashboard serves, who makes it, and how often they look. Stephen Few's "Information Dashboard Design" describes a dashboard as one screen of the information people need for a job, read at a glance.
 - Give every panel one question that feeds that decision ("a dashboard should tell a story or answer a question", Grafana's dashboard best-practices guide). A panel that answers no question goes; so does a dashboard nobody opens.
 - For service monitoring, start from a known set: RED (rate, errors, duration) for services, USE (utilization, saturation, errors) for resources, or the four golden signals of the Google SRE book (latency, traffic, errors, saturation).
-- Template and examples: `references/metrics-and-time.md`.
 
 ## 2. Define every metric once, in a catalogue
 
@@ -33,7 +32,6 @@ A dashboard earns its place when someone changes a decision because of it. This 
 - Trend: line. Comparison and ranking: bar. Part-to-whole: a stacked bar, or a pie with few slices. Distribution: histogram or heatmap. One value against a target: a stat or a bullet.
 - Avoid dual value axes (Few, "Dual-Scaled Axes in Graphs": where the lines cross means nothing), bar axes that do not start at zero (bar lengths stop being proportional), pies with many slices and anything 3D (Few, "Save the Pies for Dessert").
 - Colour is never the only cue (WCAG 2.2, 1.4.1 Use of Color): add a label, a shape, a line style or a text status. Lines, bars and slices need a contrast of at least 3:1 against the background (1.4.11 Non-text Contrast); text needs at least 4.5:1 (1.4.3).
-- Table, sources and greyscale test: `references/charts-access-performance.md`.
 
 ## 5. Performance, access and testing
 
@@ -45,11 +43,11 @@ A dashboard earns its place when someone changes a decision because of it. This 
 
 - Panels: cost per completed task, tokens per task (input, output, cache read, cache write), task latency p50/p95/p99 and time to first token, eval pass rate on a frozen set, refusal rate, error and timeout rate, fallback share. Each names its numerator and denominator and its grain (per call, per task or per conversation, never mixed).
 - Mark model and prompt versions on the time axis, and show the date of the last eval run beside the pass rate.
-- Hand-offs: the metric names and emitting them belong to `otel-genai-tracing`; the cost-per-task arithmetic to `token-economics-and-caching`; the pass-rate method to `evals-and-testing`, and `judge-calibration` before an LLM judge's verdicts count. Detail: `references/llm-dashboards.md`.
+- Hand-offs: the metric names and emitting them belong to `otel-genai-tracing`; the cost-per-task arithmetic to `token-economics-and-caching`; the pass-rate method to `evals-and-testing`, and `judge-calibration` before an LLM judge's verdicts count.
 
 ## 7. Review the dashboard spec
 
-This bundle includes no dashboard checker. Use `references/dashboard-check.md` to review the dashboard and metrics catalogue manually. Confirm the audience and decision are explicit; every panel metric has a definition, unit, owner, grain, numerator and denominator; latency uses percentiles; freshness is visible; thresholds have a source and sensible scale; charts avoid misleading encodings; color is not the only signal; contrast is adequate; shared dashboards enforce tenant filtering; and the time zone, window and partial periods are clear.
+This bundle includes no dashboard checker. Confirm the audience and decision are explicit; every panel metric has a definition, unit, owner, grain, numerator and denominator; latency uses percentiles; freshness is visible; thresholds have a source and sensible scale; charts avoid misleading encodings; color is not the only signal; contrast is adequate; shared dashboards enforce tenant filtering; and the time zone, window and partial periods are clear.
 
 Check that each chart answers the stated question and that refresh frequency does not exceed data freshness. Finally, compare the specification with the live dashboard and source data. A sound spec alone does not prove the displayed numbers or access controls are correct.
 

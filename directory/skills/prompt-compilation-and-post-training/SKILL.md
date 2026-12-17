@@ -10,24 +10,20 @@ Chooses the next lever for a plateaued LLM system (hand-written harness tuning, 
 ## The four rungs, cheapest first
 
 - Rung 0, hand-written harness tuning, in two steps. Needs no training data. Ceiling: your own guesses about what a model responds to; the work does not carry over to a new model.
-  - (a) No labeled set or metric yet: build them first. Build the golden set and its grading rule with evals-and-testing (if that skill is not installed: a frozen set of labelled examples, each with a pass/fail rule a script can apply); split it into the three frozen sets that step 1 of the loop below describes.
+  - (a) No labeled set or metric yet: build them first. Build the golden set and its grading rule with evals-and-testing (if that skill is not available: a frozen set of labelled examples, each with a pass/fail rule a script can apply); split it into the three frozen sets that step 1 of the loop below describes.
   - (b) Then hand-tune against it (rewrite the prompt, instructions and few-shot examples by hand and test each version on the candidate-selection set), or run the loop below against it. Run the loop before you conclude hand tuning has failed.
-- Rung 1, prompt compilation: write the task as a typed signature plus a metric and let dspy.GEPA (Genetic-Pareto, arXiv:2507.19457) search for the instructions that score best. Right when the fix can be written as words. Needs a labeled set, a metric that returns text feedback, and a reflection model. Ceiling: behaviour a prompt cannot hold. The result is a versioned text artifact you can read, diff and roll back.
+- Rung 1, prompt compilation: write the task as a typed signature plus a metric and let DSPy's GEPA optimizer (Genetic-Pareto, arXiv:2507.19457) search for the instructions that score best. Right when the fix can be written as words. Needs a labeled set, a metric that returns text feedback, and a reflection model. Ceiling: behaviour a prompt cannot hold. The result is a versioned text artifact you can read, diff and roll back.
 - Rung 2, LoRA fine-tuning: freeze the base weights and train small low-rank adapters (arXiv:2106.09685). Right when the behaviour cannot be expressed as instructions, or a small model must match a big one on one narrow task and the compiled prompt falls short. Needs a training set, GPU time and a held-out set to prove the adapter did not memorise the rows. Ceiling: the behaviour is baked into weights you cannot read.
 - Rung 3, RLVR with GRPO (arXiv:2402.03300): reinforcement learning where a deterministic verifier (unit tests, exact match, format check) is the reward. Never a learned reward model: the policy learns to game the proxy. Right only when such a verifier exists and compilation has plateaued. Needs thousands of rollouts: the GEPA abstract says GRPO-style RL methods "often require thousands of rollouts to learn new tasks".
-
-Read references/evidence.md when you need the published figures behind a rung; quote them as the sources' figures, not a promise for your task.
 
 ## Rung 0 and 1: the self-grading edit loop
 
 1. Write three disjoint sets before touching the harness and freeze them: an editing set (the only set the editor reads failures from), a candidate-selection set (every edit and the unchanged harness are scored here), and a final-evaluation set (nobody reads it until the end).
 2. Before round one, write down: the grading rule per question; the target score on the selection set; the patience limit (default 2 flat rounds in a row); the rerun size and promotion threshold (default when you have no better basis: re-run the selection set 3 times and promote only when the challenger's lowest score beats the incumbent's highest); and a spending ceiling for the whole loop in tokens or money, counting editor calls and every scoring run.
-3. Each round: run the frozen model on the editing set and collect failures; the editor (a small model or dspy.GEPA) proposes edits from those failures only; score each edit and the unchanged harness on the selection set; a tie or a gain inside the rerun spread keeps the incumbent.
+3. Each round: run the frozen model on the editing set and collect failures; the editor (a small model or DSPy's GEPA optimizer) proposes edits from those failures only; score each edit and the unchanged harness on the selection set; a tie or a gain inside the rerun spread keeps the incumbent.
 4. Before a winning edit becomes the live harness, a person reads its diff, a sample of its outputs and its scores, and approves it; an edit nobody approved stays a candidate.
 5. Check the spending ceiling before each round; if the next round would pass it, stop, whatever the score.
 6. Stop on the patience limit, the target or the ceiling; then run the hand-written baseline and the winner on the final-evaluation set; the gain is the difference of those two final-set scores.
-
-Read references/loop.md when you set up the loop: when it fits and when it does not, the rules that keep it honest, and its source.
 
 ## Walk the decision in order
 
@@ -45,7 +41,7 @@ Read references/loop.md when you set up the loop: when it fits and when it does 
 - Recompile when the model changes, and version the compiled prompt beside the model name and date.
 - Watch for metric gaming, hardest at rung 3: read a sample of high scorers and ask whether they are actually good; if not, fix the metric before another round.
 - Report the cost of the rung beside its gain, priced with token-economics-and-caching (or a plain table of calls x tokens x price per run). A gain that costs more than the problem is worth is not a win.
-- Vet any outside package or MCP server before you install it for a rung (an optimizer library, a training framework, a connector): take it from a maintained source, pin the version, and read what it can access; agent-harness-safety covers MCP server pinning.
+- Vet any outside package or MCP server before you add it for a rung (an optimizer library, a training framework, a connector): take it from a maintained source, pin the version, and read what it can access; agent-harness-safety covers MCP server pinning.
 
 ## Worked check: prove the rung earned its place
 

@@ -53,7 +53,7 @@ A pass needs the denied write as well as the denied read. The database-design sk
   - Key used from many origins: one key per origin or environment, each with only the scopes it needs.
 - Run secret scanning on the repo.
 - Turn on alerts for outdated packages and treat each alert as a task with a deadline.
-- Run a dependency audit (npm audit, pip-audit, osv-scanner or the equivalent) and leave no high or critical finding unwaived.
+- Run a dependency audit (your ecosystem's built-in audit, osv-scanner or the equivalent) and leave no high or critical finding unwaived.
 - Keep one list of every key and where it lives. Update it when a key is added, moved or removed.
 
 ## Team and access
@@ -93,6 +93,4 @@ A pass needs the denied write as well as the denied read. The database-design sk
 
 ## The launch-gate record
 
-Record the result as `launch-gate.json`: surfaces, one status per item, the two-tenant steps and the launch-night checks. This bundle contains no executable gate; the launch owner must review the JSON and its evidence against `references/launch-gate-schema.md`. The launch is blocked until each applicable item passes or has a valid, unexpired waiver.
-
-Read references/launch-gate-schema.md when writing or fixing the record.
+Record the result as `launch-gate.json`: surfaces, one status per item, the two-tenant steps and the launch-night checks. The launch is blocked until each applicable item passes or has a valid, unexpired waiver.

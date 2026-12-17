@@ -24,7 +24,6 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Chunk size trades calls for recall: the GraphRAG paper found almost twice as many entity references with 600-token chunks as with 2400-token chunks (author self-eval, one dataset). Measure on a sample of your own.
 - Gleaning sends follow-ups in the same conversation that ask for missed entities. The GraphRAG paper asks a yes-or-no question before each one; GraphRAG's code (`max_gleanings` set to N) sends the first follow-up on every chunk unasked and the yes-or-no check before each later one, so a chunk costs up to 2N calls (one extraction, N follow-ups, N − 1 checks), each resending the conversation. Raise N only when a labelled sample shows missed entities.
 - Claim extraction is optional; GraphRAG leaves it off by default because its prompts need tuning.
-- Prompt skeletons and the record to store: references/build-and-update.md.
 
 ## 3. Resolve entities
 
@@ -36,7 +35,6 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 
 - A property graph fits most GraphRAG work: Neo4j, or PostgreSQL with node and edge tables (the Apache AGE extension adds Cypher-like queries). Choose RDF and SPARQL only when you must link to standard vocabularies or need ontology reasoning.
 - Kùzu, an embedded graph database, had its repository archived in October 2025 (last release 0.11.3); do not start a new build on it without a maintained fork you have checked.
-- Store chunks, entities, relations, communities and summaries with their ids, chunk ids, versions and a deleted flag; the fields are listed in references/build-and-update.md.
 
 ## 5. Build communities and summaries
 
@@ -49,22 +47,22 @@ Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is mis
 - Local search starts from entities that match the question, then adds their relations, neighbours, chunks and community summaries. Use it for questions about named entities.
 - Global search map-reduces over the community summaries of one level; lower levels give more thorough answers for more calls. Use it for corpus-wide questions.
 - DRIFT search starts from the most relevant community summaries and refines with local follow-up questions. Try it when local questions need wider context, and keep it only if it wins on your local set.
-- Hybrid search adds a graph-neighbourhood expansion to vector retrieval over chunks. Keep basic vector search as the baseline arm. Routing rules: references/search-and-eval.md.
+- Hybrid search adds a graph-neighbourhood expansion to vector retrieval over chunks. Keep basic vector search as the baseline arm.
 
 ## 7. Update incrementally
 
 - Diff documents by content hash into new, changed and deleted. Retire the chunks of changed and deleted documents, remove their ids from every entity and relation, and drop records left with no chunk.
 - Extract only the new chunks, resolve them against the existing entities, recompute communities, and re-summarise only the communities whose members or evidence changed, stamped with the new version.
-- Keep the previous version until the new one passes the check below; GraphRAG's `update` command also writes the new index to a separate output folder. Procedure: references/build-and-update.md.
+- Keep the previous version until the new one passes the check below; GraphRAG's `update` command also writes the new index to a separate output folder.
 
 ## 8. Know the cost and evaluate
 
 - Estimate indexing cost on a sample before the full run: up to 2N extraction calls per chunk with `max_gleanings` N (one with gleaning off), plus description and community summaries, plus embedding tokens for chunks, entity descriptions and community reports, priced separately. Microsoft's GraphRAG docs estimate graph extraction at roughly 75% of indexing cost (vendor claim). Cache model calls so a re-run does not pay twice.
-- Cheaper indexes exist: FastGraphRAG extracts noun phrases instead of calling a model, and LazyGraphRAG defers model calls to query time. Their cost figures are Microsoft's own (vendor self-eval) and are in references/build-and-update.md.
-- Evaluate both question sets against plain vector RAG on the same questions: pairwise LLM judging of comprehensiveness, diversity and empowerment in counterbalanced order (calibrate the judge with judge-calibration first), directness as a control, citation correctness, and the paired test from evals-and-testing. Protocol: references/search-and-eval.md.
+- Cheaper indexes exist: FastGraphRAG extracts noun phrases instead of calling a model, and LazyGraphRAG defers model calls to query time.
+- Evaluate both question sets against plain vector RAG on the same questions: pairwise LLM judging of comprehensiveness, diversity and empowerment in counterbalanced order (calibrate the judge with judge-calibration first), directness as a control, citation correctness, and the paired test from evals-and-testing.
 
 ## 9. Review the export
 
-This bundle includes no graph checker. Use `references/export-format.md` to map the export into the documented format, then review provenance, dangling relations, likely duplicates, community membership and hierarchy, and whether summaries are grounded and current. For an evaluation, check question coverage, answer citations and paired answers against a fixed question set.
+This bundle includes no graph checker. For an evaluation, check question coverage, answer citations and paired answers against a fixed question set.
 
 A person must still verify that extracted facts match their source chunks, citations support the claims, merges were correct and the questions are representative. Record any export data that was unavailable; a partial export cannot prove the omitted checks.

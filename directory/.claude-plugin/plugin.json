@@ -1,11 +1,10 @@
 {
-  "name": "ai-engineering-skills",
-  "displayName": "AI Engineering Skills",
-  "version": "0.28.2",
+  "name": "afel6-ai-engineering-skills",
+  "displayName": "afel6 AI Engineering Skills",
+  "version": "0.28.3",
   "description": "Light directory edition: general, reusable skills for building AI systems that are measured, safe, and shippable. Plain Markdown playbooks only; skills only, with no hooks, scripts, or runtime state.",
   "author": {
-    "name": "Raouf",
-    "url": "https://github.com/afel6"
+    "name": "Raouf"
   },
   "homepage": "https://github.com/afel6/afel6-ai-engineering-skills",
   "repository": "https://github.com/afel6/afel6-ai-engineering-skills",

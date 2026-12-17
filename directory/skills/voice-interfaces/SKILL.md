@@ -16,15 +16,13 @@ Scripts need Python 3.10+ (`python`, or `py -3` on Windows; `python3` where `pyt
 - End-to-end voice latency (end of speech to first audio, p50 and p95) and its per-stage budget and `VOI-09` gate: here; `agent-production`'s time to first token is the same number for voice and uses this budget.
 - Per-stage spans and redaction in traces: `otel-genai-tracing`. Cost per call or per task: `token-economics-and-caching`.
 - Manual QA on real phones (incoming calls, Bluetooth, dropped network): `real-world-testing`.
-- Vendor setup wins in a vendor's skill: a telephony skill for numbers, SIP and call recording; a Twilio skill for TwiML, Media Streams or ConversationRelay; a Whisper skill for installing and decoding Whisper; a Synthflow skill for Synthflow agents. This skill decides what to build, measure and gate, whatever vendor you use.
+- Vendor setup wins in a vendor's skill: a telephony skill for numbers, SIP and call recording; a Twilio skill for TwiML, Media Streams or ConversationRelay; a Whisper skill for setting up and decoding with Whisper; a Synthflow skill for Synthflow agents. This skill decides what to build, measure and gate, whatever vendor you use.
 
 ## 1. Pick the architecture on measurements
 
 - Cascaded (STT, then LLM, then TTS): every stage can be swapped, scored and logged, and a transcript exists for audit. Speech-to-speech (realtime) models: fewer hops and natural prosody, but harder to inspect, test and constrain.
 - Choose cascaded for audited flows, strict tools, telephony with a recogniser tuned for 8 kHz, or a locale that needs its own recogniser; choose speech-to-speech when responsiveness matters most and the model passes your slices. Run both on the same slices and latency marks first.
 - A cascade is only fast when every stage streams: partial ASR, LLM tokens, TTS from the first sentence.
-
-Details: `references/architecture-and-turn-taking.md`.
 
 ## 2. Turn-taking and the latency budget
 
@@ -39,8 +37,6 @@ Details: `references/architecture-and-turn-taking.md`.
 - Accent gaps are large: Koenecke and colleagues found an average WER of 0.35 for Black speakers against 0.19 for white speakers across five commercial recognisers (independent study, PNAS 2020). Make every accent you serve a required slice.
 - Measure keyword boosting on a domain slice with and without the list, and check the other slices for new errors.
 
-Details: `references/asr-and-normalisation.md`.
-
 ## 4. Normalise before you score
 
 - Declare the normaliser per language, apply it to references and hypotheses alike, and print it beside every score. The English `standard` profile casefolds, drops fillers, expands the general contractions of Whisper's table, turns spelled numbers into digits, splits digits, and removes punctuation; it also folds the Arabic-script spelling variants and digits of code-switched words, which leaves Latin text unchanged. Unlike Whisper's normaliser it keeps accents on Latin letters, so "café" against "cafe" is an error: give a second reference.
@@ -52,8 +48,6 @@ Details: `references/asr-and-normalisation.md`.
 - Keep a PLS pronunciation lexicon for names, brands and acronyms; read codes the user must copy one character at a time, in groups.
 - Keep one voice, rate and lexicon for the whole conversation, and pin the engine version.
 
-Details: `references/tts.md`.
-
 ## 6. Confirm, recover, and handle the phone line
 
 - Read back critical entities (amounts, dates, account numbers, addresses, the action) in a fixed spoken form and get an explicit yes before acting; on "no", ask for that one value again.
@@ -61,21 +55,15 @@ Details: `references/tts.md`.
 - Calls over the public phone network arrive as 8 kHz G.711 audio, while a G.722 or WebRTC leg can be wideband: tag the rate you receive. Carrier delay adds to every turn.
 - Outbound AI-voice calls in the US need prior express consent under the FCC's 2024 ruling on the TCPA, and prior express written consent when they advertise or telemarket (47 CFR 64.1200(a)(2)-(3)).
 
-Details: `references/dialogue-and-telephony.md`.
-
 ## 7. Captions, accessibility, privacy and consent
 
 - Show a live transcript, offer a path without speech (text, keypad), let users repeat, slow down and extend timeouts; caption every recording you publish.
 - Disclose recording before it starts, ask separately before training on voice data, and treat a voiceprint as biometric data.
 
-Details: `references/accessibility-and-privacy.md`.
-
 ## 8. Eval set and regression gate
 
 - Tag every utterance with its language and slices, decide the required slices and their minimum size before you look at results, keep speakers apart, and freeze the test set.
 - Gate in CI on per-language and per-slice WER and CER limits and on the latency budget; a paired test in `evals-and-testing` decides whether a change is a win.
-
-Details: `references/eval-set-and-review.md`.
 
 ## 9. Other languages, Arabic included
 
@@ -83,10 +71,8 @@ Details: `references/eval-set-and-review.md`.
 - `en` and `ar` have their own profiles; every other language uses the generic profile.
 - Arabic: dialect slices (MSA, Gulf, Najdi, Hijazi, Egyptian, Levantine, Maghrebi, Iraqi), the Arabic profile, CER beside WER, diacritised TTS, and right-to-left rules for displayed text only where Arabic text is shown.
 
-Details: `references/locales.md`, `references/arabic.md`, `references/bidi-display.md`.
-
 ## 10. Review the evaluation
 
-This bundle includes no evaluator. Use `references/eval-set-and-review.md` to review the evaluation files and criteria manually. Confirm every language has a declared profile; every reported WER/CER names its normalization; Arabic WER is accompanied by CER; reported figures can be recomputed; required slices are present; error rates meet the predeclared limits; right-to-left display text is handled safely; and measured stage percentiles meet the latency budget.
+This bundle includes no evaluator. Confirm every language has a declared profile; every reported WER/CER names its normalization; Arabic WER is accompanied by CER; reported figures can be recomputed; required slices are present; error rates meet the predeclared limits; right-to-left display text is handled safely; and measured stage percentiles meet the latency budget.
 
 Compare results with the source audio and verify the reports against the underlying data. A file-level review cannot prove that the profile fits the speakers, that the evaluation set is representative, or that a reported measurement reflects production.
