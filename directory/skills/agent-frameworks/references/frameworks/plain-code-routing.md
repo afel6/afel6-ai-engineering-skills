@@ -1,0 +1,12 @@
+# Plain code with hand-rolled routing
+
+- What it is: no framework. The agent is ordinary functions plus if and else plus a loop: call the model, inspect its tool call or output, dispatch to a function, append the result, and repeat until done or a step cap is hit. Routing decisions that can be made in code are made in code, and the model only decides what it is asked to decide.
+- Use it when the flow is one loop, a handful of tools, runs finish in seconds, and a restart-from-scratch retry is acceptable. LangChain's own docs point the same way: use LangChain for straightforward agent applications without complex orchestration needs, and reach for LangGraph only when you need fine-grained low-level control, durable execution for long-running stateful agents, complex workflows combining deterministic and agentic steps, or production-ready deployment infrastructure.
+- Do not use it when any of those LangGraph conditions apply: long-running or stateful runs, pause-for-human-approval, resume after a crash, or deployment infrastructure you would otherwise build. Do not use it when several agents share state, when non-idempotent side effects must survive replay, or when you need audit and replay of every step.
+- Trade-off: you get full visibility, since every branch is readable code, stack traces are yours, there is no framework version or abstraction to learn and no hidden state machine, and tests can stub the model. You pay by owning everything the framework would have given you: persistence, retries, human-in-the-loop, streaming, tracing, memory eviction and step caps. Each of those is a small build the first time and a maintenance burden thereafter.
+- Failure modes, reasoned from the design:
+  - A crash mid-run loses everything, since there is no checkpointing. You see duplicate model and tool spend and users seeing the same long task start over.
+  - A retry re-executes a side effect, since a tool that writes, orders or messages is called again on retry. You see duplicate writes, orders or messages with no deduplication key.
+  - An unbounded loop with no step cap, or a cap that lives only in a prompt, shows up as runaway token cost and a run that never returns, visible as a single request with dozens of tool calls.
+  - Silent state growth appends the whole history every turn. You see rising latency and cost per step, then context-window errors on long runs.
+- Measure your own runs; there is nothing to benchmark but your own code.

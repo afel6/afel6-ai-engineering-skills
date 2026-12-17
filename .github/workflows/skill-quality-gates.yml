@@ -6,6 +6,26 @@ on:
   pull_request:
 
 jobs:
+  validate-directory:
+    name: Validate directory bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code@2.1.345
+
+      - name: Validate plugin directory
+        run: claude plugin validate ./directory --strict
+
   skill-gates:
     runs-on: ubuntu-latest
     steps:
