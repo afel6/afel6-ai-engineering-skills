@@ -1,6 +1,6 @@
 ---
 name: vibecode-security
-description: "Use when auditing a web app an AI assistant built (Next.js, Vite, Supabase, Prisma) before it ships, or setting one up: secrets out of client code, tokens in localStorage, missing RLS/IDOR, raw SQL, prompt injection, local AI servers on 0.0.0.0, dependency cooldown, cross-account leak tests on staging. Not for a focused review of one code diff or the launch record (launch-security-checklist)."
+description: "Use when auditing a web app an AI assistant built (Next.js, Vite, Supabase, Prisma) before it ships, or before building one: secrets out of client code, tokens in localStorage, missing RLS/IDOR, raw SQL, prompt injection, local AI servers on 0.0.0.0, a waiting period for new releases, cross-account leak tests on staging. Not for a focused review of one code diff or the launch record (launch-security-checklist)."
 ---
 
 # Vibecode Security
@@ -28,12 +28,12 @@ Set up and audit a web app an AI assistant built, so it does not ship with the u
 - Set a per-user limit on every proxied call so one user cannot spend your quota.
 - Rotate every key on a schedule, not only after a leak.
 - If a secret leaked, revoke it at the provider first, then rotate it, then remove it from git history (removal alone does not make it safe). Check the logs for use of the old key. Give the new key least privilege and use separate keys per environment.
-- Bind dev servers and local AI servers to 127.0.0.1, never 0.0.0.0. 0.0.0.0 answers on every network interface. Ollama binds 127.0.0.1:11434 by default and `OLLAMA_HOST` changes it, and its API has no login.
+- Bind dev servers and local AI servers to 127.0.0.1, never 0.0.0.0. 0.0.0.0 answers on every network interface. Ollama binds 127.0.0.1:11434 by default, its host setting can change that, and its API has no login.
 - If another machine truly needs the server, put a reverse proxy (Nginx, Caddy) in front that demands a key, and test from another device with and without the key.
-- Commit the lockfile and pin versions, so a later dependency resolve cannot change the versions you vetted.
-- Keep an inventory of every app, package, version, framework and MCP server, and remove dependencies you no longer use.
-- Wait a few days before adopting a new release. This is a judgment call, not a fixed rule. Exception: a release with a specific security fix goes in at once, with a rollback ready.
-- Check every package name before you add it. The AI can invent names, and a made-up name can be a malicious package.
+- Record the exact version of every third-party component in version control, so the versions that ship are the versions you reviewed.
+- Keep an inventory of every app, library, version, framework and MCP server, and remove components you no longer use.
+- Wait a few days before adopting a new release. This is a judgment call, not a fixed rule. Exception: a release with a specific security fix is adopted at once, with a rollback ready.
+- Confirm that every library name the AI suggests is real and is the one you meant. The AI can invent names, and attackers publish malicious code under invented names.
 - Log who did what and when: logins, logouts, access to sensitive data, permission changes and errors. Keep logs for a set retention period and protect them like data. Alert the same day on unusual admin actions (new admins, permission changes, bulk exports).
 - Collect only the personal data each feature needs, and delete what you no longer need.
 - Never log a secret, token, password, full API key or full `Authorization` header, or the text of a tenant's records (log the id only). Redact before the line is written.
@@ -51,9 +51,9 @@ Set up and audit a web app an AI assistant built, so it does not ship with the u
 ## Database
 
 - Run these checks against a copy of the production schema with a second test account, never against live user data.
-- Put row-level security on every table, and test it from a second account. As owner you prove nothing. The database-design skill has the full RLS setup. Supabase example: enable row level security on the bookings table, then add a policy that admits a row only when its user_id equals the signed-in user's id from Supabase's auth uid helper.
+- Put row-level security on every table, and test it from a second account. As owner you prove nothing. The database-design skill covers RLS in full. Supabase example: enable row level security on the bookings table, then add a policy that admits a row only when its user_id equals the signed-in user's id from Supabase's auth uid helper.
 - Views can bypass RLS. Test each view as a second user and use security-invoker views where available.
-- Bookings: an `EXCLUDE USING gist (doctor_id WITH =, during WITH &&)` constraint (needs `btree_gist`) stops double booking.
+- Bookings: a Postgres exclusion constraint that forbids two rows with the same doctor and overlapping time ranges (it needs the btree_gist extension) stops double booking.
 - Soft delete (`deleted_at`) plus an audit trigger for who changed what and when, for medical and financial apps. Exception: when the law requires erasure (for example the GDPR right to erasure, Article 17), delete or irreversibly anonymise that person's personal data, and handle backups per your retention policy.
 - Payments: one transaction plus a unique idempotency key, sent to the provider too (for example Stripe's `Idempotency-Key`). Reconcile with the provider on a schedule, because the provider is the source of truth for whether money moved.
 - Index tenant columns, for example `CREATE INDEX ON bookings (tenant_id, created_at);`. Use one JSONB `custom_fields` column instead of `extra_1`, `extra_2` columns.
@@ -76,9 +76,9 @@ Run it only on staging, with test accounts you created. Never run it against pro
 
 ## Review the app before release
 
-This bundle contains no executable security auditor. Review the project source, configuration, dependency inventory and staging behavior manually; a search for known patterns is useful but cannot prove a path safe.
+This bundle contains no executable security auditor. Review the project source, configuration, component inventory and staging behavior manually; a search for known patterns is useful but cannot prove a path safe.
 
-- Search for client-side tokens, public-prefix secrets, raw SQL, weak random tokens, `alg: none`, source maps, exposed `.git` data, hardcoded credentials, `0.0.0.0` binds, permissive credentialed CORS, unsafe HTML insertion, debug mode, fast password hashes and cookies missing `HttpOnly` or `Secure`.
+- Search for client-side tokens, public-prefix secrets, raw SQL, weak random tokens, `alg: none`, source maps, exposed `.git` data, hardcoded secrets, `0.0.0.0` binds, permissive CORS that allows cookies, unsafe HTML insertion, debug mode, fast password hashes and cookies missing `HttpOnly` or `Secure`.
 - Review views and database policies for tenant isolation, and exercise the cross-account read, write and delete tests in the staging leak test above.
 - Review prompt injection, SSRF, browser-controlled prices, rate limits and authorization paths manually; these require context beyond pattern matching.
 - Fix each finding or record a waiver with its reason, owner and expiry date. Revisit and remove waivers when they expire.
