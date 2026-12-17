@@ -9,8 +9,6 @@ Keeps a RAG system measured and honest: ingestion, retrieval, grounded generatio
 
 Scripts need Python 3.10+ (`python` on Windows; use `python3` if `python` is missing).
 
-Read references/worked-example.md when you want one project's numbers run through this method (an example, not a target).
-
 ## Ingest and chunk with the source in mind
 
 - Choose chunk size and overlap by document type, not by habit.
@@ -49,7 +47,6 @@ Read references/worked-example.md when you want one project's numbers run throug
 
 - Build a golden question and answer set before changing anything, with the expected answer, the expected source and the expected numbers for each question.
 - Commit the per row results of every evaluation run as files in the repo, so any later run can be recomputed from the same rows.
-- Measure Recall at k, precision, citation accuracy, faithfulness, numeric match and latency p50 and p95 on every run, and record the definitions in references/evaluation-metrics.md.
 - For each factual claim, record a `claims` list and a passage map. Confirm every cited document was retrieved for that row and that the cited text actually supports the claim; a citation to a retrieved document alone is not enough. Keep numeric comparison strict: normalize decimal and thousands separators where appropriate (including Arabic forms), but preserve sign and distinguish ranges, compounds and dates. Treat duplicate JSON object keys as malformed rather than trusting whichever value a parser keeps.
 - A lexical claim-coverage score is only a proxy, never entailment. It can show that a passage does not mention a claim's content words, but shared words do not prove support and can appear in contradictory statements. Human reading is required for citation support; an NLI model may assist but is not a substitute.
 - Common English and Arabic function words (the, of, after; في, من, بعد) should not count as content. Tokenize claims and passages consistently and record language limitations: accented Latin text and scripts outside the chosen tokenization may not be represented accurately. Claims with no extractable content words are unscored, not passing.

@@ -22,15 +22,12 @@ The retriever decides who sees what, never the model. A passage the user may not
 - Sync permission changes as events, plus a periodic full reconciliation that catches missed events. State the staleness window you accept and measure it; vendor sync is not instant (Azure's document-level access docs say permission refresh provides no immediate revocation).
 - For an urgent revocation, add a query-time deny overlay (principal or document) that applies before the next sync.
 
-Inheritance, group expansion, relationship-based models (Zanzibar, OpenFGA, SpiceDB) and sync design are in `references/acl-indexing-and-sync.md`.
-
 ## 2. Enforce at query time, inside the index
 
 - Take the principal, tenant and groups from the verified session on the server, never from the request body, a URL or a tool argument the model wrote.
-- Pre-filter: put the permission filter inside the vector or keyword query (a filter inside the kNN clause, `search.in` on a group field, a payload filter, a document-level security role query, Postgres RLS). The index then ranks only permitted items; check that your engine still returns k under a selective filter.
+- Pre-filter: put the permission filter inside the vector or keyword query (a filter inside the kNN clause, an Azure AI Search in-list filter on a group field, a payload filter, a document-level security role query, Postgres RLS). The index then ranks only permitted items; check that your engine still returns k under a selective filter.
 - Post-filter (security trimming after retrieval) only when the filter matches most documents or the permission service cannot be indexed. It loses recall and can return fewer than k. Over-fetch, log `k` and `trimmed`, report the shortfall, and never fill the gap with unpermitted results. Trim before the reranker and the model see anything.
 - Per-tenant index, collection or namespace when tenants must be isolated hard, are few and large, or need their own scoring statistics or keys. A shared index with a mandatory tenant filter when tenants are many and small; the filter is then your code's job on every request.
-- Both patterns, the vendor mechanisms and the k-shortfall arithmetic are in `references/query-enforcement.md`.
 
 ## 3. Close every leakage channel
 
@@ -45,19 +42,17 @@ Inheritance, group expansion, relationship-based models (Zanzibar, OpenFGA, Spic
 | Logs, traces, analytics | Ids, not text; access-restricted; no cross-tenant top-query lists |
 | Errors | "Not found" and "no access" give the same reply |
 
-Each channel, the evidence (including embedding inversion) and the fix are in `references/leakage-channels.md`.
-
 ## 4. Log every decision
 
-Log one record per query: query id, time, principal, tenant, filter mode, `k`, how many candidates were considered, ids returned, cited, sent to the model, suggested and trimmed, and the cache layer, key and scope. The field names are in `references/input-format.md`. Ids, never text. Keep it append-only and access-restricted; OWASP LLM08 asks for immutable logs of retrieval activity.
+Log one record per query: query id, time, principal, tenant, filter mode, `k`, how many candidates were considered, ids returned, cited, sent to the model, suggested and trimmed, and the cache layer, key and scope. Ids, never text. Keep it append-only and access-restricted; OWASP LLM08 asks for immutable logs of retrieval activity.
 
 ## 5. Attack it before users do
 
-Keep these seven adversarial tests in CI, each with the expected result written first: `cross_tenant`, `revoked_user`, `removed_group`, `document_moved`, `cache_poisoning` across principals, `prompt_injection` asking for another user's data, and `citation_leak`. Setup, steps and pass conditions are in `references/adversarial-tests.md`.
+Keep these seven adversarial tests in CI, each with the expected result written first: `cross_tenant`, `revoked_user`, `removed_group`, `document_moved`, `cache_poisoning` across principals, `prompt_injection` asking for another user's data, and `citation_leak`.
 
 ## 6. Review the access path
 
-This bundle includes no executable checker. Use `references/input-format.md` to understand the manifest and log fields, then manually verify each stage from authorization to model context:
+This bundle includes no executable checker.
 
 - Every document and chunk has tenant, ACL and ACL version metadata; chunk references resolve; ids are unique; and each namespace belongs to one tenant.
 - Chunks are no wider than their source documents and their ACL versions match.

@@ -7,8 +7,6 @@ description: "Use when hardening a tool-using AI agent for production: explicit 
 
 Turn a demo agent loop into an agent you can run in production: it behaves the same way twice, spends predictably and takes no risky action unsupervised.
 
-Read references/worked-example.md when you want one project's measured budgets and traces as a reference point.
-
 ## Replace the open loop with explicit state
 
 - Draw the agent as a state machine before writing code, with named states, named transitions and a named exit for every path.

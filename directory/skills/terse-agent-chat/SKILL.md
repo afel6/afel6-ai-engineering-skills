@@ -15,12 +15,12 @@ Cut avoidable context bloat during work without losing decisions, blockers, file
 - **Offload bulky outputs to disk:** write logs, pages, and large tool outputs to a file and cite the path or URL in chat instead of pasting them; re-read only the slice needed (Manus filesystem-as-context pattern, qualitative production guidance).
 - **Exact errors in; passing logs out:** keep failing file paths, exact stack traces/error text, and failing test names verbatim; collapse passing tests to `N passed` (Manus "keep the wrong stuff in" rule, qualitative).
 - **Filtered sub-agent & script returns:** sub-agents and scripts return filtered aggregates (counts, failing paths, the diff) or one line per check — never raw logs, full search hits, or passing output. Anthropic's own pattern (sub-agent isolation; Anthropic reports a `37%` token cut on complex research tasks via programmatic tool calling, provider self-eval: the provider's figure for its own feature, not a skill saving).
-- **Chain-of-Draft brevity boundary:** `≤5`-word notes are allowed **only** in final chat summary bullets — never cap code reasoning, design decisions, or debugging thought, and never compress, paraphrase, or shorten the user's prompt. Chain-of-Draft (arXiv:2502.18600, independent) cut output tokens `68–92.4%` on math and logic tasks, `80%` on GSM8K at `91%` accuracy, with hand-written few-shot drafts only; zero-shot it is far worse.
+- **Chain-of-Draft brevity boundary:** Notes of five words or fewer are allowed **only** in final chat summary bullets — never cap code reasoning, design decisions, or debugging thought, and never compress, paraphrase, or shorten the user's prompt. Chain-of-Draft (arXiv:2502.18600, independent) cut output tokens `68–92.4%` on math and logic tasks, `80%` on GSM8K at `91%` accuracy, with hand-written few-shot drafts only; zero-shot it is far worse.
 - **Why not on code or prompts:** Multi-CoD (arXiv:2509.25243, independent) needed several ranked drafts to gain `+24.5 pp` on SWE-bench Verified; that is a reliability fix at extra compute cost, not a saving. LLMLingua compresses natural language up to `20×` (independent, the authors' paper) and is never applied to code or to the user's prompt.
 
 ## 2. Structured delta-only handoffs & exact numbers
 
-- **Delta-only handoffs:** use fixed typed fields — `Files Modified`, `Decisions`, `Next Step`, `Blockers` — recording only what changed since the last handoff, with on-demand fetch of older turns rather than prose re-summaries. Factory.ai's own evaluation (vendor self-eval, >36,000 production messages) scored anchored structured summaries `3.70/5.0` vs `3.44` (Anthropic regenerative) and `3.35` (OpenAI opaque), with all three weak on artifact tracking (`2.19–2.45`), so files must be named explicitly.
+- **Delta-only handoffs:** use fixed typed fields — `Files Modified`, `Decisions`, `Next Step`, `Blockers` — recording only what changed since the last handoff, with on-demand fetch of older turns rather than prose re-summaries. Factory's own evaluation (vendor self-eval, >36,000 production messages) scored anchored structured summaries `3.70/5.0` vs `3.44` (Anthropic regenerative) and `3.35` (OpenAI opaque), with all three weak on artifact tracking (`2.19–2.45`), so files must be named explicitly.
 - **Exact numbers & source labels:** every number must come verbatim from a command, file, or test run — never round (`0.874` ≠ `0.9`) or invent totals. Never quote a percentage without its source type on the same line (independent vs provider self-eval vs vendor claim).
 - **Append-only working record:** never delete or overwrite earlier working-mode bullets.
 
@@ -33,7 +33,7 @@ Cut avoidable context bloat during work without losing decisions, blockers, file
 
 - **Default:** do **not** emit an explainer or summary artifact. Ordinary fix, build, and test tasks end with result + blocker only. Input dominates `~100:1` (Manus's own figure for its agent, vendor claim, not independent) and `99%` of accumulated input is prior context (OSSA/Trae, independent measurement), so an automatic explainer adds output tokens for no measured benefit.
 - **When to emit:** produce **one** text-and-diagram explainer artifact **only** when the user explicitly requests a deliverable (document, report, handoff, or explanation) or output meant for another reader.
-- **Contents when requested:** (1) fenced architecture/flow diagram, (2) plain-language walkthrough, (3) specialist detail (architecture, models/tools with pinned versions, data/splits, exact verified numbers), and (4) preserved working-turn references (`T1`..`Tn`). See `references/end-mode-demo.md`.
+- **Contents when requested:** (1) fenced architecture/flow diagram, (2) plain-language walkthrough, (3) specialist detail (architecture, models/tools with pinned versions, data/splits, exact verified numbers), and (4) preserved working-turn references (`T1`..`Tn`).
 
 ## 5. What this skill does NOT claim
 
@@ -41,7 +41,7 @@ Cut avoidable context bloat during work without losing decisions, blockers, file
 
 ## 6. Review the handoff record
 
-This bundle includes no executable checker. Use `references/record-format.md` and manually verify each record:
+This bundle includes no executable checker.
 
 - Keep working turns as labelled bullets within the format's word and sentence limits. Preserve code, diffs, tracebacks, quoted text and paths verbatim; fence other stack traces.
 - Preserve required decisions, blockers and numbers exactly. Do not round verified values; label percentages or gains with their source type or measurement method.

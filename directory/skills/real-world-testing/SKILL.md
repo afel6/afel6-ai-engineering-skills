@@ -59,6 +59,4 @@ A web product opened on a phone is a web platform. Run these cases for it; do no
 
 ## Generated-UI polish
 
-Read references/ui-deslop.md when the QA pass also covers generated-UI polish.
-
-For generated-UI polish, use the manual review in `references/ui-deslop.md`. This light edition contains no browser automation or fixtures. Review text and contrast in the rendered page, record each item as pass, fail or not checked, and do not treat an unreviewed element as a pass. If your project already has an approved browser test setup, use its existing tooling and record its limits.
+This light edition contains no browser automation or fixtures. Review text and contrast in the rendered page, record each item as pass, fail or not checked, and do not treat an unreviewed element as a pass. If your project already has an approved browser test setup, use its existing tooling and record its limits.

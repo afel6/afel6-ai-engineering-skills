@@ -7,7 +7,7 @@ description: "Use when a tool-calling harness calls a slow model after each tool
 
 Skip the model call after a tool step when the next action was already decided, with literal arguments and a guard on the observed result, and prove that the whole task, not one step, got cheaper without losing success.
 
-Source: the HarnessMM (HarnessMinusMinus) paper by Yuhua Jiang (Tsinghua University), Chang Xu (Microsoft Research Asia), Feifei Gao (Tsinghua University) and Li Zhao (Microsoft Research Asia), arXiv:2610.32813. Cite v3, last revised 28 November 2026; arXiv titles v3 "HarnessMinusMinus: A Technical Report on Efficient Agent Harnesses", and the repository README calls it "Recursive Self-Improvement for Harness Token Efficiency". Code: https://github.com/microsoft/HarnessMinusMinus, the link the paper gives (a mirror sits at https://github.com/YuhuaJiang2002/HarnessMM).
+Source: the HarnessMM (HarnessMinusMinus) paper by Yuhua Jiang (Tsinghua University), Chang Xu (Microsoft Research Asia), Feifei Gao (Tsinghua University) and Li Zhao (Microsoft Research Asia), arXiv:2610.32813. Cite v3, last revised 28 November 2026; arXiv titles v3 "HarnessMinusMinus: A Technical Report on Efficient Agent Harnesses", and the repository README calls it "Recursive Self-Improvement for Harness Token Efficiency". Code: the microsoft/HarnessMinusMinus repository on GitHub, the link the paper gives (a mirror sits in the YuhuaJiang2002/HarnessMM repository).
 
 ## Read this before quoting any number
 
@@ -53,14 +53,12 @@ Source: the HarnessMM (HarnessMinusMinus) paper by Yuhua Jiang (Tsinghua Univers
 - MBPP ablation (author self-eval): removing GDR raised cost, and GDR's 26.91% cost reduction has an adjusted interval of [4.01, 45.57]% that excludes zero. CCS's 19.52% cost reduction has an interval of [−2.07, 38.68]% that includes zero, and neither ablation's success difference is distinguishable from zero.
 - SearchQA: see the caveat at the top. Do not quote 19.08% as a deployment saving.
 
-Read references/evidence.md for every figure, its table, its split and the review's objections before you quote one.
-
 ## Try the reference code
 
 - Prerequisites from the repository README: Python 3.10 to 3.14 and Node.js 22 or later; the core Python package has no third-party runtime dependencies, and the Python native-bank adapters also need Node.js.
 - The README's three-action demo, `guarded_reuse.mjs` in the repository's examples folder, runs with Node: it sends three actions through an in-memory dispatcher, prints a certificate for each substitution and returns control to the model when the plan ends.
 - `harness_boundaries.py` in the same folder is a synthetic baseline and Codex import check ("no provider or benchmark calls"), not a callback demo.
-- With pi installed, `pi -e ./pi-harnessmm` from the repository root runs each planned terminal action when the preceding command's result satisfies its guard; if the result is missing or a command fails, control returns to the model.
+- With the pi agent available, loading the pi-harnessmm extension from the repository root makes pi run each planned terminal action when the preceding command's result satisfies its guard; if the result is missing or a command fails, control returns to the model.
 - Read the code before you run it, and run it in a sandbox; this skill has not run it.
 
 ## Verify before you keep a rule
@@ -75,8 +73,3 @@ Read references/evidence.md for every figure, its table, its split and the revie
 - Static workflows and state machines an engineer writes belong to agent-production (the explicit state machine) and agent-frameworks (workflow, graph or plain code), and workflows whose steps must survive a crash, a retry or a long wait to agent-workflow-orchestration; here the model writes the graph at run time, with literal arguments and receipt guards.
 - Pricing, prompt-cache stability, budgets and routing belong to token-economics-and-caching; this skill omits whole callbacks and accounts for that.
 - Running a long task under a plan, checks and a handoff belongs to harness-prompt; the offline self-grading edit loop to prompt-compilation-and-post-training (rungs 0 and 1); cutting scaffolding a newer model no longer needs to unhobbling-agent-harnesses.
-
-## References
-
-- Read references/evidence.md before quoting any HarnessMM figure: every number with its table, split and caveat, and the review's objections.
-- Read references/worked-example.md when you add a graph to a coding agent's edit, build and test loop.

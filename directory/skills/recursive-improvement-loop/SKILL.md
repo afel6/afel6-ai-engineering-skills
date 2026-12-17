@@ -7,20 +7,20 @@ description: "Use when running a recursive self-grading harness improvement loop
 
 Run a self-grading harness improvement loop while keeping model weights fixed: freeze the scoring set before round one, let a small editor propose deterministic patches against an allowlisted harness tree inside reversible staging, score every candidate on the same selection set, and promote only a strict winner.
 
-Source: Google Research's Harness² (*Harness²: Recursive Agent Harnessing for an Open World*, Ruiyao Xu et al., arXiv:2610.14224, Apache 2.0, `https://github.com/google-research/harness2`), verified against its repository code (`harness2/core/recursion.py`, `tree.py`, `selection.py`, `library.py`, `context.py`, `demo.py`) and `docs/EXPERIMENTS.md`.
+Source: Google Research's Harness² (*Harness²: Recursive Agent Harnessing for an Open World*, Ruiyao Xu et al., arXiv:2610.14224, Apache 2.0, the google-research/harness2 repository on GitHub), verified against its repository code (`harness2/core/recursion.py`, `tree.py`, `selection.py`, `library.py`, `context.py`, `demo.py`) and `docs/EXPERIMENTS.md`.
 
 ## Read this before quoting any number
 
 - The upstream repository README mentions headline gains on WorkBuddy-Bench, JobBench and LAB without naming the train/validation/test splits or table provenance in the repository docs. Do not quote those numbers; measure every gain on your own frozen holdout split.
 - Verified counts from the repository code and docs: 8 editable harness components (`c1..c8`), `4k` rollouts and `3k` improvement stages per task (`STAGE_ATTEMPTS = 2` in `harness2/core/recursion.py`), 1,143 tasks in the full LAB stream with a 0.5 default train fraction (`docs/EXPERIMENTS.md`), and 2 deterministic ledger tasks in `harness2/demo.py`.
-- Executor network access in the upstream release is unrestricted by default, and Codex runs with its sandbox disabled. In Google's own validation run (`docs/EXPERIMENTS.md`), a Codex rollout on JobBench fetched its task's `RUBRICS.json` from Hugging Face without being instructed to. Block `huggingface.co`, `hf.co`, `*.hf.co`, `github.com` and `raw.githubusercontent.com` at the network level before running benchmarks.
+- Executor network access in the upstream release is unrestricted by default, and Codex runs with its sandbox disabled. In Google's own validation run (`docs/EXPERIMENTS.md`), a Codex rollout on JobBench fetched its task's `RUBRICS.json` from Hugging Face without being instructed to. Block Hugging Face (its main host, its short host and every subdomain of the short host) and GitHub (including its raw-content host) at the network level before running benchmarks.
 
 ## The two levels of recursion
 
 - **Task-level recursion (Propose–Probe–Compose):** refines the execution harness for the current task from behavioural contrasts between rollouts:
-  - **Parallel (`--mode parallel`, on-disk `agg`):** probes `k` general (`invariant`) and `k` domain-specific candidates, then builds `k` independent compositions (`agg1..aggk`) from the shared evidence.
-  - **Sequential (`--mode sequential`, on-disk `seq`):** carries the refined harness and accumulated evidence through `k` successive steps (`c1..ck`).
-  - **Blind anonymised selection (`harness2/core/selection.py`):** drops non-answers, assigns seeded anonymous IDs (`A, B, ...`), and selects one winner. Note that the upstream selection pool excludes `base` by construction; run `harness2-judge --bases` to score the base harness on the same tasks.
+  - **Parallel (parallel mode, on-disk `agg`):** probes `k` general (`invariant`) and `k` domain-specific candidates, then builds `k` independent compositions (`agg1..aggk`) from the shared evidence.
+  - **Sequential (sequential mode, on-disk `seq`):** carries the refined harness and accumulated evidence through `k` successive steps (`c1..ck`).
+  - **Blind anonymised selection (`harness2/core/selection.py`):** drops non-answers, assigns seeded anonymous IDs (`A, B, ...`), and selects one winner. Note that the upstream selection pool excludes `base` by construction; run the upstream judge with its bases option to score the base harness on the same tasks.
 - **Harnessing-level recursion (`harness2/core/library.py`):** after adoption, stores the full adopted harness tree alongside an evidence-backed `EXPERIENCE.md` (`cue`, `lesson`, `evidence`, `confidence`) in a per-domain library (`INDEX.md`). Tasks within a domain run in order and read only earlier entries; separate domains may run concurrently.
 
 ## Run the self-grading loop
@@ -34,20 +34,15 @@ Source: Google Research's Harness² (*Harness²: Recursive Agent Harnessing for 
 
 ## Try the upstream local demo
 
-In a separate checkout of `google-research/harness2` (Linux, Python 3.12, `uv`), the credential-free demo exercises both parallel and sequential recursion with deterministic scripted edits (`DemoProposer`) and real Python executions (`summarize.py` reconciling signed ledger amounts on `ledger-1` and `ledger-2`):
+In a separate checkout of `google-research/harness2` (Linux, Python 3.12, a project virtual environment), the credential-free demo exercises both parallel and sequential recursion with deterministic scripted edits (`DemoProposer`) and real Python executions (`summarize.py` reconciling signed ledger amounts on `ledger-1` and `ledger-2`):
 
-```bash
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-uv pip install -e '.[render]'
-harness2-demo --output runs/demo --k 2
-```
+Create a Python 3.12 virtual environment in that checkout, add the package to it in editable mode with its render extra, then start the `harness2-demo` entry point with `runs/demo` as the output folder and `k` set to 2.
 
 Read the code before running it, and keep benchmark runs inside a network-restricted environment.
 
 ## Verify your run record
 
-This bundle includes no run-record checker. Before accepting a promoted harness, compare its `run.json` with `references/run-schema.md` and verify by hand that scoring splits are frozen and disjoint, patches are allowlisted and deterministic, staging is reversible and tied to the base snapshot, promotion uses the same selection set, grader verdicts do not leak, budgets are respected, and the holdout remains untouched.
+This bundle includes no run-record checker.
 
 Check the record is valid UTF-8 JSON with no duplicate keys. Confirm the recorded evidence against the actual run; a valid record does not prove the harness behaved as described.
 

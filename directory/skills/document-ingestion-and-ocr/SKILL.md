@@ -15,7 +15,7 @@ Use one JSON object per document with `doc_id` and `pages[]`. Each page should h
 
 Record tables as `tables[]` with an id, bounding box and `cells[]`; each cell should have row and column, optional row and column spans, bounding box and text. Record `figures[]` with an id, bounding box and optional `caption_id`, and captions with an id, text and bounding box.
 
-Write an adapter from the parser's output if needed. For a born-digital PDF, PyMuPDF `page.get_text("dict")` provides block boxes but not OCR confidence, column numbers, figure-caption links or table cells; add the missing annotations. For scanned pages, Tesseract TSV provides word boxes in pixels and a confidence score from 0 to 100. Convert pixels to points using `points = pixels * 72 / DPI`, divide confidence by 100, and use page/block/line rows to group words rather than treating their confidence of -1 as a word score.
+Write an adapter from the parser's output if needed. For a born-digital PDF, PyMuPDF's page text extraction in dict mode provides block boxes but not OCR confidence, column numbers, figure-caption links or table cells; add the missing annotations. For scanned pages, Tesseract TSV provides word boxes in pixels and a confidence score from 0 to 100. Convert pixels to points using `points = pixels * 72 / DPI`, divide confidence by 100, and use page/block/line rows to group words rather than treating their confidence of -1 as a word score.
 
 Map parser block types to the layout types before review. A paragraph, title or list item is text. Treat unknown or missing types, unusable geometry and missing annotations as unresolved rather than silently accepting them.
 

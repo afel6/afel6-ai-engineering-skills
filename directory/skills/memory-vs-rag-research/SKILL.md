@@ -24,10 +24,7 @@ AtlasKV: Augmenting LLMs with Billion-Scale Knowledge Graphs in 20GB VRAM (Huang
 - The paper claims billion-scale graphs in less than 20GB of VRAM, with sub-linear time and memory.
 - The paper claims it needs no external retriever and no retraining for new knowledge.
 
-AtlasKV has an official code release, linked from the paper: https://github.com/HKUST-KnowComp/AtlasKV (MIT). It has the KG2KV dataset generation, embedding, training and evaluation scripts, and the authors' Hugging Face collection holds the data and checkpoints. Start a trial from that repo, not from the paper. It still needs one training run of the KG-specific query heads and KG projection heads (the paper's run is 3K steps). The LLM backbone is not trained, and the sentence-encoder embeddings are computed offline. MeMo has no public repository: the paper says its datasets and code are in its supplementary materials, which are not on arXiv. Unless you can get those, using MeMo means rebuilding the generator pipeline and the memory-model fine-tuning from the paper. This skill helps you decide and run a trial. For AtlasKV, the build path is the repo.
-
-- Read references/memo.md when you need MeMo's reflection pipeline or its claims in detail.
-- Read references/atlaskv.md when you trial AtlasKV or any graph-in-attention method.
+AtlasKV has an official code release, linked from the paper: the HKUST-KnowComp/AtlasKV repository on GitHub (MIT). It has the KG2KV dataset generation, embedding, training and evaluation scripts, and the authors' Hugging Face collection holds the data and checkpoints. Start a trial from that repo, not from the paper. It still needs one training run of the KG-specific query heads and KG projection heads (the paper's run is 3K steps). The LLM backbone is not trained, and the sentence-encoder embeddings are computed offline. MeMo has no public repository: the paper says its datasets and code are in its supplementary materials, which are not on arXiv. Unless you can get those, using MeMo means rebuilding the generator pipeline and the memory-model fine-tuning from the paper. This skill helps you decide and run a trial. For AtlasKV, the build path is the repo.
 
 ## When one may fit
 
@@ -52,7 +49,7 @@ AtlasKV has an official code release, linked from the paper: https://github.com/
 - Select questions before the baseline runs, never by its result. A question the baseline fails stays in and counts against it.
 - Run a simple keyword-overlap baseline first. It ranks facts by Jaccard keyword overlap and joins the top-k. It has no BM25 or dense retriever and no generator, so it is a minimum bar, not a RAG system.
 - Ensure the fact set and held-out questions are valid, non-empty and scored exactly once. Record invalid, missing or unscored cases rather than silently dropping them.
-- Run your real RAG pipeline (its own retriever and generator) on the same frozen held-out questions. Have it return the documents it used, and manually score each arm according to `references/eval-protocol.md`. Without this arm, report the result as "beats a keyword floor", never "beats RAG".
+- Run your real RAG pipeline (its own retriever and generator) on the same frozen held-out questions. Without this arm, report the result as "beats a keyword floor", never "beats RAG".
 - Score every arm with the same three results: answer correctness, source coverage and joint success. Apply the same rubric and normalization to the keyword floor, memory model and RAG pipeline.
 - Score on the held-out split only.
 - Report single-document and multi-document questions separately, never pooled.
@@ -62,8 +59,7 @@ AtlasKV has an official code release, linked from the paper: https://github.com/
 - Report encoding resources (time, compute, storage) separately from query resources (latency, memory, throughput).
 - After an update, check at least three unchanged answers about different triples.
 - Treat each paper's figures as the paper's claims until your own trial on your own data confirms them.
-- Read references/eval-protocol.md before you build the fact set or score either arm: the scorer rules (numbers, signs, units, negation, Unicode tokens) and a worked example.
-- `references/atlaskv.md` describes a small update-path fixture. Repeat its before/after questions with a stub encoder, check that unchanged facts remain intact, then repeat with the intended encoder before relying on the result.
+- Repeat its before/after questions with a stub encoder, check that unchanged facts remain intact, then repeat with the intended encoder before relying on the result.
 
 ## Check before you ship
 

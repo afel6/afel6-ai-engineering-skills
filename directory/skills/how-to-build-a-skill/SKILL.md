@@ -18,7 +18,7 @@ Use this manual standard for every new or changed skill. Review the skill as a r
 
 - For each factual claim, record the source and verify that the source supports the exact wording. Distinguish a primary source, a measured result, a vendor claim, and an illustrative example.
 - Put the source type next to every percentage, multiple, token count, cost or benchmark presented as a result. A measured result names the command or method that produced it.
-- Check `references/forbidden-figures.md` before using a restricted or disallowed figure. Preserve its stated caveats; do not turn one worked example into an expected saving.
+- Preserve its stated caveats; do not turn one worked example into an expected saving.
 - Do not invent a citation, link, licence, result or verification status. Remove a claim if you cannot substantiate it.
 - Prefer mechanisms and qualitative conclusions to unverified numbers. Never imply that a result from one task or model will hold for another.
 
@@ -30,14 +30,14 @@ Use this manual standard for every new or changed skill. Review the skill as a r
 4. Add a regression test for every bug fix. Check that the documentation, examples, defaults and actual behavior agree.
 5. Inspect text handling with non-ASCII names and content. Use explicit encodings and platform-neutral temporary paths; do not assume a Unix-only shell or executable is available.
 6. Review every command and code example for destructive effects, secret exposure, untrusted input, network access and whether it is safe to copy and run.
-7. Test the skill from a clean installation or copy containing only the files it is meant to ship. Verify every relative link and named file exists in that copy.
+7. Test the skill from a clean copy containing only the files it is meant to ship. Verify every relative link and named file exists in that copy.
 8. Run the relevant tests and checks, record what ran, and state what did not run. Do not report a simulated or partial check as a full pass.
 
 ## 4. Package and attribute
 
-- Include every required reference file with the skill. Link to it using a relative path, then verify the link resolves from the installed copy.
+- Include every required reference file with the skill. Link to it using a relative path, then verify the link resolves from the deployed copy.
 - Do not rely on repository scripts, hooks, tests, source catalogs, settings or runtime state unless the user is explicitly working in that repository and the skill clearly says so.
-- Name third-party code, packages and external repositories only when needed. Verify the licence and attribution requirements before recommending, installing or copying them.
+- Name third-party code, packages and external repositories only when needed. Verify the licence and attribution requirements before recommending, adding or copying them.
 - Keep any source notes and test evidence with the project that owns them; do not claim those artifacts are included in a standalone skill when they are not.
 
 ## 5. Evidence-type rule
@@ -64,6 +64,6 @@ Use this manual standard for every new or changed skill. Review the skill as a r
 
 - A reviewer must open and assess sources; a link or a cited title alone does not prove a claim.
 - Search can miss paraphrases, rounded figures, numbers split across lines, and claims that omit the subject. Read the surrounding text and headings.
-- Static review cannot prove runtime behavior, installation, platform compatibility or safety. Run the skill in a clean environment and on each platform you claim to support.
+- Static review cannot prove runtime behavior, setup, platform compatibility or safety. Run the skill in a clean environment and on each platform you claim to support.
 - A test that names a script does not prove that it tests the behavior. Inspect its assertions and confirm it fails when the regression is reintroduced.
 - A clean report is not evidence that omitted files, scripts or external behavior were checked. State the scope and limitations of each review.

@@ -1,6 +1,6 @@
 ---
 name: harness-prompt
-description: "Use when the user explicitly asks to run a long, multi-session task under a harness: approved plan.md, checks.md with pass/fail/unresolved evidence, progress.md handoff, a three-attempt fix cap, CLAUDE.md rules proposed for approval, or a planner/generator/evaluator whole-app build under a spend ceiling. Not for ordinary multi-step coding or a request for a plan only."
+description: "Use when the user explicitly asks to run a long, multi-session task under a harness: approved plan.md, checks.md with pass/fail/unresolved evidence, progress.md handoff, a three-attempt fix cap, project-instructions rules proposed for approval, or a planner/generator/evaluator whole-app build under a spend ceiling. Not for ordinary multi-step coding or a request for a plan only."
 ---
 
 # Harness Prompt
@@ -9,7 +9,7 @@ Run a long task inside a harness of plan, context, tools, checks and rules that 
 
 The template is adapted from a research note inspired by the Claude Code habits Boris Cherny has shared publicly.
 It is not written or endorsed by him. Say so whenever you share it.
-The note has no link. InfoQ's report of those habits: https://www.infoq.com/news/2026/01/claude-code-creator-workflow
+The note has no link; InfoQ reported those habits in January 2026.
 
 ## When it applies
 
@@ -28,8 +28,8 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 
 ## Outputs by assignment
 
-- Build: plan approval, plan.md, the output, checks.md, progress.md, and the proposed CLAUDE.md diff with the user's decision on each rule.
-- Read-only review: no plan approval, no plan.md, no CLAUDE.md change. Deliver the review report (findings with file, line and the failed check), checks.md and progress.md.
+- Build: plan approval, plan.md, the output, checks.md, progress.md, and the proposed project-instructions diff with the user's decision on each rule.
+- Read-only review: no plan approval, no plan.md, no project-instructions change. Deliver the review report (findings with file, line and the failed check), checks.md and progress.md.
 
 ## The seven layers
 
@@ -45,7 +45,7 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 3. Tools and hooks
    - A rule that must always hold becomes a hook or a script. Use prompts for judgment only.
    - If a tool is missing, name the blocker and keep the steps that can still be completed.
-   - Propose adding the list of hooks and scripts to CLAUDE.md.
+   - Propose adding the list of hooks and scripts to the project instructions file.
 4. Permissions
    - Check them first and stay in scope. Prose is not a boundary: enforce with tool rules or a sandbox.
    - Ask before publishing, sending or sharing.
@@ -60,7 +60,7 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 6. Feedback
    - Correction: send a failed step back with the reason, the evidence and "fix this step only". Cap it at three attempts.
    - Memory: run the permanence test on each lesson. It must be inside this project's scope AND likely to recur in a different session.
-   - If it passes, propose the rule to the user: the exact text and where it goes. Add it to CLAUDE.md only when the user agrees. Never edit CLAUDE.md on your own.
+   - If it passes, propose the rule to the user: the exact text and where it goes. Add it to the project instructions file only when the user agrees. Never edit that file on your own.
    - Record in progress.md whether each rule was proposed, accepted or declined. A one-off fix stays in progress.md.
 7. Completion
    - Write a checklist before execution, with observable evidence per item.
@@ -84,7 +84,7 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 ## Minimal variant
 
 - Use three files: a goal file, a progress file read every session, and a check script that gates human review.
-- Pick names that fit the project. Propose adding them to CLAUDE.md so later sessions find them.
+- Pick names that fit the project. Propose adding them to the project instructions file so later sessions find them.
 
 ## Whole-app variant
 
@@ -97,9 +97,6 @@ The note has no link. InfoQ's report of those habits: https://www.infoq.com/news
 - A whole-run spend ceiling is checked before each sprint and each call.
 - State up front that it needs git, a browser automation tool and a runnable app.
 - Review the run record before reporting a pass: require a sprint id, a passing final attempt for a passed sprint, no sprint after a blocked one, and evidence that is not a placeholder or unfilled slot (`TBC`, `TODO: attach screenshot`, `{EVIDENCE}`). Confirm the record matches the work; the record alone does not prove it.
-- Read references/three-agent-app-build.md when you run this variant: the full method, the quality bar and spend ceiling defaults, the run record and its prompt template.
-
-Read references/template.md when you need the copy-paste harness prompt.
 
 Related: agent-harness-audit, agent-harness-safety, evals-and-testing, agent-production.
 

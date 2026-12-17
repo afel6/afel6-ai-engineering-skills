@@ -5,7 +5,7 @@ description: "Use when setting up evals or judging whether a change to an LLM, R
 
 # Evals and Testing
 
-Replace testing by feel with repeatable measurement: a change is a win only when the same cases, run on old and new, say so. For field-level precision, recall and F1 of LLM extraction, use `structured-extraction`; its `--per-record` file is the per-case input of the paired comparison here.
+Replace testing by feel with repeatable measurement: a change is a win only when the same cases, run on old and new, say so. For field-level precision, recall and F1 of LLM extraction, use `structured-extraction`; its per-record results file is the per-case input of the paired comparison here.
 
 ## Build a golden set first
 
@@ -76,5 +76,3 @@ Replace testing by feel with repeatable measurement: a change is a win only when
 - Treat a near-perfect score on synthetic data as a warning. Re-run on real or held-out data before believing it.
 - When a score jumps, check for leakage (was the answer or label visible during retrieval?) and for the split (dev is not test).
 - Keep a note of what each number does not prove.
-
-Read references/worked-example.md for a real set of figures to compare your own report against.

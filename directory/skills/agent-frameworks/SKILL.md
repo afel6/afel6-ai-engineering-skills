@@ -30,28 +30,26 @@ None of these projects publishes comparable latency, cost or benchmark numbers, 
 
 ## The options
 
-| Option | Pick it when | File |
-|---|---|---|
-| LangGraph | You need low-level control and durable execution for a long-running stateful agent | [langgraph.md](references/frameworks/langgraph.md) |
-| LangChain agents | You want a working agent fast on a standard loop | [langchain-agents.md](references/frameworks/langchain-agents.md) |
-| CrewAI | Specialised role-playing agents collaborate, with a Flow around them | [crewai.md](references/frameworks/crewai.md) |
-| AutoGen / AG2 | You study the conversational pattern (AutoGen) or prototype with AG2 | [autogen-ag2.md](references/frameworks/autogen-ag2.md) |
-| OpenAI Agents SDK | You want the runtime to manage turns, handoffs, guardrails and sessions, mainly on OpenAI models | [openai-agents-sdk.md](references/frameworks/openai-agents-sdk.md) |
-| Google ADK | You build multi-agent systems on Google Cloud | [google-adk.md](references/frameworks/google-adk.md) |
-| LlamaIndex Workflows | The steps and event routing are known in advance (RAG, extraction) | [llamaindex-workflows.md](references/frameworks/llamaindex-workflows.md) |
-| Haystack | You want explicit, auditable pipelines, with an agent as one component | [haystack.md](references/frameworks/haystack.md) |
-| Semantic Kernel / Microsoft Agent Framework | You embed an agent in an existing C#, Python or Java enterprise codebase | [semantic-kernel.md](references/frameworks/semantic-kernel.md) |
-| Pydantic AI | A Python app needs typed outputs, provider swapping and evals | [pydantic-ai.md](references/frameworks/pydantic-ai.md) |
-| Mastra | A TypeScript team wants agents, workflows and memory in one stack | [mastra.md](references/frameworks/mastra.md) |
-| Vercel AI SDK | A TypeScript or Next.js app needs streaming UI plus tool calling | [vercel-ai-sdk.md](references/frameworks/vercel-ai-sdk.md) |
-| Claude Agent SDK | You want a batteries-included coding or filesystem agent on your own infrastructure | [claude-agent-sdk.md](references/frameworks/claude-agent-sdk.md) |
-| Claude Managed Agents | You do not want to host the loop or the sandbox | [claude-managed-agents.md](references/frameworks/claude-managed-agents.md) |
-| Plain code routing | One loop, a handful of tools, short runs, restart is fine | [plain-code-routing.md](references/frameworks/plain-code-routing.md) |
-| Model-native tool calling | Routing needs model judgement over live data and the tool set is small | [model-native-tool-calling.md](references/frameworks/model-native-tool-calling.md) |
+| Option | Pick it when |
+|---|---|
+| LangGraph | You need low-level control and durable execution for a long-running stateful agent |
+| LangChain agents | You want a working agent fast on a standard loop |
+| CrewAI | Specialised role-playing agents collaborate, with a Flow around them |
+| AutoGen / AG2 | You study the conversational pattern (AutoGen) or prototype with AG2 |
+| OpenAI Agents SDK | You want the runtime to manage turns, handoffs, guardrails and sessions, mainly on OpenAI models |
+| Google ADK | You build multi-agent systems on Google Cloud |
+| LlamaIndex Workflows | The steps and event routing are known in advance (RAG, extraction) |
+| Haystack | You want explicit, auditable pipelines, with an agent as one component |
+| Semantic Kernel / Microsoft Agent Framework | You embed an agent in an existing C#, Python or Java enterprise codebase |
+| Pydantic AI | A Python app needs typed outputs, provider swapping and evals |
+| Mastra | A TypeScript team wants agents, workflows and memory in one stack |
+| Vercel AI SDK | A TypeScript or Next.js app needs streaming UI plus tool calling |
+| Claude Agent SDK | You want a batteries-included coding or filesystem agent on your own infrastructure |
+| Claude Managed Agents | You do not want to host the loop or the sandbox |
+| Plain code routing | One loop, a handful of tools, short runs, restart is fine |
+| Model-native tool calling | Routing needs model judgement over live data and the tool set is small |
 
 Once you choose one, that option's own documentation wins. For building directly on Claude, use the provider's current API documentation.
-
-Read references/worked-example.md when you want one project's framework choice worked through.
 
 ## This skill ships with no script
 

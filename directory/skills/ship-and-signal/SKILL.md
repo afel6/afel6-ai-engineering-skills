@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 This skill guides building one portfolio project that shows hiring managers AI-engineering skill. It is a career skill, not an ops or launch guide. It makes the project real before it makes it visible, so the proof exists before the post about it does. It covers choosing one industry, researching real demand, mapping the system before building, the signal loop that turns the work into interviews, and the interview story.
 
-Read references/worked-example.md when you want a concrete example of the method in a finished project. Those projects are examples, not a target every project must match: copy the method, not the shape.
+Those projects are examples, not a target every project must match: copy the method, not the shape.
 
 ## Target one industry
 

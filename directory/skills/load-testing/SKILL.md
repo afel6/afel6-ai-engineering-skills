@@ -14,82 +14,78 @@ This skill does not repeat the other skills. For the bottleneck, autoscaling, qu
 ## Pre-register thresholds before you run anything
 
 - The decision this answers is what counts as passing, and it must be answered before the test runs, not after you have seen the numbers.
-- Write down three things in the repo before the run: the target p99 latency in milliseconds, the maximum error rate as a fraction, and the definition of the breaking point, for example the load at which p99 first exceeds the target for two consecutive minutes, or the load at which the error rate first exceeds the maximum. Commit that file next to the test script. Copy the committed values into the result record's `thresholds` object; `references/loadtest-check.md` gives a suggested result format.
+- Write down three things in the repo before the run: the target p99 latency in milliseconds, the maximum error rate as a fraction, and the definition of the breaking point, for example the load at which p99 first exceeds the target for two consecutive minutes, or the load at which the error rate first exceeds the maximum. Commit that file next to the test script.
 - Use thresholds that come from the SLO, not from the last run. The SLO is the promise to users; the threshold is that promise written as a gate. If there is no SLO yet, write one first, even a rough one, and say it is rough. A threshold copied from a previous run is a description of the past, not a standard for the future.
 - Never pick a passing threshold after seeing the results. That is the load-testing version of testing by feel, and evals-and-testing says the same about any evaluation: a gate chosen after the run always passes.
-- Numbers, from the Grafana k6 tutorial on testing for performance: the tutorial's example SLOs are 99 percent of requests successful and 99 percent of requests under 1,000 milliseconds, written as thresholds `http_req_failed: ['rate<0.01']` and `http_req_duration: ['p(99)<1000']`. (Full detail in `references/worked-checks.md`.)
+- Numbers, from the Grafana k6 tutorial on testing for performance: the tutorial's example SLOs are 99 percent of requests successful and 99 percent of requests under 1,000 milliseconds, written as thresholds `http_req_failed: ['rate<0.01']` and `http_req_duration: ['p(99)<1000']`.
 - Worked check: open the test script and the thresholds file, and confirm the thresholds exist in the file with a commit date before the run date. Then perform the check manually against the result file. It fails the run when the declared thresholds are missing from the result file, which is a presence check only: it cannot tell when the thresholds were written, so the commit-date check above stays manual. It prints the request count beside every verdict, so a verdict resting on zero requests is visible.
 
 ## Generate realistic load
 
 - The decision this answers is what traffic to send, and the honest answer is traffic shaped like your real users, not traffic shaped like your test tool's defaults.
-- Recorded traffic and synthetic scenarios are the two sources, and each has a failure mode. (Full detail in `references/worked-checks.md`.)
-- Use recorded traffic when you need the real endpoint mix and the real parameter distribution, and replay it against staging with writes disabled or pointed at a scratch store. (Full detail in `references/worked-checks.md`.)
-- A load test that only hits one endpoint proves nothing about the system. (Full detail in `references/worked-checks.md`.)
-- Think time is the pause a real user takes between actions, reading a page, choosing an item, typing a password. (Full detail in `references/worked-checks.md`.)
-- Ramp shape is the load over time, and it must be a shape you chose, not the tool's default. (Full detail in `references/worked-checks.md`.)
-- Open model versus closed model is the choice that most often makes a test lie. (Full detail in `references/worked-checks.md`.)
-- The closed-model trap has a name: coordinated omission. (Full detail in `references/worked-checks.md`.)
-- Size the load with Little's Law before you run: concurrent users is approximately throughput multiplied by response time plus think time, so the virtual users needed is approximately the arrival rate multiplied by the iteration duration. (Full detail in `references/worked-checks.md`.)
-- In JMeter, the Thread Group controls the number of threads, the ramp-up period, and the loop count, per the Apache JMeter manual. (Full detail in `references/worked-checks.md`.)
+- Recorded traffic and synthetic scenarios are the two sources, and each has a failure mode.
+- Use recorded traffic when you need the real endpoint mix and the real parameter distribution, and replay it against staging with writes disabled or pointed at a scratch store.
+- A load test that only hits one endpoint proves nothing about the system.
+- Think time is the pause a real user takes between actions, reading a page, choosing an item, typing a password.
+- Ramp shape is the load over time, and it must be a shape you chose, not the tool's default.
+- Open model versus closed model is the choice that most often makes a test lie.
+- The closed-model trap has a name: coordinated omission.
+- Size the load with Little's Law before you run: concurrent users is approximately throughput multiplied by response time plus think time, so the virtual users needed is approximately the arrival rate multiplied by the iteration duration.
+- In JMeter, the Thread Group controls the number of threads, the ramp-up period, and the loop count, per the Apache JMeter manual.
 
 ## Read the results: percentiles, never means
 
 - The decision this answers is whether the system was fast enough for users, and a mean latency cannot answer it, because a mean hides the tail and users live in the tail.
-- Report p50, p99 and p99.9, and never report a mean alone. (Full detail in `references/worked-checks.md`.)
-- The arithmetic below is illustrative, worked out by hand so you can check it, not measured from any run. (Full detail in `references/worked-checks.md`.)
-- Read the latency distribution, not just the percentiles. (Full detail in `references/worked-checks.md`.)
-- Read error rate beside latency, never instead of it. (Full detail in `references/worked-checks.md`.)
-- Read throughput as achieved requests per second, and compare it with the offered load. (Full detail in `references/worked-checks.md`.)
-- Saturation signals are the early warnings that latency and errors have not shown yet. (Full detail in `references/worked-checks.md`.)
+- Report p50, p99 and p99.9, and never report a mean alone.
+- The arithmetic below is illustrative, worked out by hand so you can check it, not measured from any run.
+- Read the latency distribution, not just the percentiles.
+- Read error rate beside latency, never instead of it.
+- Read throughput as achieved requests per second, and compare it with the offered load.
+- Saturation signals are the early warnings that latency and errors have not shown yet.
 
 ## Find the actual breaking point
 
 - The decision this answers is how much load the system can take before it stops meeting its SLO, and which resource gives out first.
-- Ramp the load in steps and hold at each step long enough for the system to settle, at least a few minutes per step, so you measure steady state at that load, not the transient of the ramp itself. (Full detail in `references/worked-checks.md`.)
-- Identify the scarcest resource: the one whose utilisation hits its limit first as load rises. (Full detail in `references/worked-checks.md`.)
-- The knee and the cliff are different, and confusing them is the most expensive mistake in this skill. (Full detail in `references/worked-checks.md`.)
-- A system that sheds load gracefully has a knee and no cliff: it rejects excess work fast with 429 or 503 responses, keeps serving the requests it accepts, and recovers when load drops. (Full detail in `references/worked-checks.md`.)
+- Ramp the load in steps and hold at each step long enough for the system to settle, at least a few minutes per step, so you measure steady state at that load, not the transient of the ramp itself.
+- Identify the scarcest resource: the one whose utilisation hits its limit first as load rises.
+- The knee and the cliff are different, and confusing them is the most expensive mistake in this skill.
+- A system that sheds load gracefully has a knee and no cliff: it rejects excess work fast with 429 or 503 responses, keeps serving the requests it accepts, and recovers when load drops.
 
 ## Test types and when each fits
 
-Types: smoke, average-load, stress, spike, soak (endurance) and breakpoint; each answers one question, and you run them in that order. Read references/test-types.md when choosing which type to run, or what a type does and does not prove.
+Types: smoke, average-load, stress, spike, soak (endurance) and breakpoint; each answers one question, and you run them in that order.
 
 ## What to measure
 
 - The decision this answers is which numbers to watch during the run, and the answer is the four golden signals plus the resources and queues behind them.
-- The four golden signals, from the Google SRE Book chapter 6, are latency, traffic, errors and saturation. (Full detail in `references/worked-checks.md`.)
-- Resource utilisation, per resource, against its limit: CPU percent, memory percent and growth over time, database connections in use against pool size, disk percent and growth, network throughput against capacity. (Full detail in `references/worked-checks.md`.)
-- Queue depth and queue age, for every queue in the path: the message queue, the database connection pool wait queue, the thread pool queue. (Full detail in `references/worked-checks.md`.)
-- Error budget burn, not just error rate. (Full detail in `references/worked-checks.md`.)
+- The four golden signals, from the Google SRE Book chapter 6, are latency, traffic, errors and saturation.
+- Resource utilisation, per resource, against its limit: CPU percent, memory percent and growth over time, database connections in use against pool size, disk percent and growth, network throughput against capacity.
+- Queue depth and queue age, for every queue in the path: the message queue, the database connection pool wait queue, the thread pool queue.
+- Error budget burn, not just error rate.
 
 ## Test data and environment
 
 - The decision this answers is what data the test runs against and where it runs, and the wrong answer corrupts production data or measures the wrong system.
-- The environment must be production-like in the ways that matter: same instance sizes, same database size and shape, same connection pool settings, same downstream services or realistic fakes of them. (Full detail in `references/worked-checks.md`.)
+- The environment must be production-like in the ways that matter: same instance sizes, same database size and shape, same connection pool settings, same downstream services or realistic fakes of them.
 - Data volumes must be production-like too. Seed the test database to production scale: the same order of magnitude of rows, the same distribution of hot and cold data, the same large tenants alongside the small ones. A test that only touches the newest 100 rows measures a hot cache, not the system.
-- Seeded data is data you generate and control: deterministic, repeatable, safe to write to, and easy to reset between runs. (Full detail in `references/worked-checks.md`.)
-- Never load-test production without a plan, and never load-test a shared dependency without telling its owners. (Full detail in `references/worked-checks.md`.)
+- Seeded data is data you generate and control: deterministic, repeatable, safe to write to, and easy to reset between runs.
+- Never load-test production without a plan, and never load-test a shared dependency without telling its owners.
 
 ## What a passing load test does NOT prove
 
 - A passing load test proves the system met its pre-registered thresholds, under the load you generated, against the data you seeded, in the environment you ran it in, for the duration you ran it. That is a real result, and it is also a narrow one. Say the limits in the same sentence as the verdict.
 - It does not prove the system survives real traffic patterns. Real traffic has a different endpoint mix, different parameter distributions, different user behaviour after an error, and retries that multiply load. Your test is a model of traffic, and every model is wrong in some way you have not found yet.
-- It does not prove the system survives a deploy. (Full detail in `references/worked-checks.md`.)
+- It does not prove the system survives a deploy.
 - It does not prove the system survives a dependency outage. A load test with all dependencies healthy says nothing about what happens when the payment provider slows down, the database fails over, or the cache goes down. That is a resilience test, not a load test, and it needs fault injection, not more virtual users.
 - It does not prove the system is safe, correct, or cheap. A load test measures performance under load. It does not check that the answers are right, that tenant data stays isolated, or that the bill is acceptable. Those need their own checks, and a passing load test must never be quoted as proof of them.
-- A real example of what an untested peak costs: Amazon Prime Day 2018 opened and the site failed within minutes, per CNBC's report on internal Amazon documents. (Full detail in `references/worked-checks.md`.)
+- A real example of what an untested peak costs: Amazon Prime Day 2018 opened and the site failed within minutes, per CNBC's report on internal Amazon documents.
 
 ## Tools: pick one, keep the test in git
 
-Tools: k6 (JavaScript, thresholds as code), Locust (Python user classes) and JMeter (GUI, plugins, many protocols). Keep the script, thresholds, seed script and result file in git. Read references/tools.md when picking a tool or writing its run command.
+Tools: k6 (JavaScript, thresholds as code), Locust (Python user classes) and JMeter (GUI, plugins, many protocols). Keep the script, thresholds, seed script and result file in git.
 
 ## Manual result review
 
 - Review the recorded request count, error rate, p50, p99 and p99.9 against the thresholds committed before the run. Reject a result with zero requests, missing p99 or thresholds, contradictory counts, impossible percentile ordering, or a threshold breach.
-- Record any missing p99.9 or duration as a limitation, and show the request count beside the verdict. See `references/loadtest-check.md` for the suggested result format and review criteria.
+- Record any missing p99.9 or duration as a limitation, and show the request count beside the verdict.
 - A passing result means only that the measured run met its pre-registered thresholds. The skill's limits section still applies in full.
-
-## Worked checks and failure modes
-
-- Read `references/worked-checks.md` for the detailed worked checks and on-call failure modes moved out of this file to keep context load under 5,000 tokens.

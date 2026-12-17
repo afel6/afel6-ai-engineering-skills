@@ -12,7 +12,7 @@ Run model calls, tools, human approvals and whole agents as a workflow that surv
 - A workflow runs model calls and tools through code paths you wrote in advance; an agent lets the model choose its own steps and tools (Anthropic, "Building effective agents", December 2024). Start from the simplest thing that works: one model call with retrieval and examples, then a workflow, then an agent only when the steps cannot be named in advance.
 - Choose a workflow when you can draw the steps today, when each step can be checked on its own, and when cost, latency and audit must be predictable. Choose an agent when the path depends on what the model finds and you can afford more calls and compounding errors.
 - An agent can be one step inside a workflow: give that step kind `loop` with a step cap and a stop criterion. What happens inside the loop (state machine, tool scopes, approvals) belongs to agent-production.
-- Write the spec before the code: steps, edges, step kinds, timeouts, retry policies and side effects. `references/workflow-spec.md` gives a format for documenting and manually reviewing it.
+- Write the spec before the code: steps, edges, step kinds, timeouts, retry policies and side effects.
 
 ## 2. Pick the pattern
 
@@ -25,15 +25,15 @@ Run model calls, tools, human approvals and whole agents as a workflow that surv
 | Orchestrator-workers | the subtasks cannot be predicted in advance | a schema on the plan, a cap on workers and on concurrency, a dead letter for a failed worker |
 | Evaluator-optimizer | clear evaluation criteria exist and feedback improves the draft | a maximum iteration count, a stop criterion, and the best draft kept when the cap is hit |
 
-The five patterns and their "when to use" tests come from "Building effective agents"; the gates, caps and fallbacks are what make them safe to run unattended. Read `references/patterns.md` for the failure each one invites.
+The five patterns and their "when to use" tests come from "Building effective agents"; the gates, caps and fallbacks are what make them safe to run unattended.
 
 ## 3. Make it durable
 
 - Checkpoint after every step and resume from the last checkpoint, so a finished step never runs again. Every engine in section 4 records step results; a script with no store records none.
-- Keep the orchestration code deterministic. Clock reads, random values, network calls and every model call go inside a step (an activity in Temporal), whose recorded result replay reads back. A model call is never deterministic, so it is always a step. An engine's replay-safe helpers are the exception for clock and random reads: Temporal's `workflow.now()` and `workflow.uuid4()` (Java: `Workflow.currentTimeMillis()`, `Workflow.randomUUID()`) return the same value on replay.
+- Keep the orchestration code deterministic. Clock reads, random values, network calls and every model call go inside a step (an activity in Temporal), whose recorded result replay reads back. A model call is never deterministic, so it is always a step. An engine's replay-safe helpers are the exception for clock and random reads: Temporal's workflow-level now and uuid4 helpers (in Java, the Workflow class's currentTimeMillis and randomUUID) return the same value on replay.
 - Version the workflow: a run started on old code must not replay on changed code without the engine's versioning (Temporal recommends Worker Versioning; patching is its other route).
 - Give every side-effecting step an idempotency key built from values fixed once for the run (run id, order id, event id) and the step id, never from the attempt number, the clock or a fresh random value, and make sure the target system honours it.
-- Retry with a bounded attempt count, exponential backoff and jitter, retry at one layer only because retries multiply across layers, and list the errors that must not be retried (validation errors, refusals, most 4xx answers). Engine defaults differ widely (`references/durable-execution.md` lists them), so state the policy in the spec.
+- Retry with a bounded attempt count, exponential backoff and jitter, retry at one layer only because retries multiply across layers, and list the errors that must not be retried (validation errors, refusals, most 4xx answers). Engine defaults differ widely, so state the policy in the spec.
 - Put a timeout on every step and every wait. A timed-out step may still be running (Temporal says the activity code on the worker is not stopped), so the key above still matters.
 - For a side effect the target cannot deduplicate or roll back, register a compensating step before moving on, and on a failure that will not heal run the compensations in reverse order. A compensation must be idempotent and retried until it succeeds (Garcia-Molina and Salem, "Sagas", 1987; Restate's sagas guide).
 - Wait for a human durably, with a timeout and an `on_timeout` route that escalates or rejects and never approves. A LangGraph `interrupt` waits until you resume it, so the timeout is yours to schedule, and the node runs again from its start on resume.
@@ -41,8 +41,6 @@ The five patterns and their "when to use" tests come from "Building effective ag
 - After the retry budget, move the failed run or item to a dead letter with its input, its attempt count and its first and last error, alert on the dead letter's depth, and replay it by hand with its original ids, so every key resolves as before, once the cause is fixed. Never retry a poison message for ever.
 - Cap every evaluator-optimizer and agent loop with `max_iterations` and a stop criterion; at the cap, return the best result with a flag or route to a human.
 - Validate every model output against a schema before the next step reads it; on failure retry within the budget or route to a fallback step.
-
-`references/durable-execution.md` has each rule with its engine primitive and the drills that prove it.
 
 ## 4. Choose an engine by need
 
@@ -58,7 +56,6 @@ The five patterns and their "when to use" tests come from "Building effective ag
 | Low-latency durable handlers with a journal, awakeables and keyed state | Restate |
 
 - Pick by the primitive you need (durable timers, signals, per-key concurrency, schedules, your language), where the state must live, and who will operate it. A short run of a few steps in one process needs no engine: a status table and an idempotent job is enough.
-- Before you commit, run the drills in `references/durable-execution.md` on the candidate: kill a worker mid-step, time out a human wait, fail a compensation once. `references/engines.md` maps each engine's primitives to the rules above.
 
 ## 5. Hand tracing off
 
@@ -67,19 +64,12 @@ The five patterns and their "when to use" tests come from "Building effective ag
 
 ## 6. Review the spec
 
-This bundle includes no workflow checker. Compare the spec by hand with every field and rule in `references/workflow-spec.md`. Check that the graph is well-formed, every path can terminate, timeouts and retry policies are bounded, side effects are idempotent, compensations are defined, approvals and fan-out have limits, and dead-letter behavior is explicit.
+This bundle includes no workflow checker. Check that the graph is well-formed, every path can terminate, timeouts and retry policies are bounded, side effects are idempotent, compensations are defined, approvals and fan-out have limits, and dead-letter behavior is explicit.
 
-Then compare the spec with the implementation and run the fault-injection drills in `references/durable-execution.md`. A well-formed spec alone does not prove that the code follows it, that a target honors an idempotency key, or that a timeout and cap are sensible.
+A well-formed spec alone does not prove that the code follows it, that a target honors an idempotency key, or that a timeout and cap are sensible.
 
 ## 7. Where this skill stops
 
 - One tool-using agent's state machine, step caps, approval gates and write retries: agent-production. Choosing the agent framework: agent-frameworks.
 - A model writing to live structured state through proposals: deterministic-agent-harness. Replacing routine model-picked steps with code: executable-decision-graphs.
 - A long multi-session coding task under a harness: harness-prompt. Queues, idempotency keys and circuit breakers across a whole system: system-design-fundamentals. Batch and webhook ingest: data-pipelines.
-
-## References
-
-- `references/patterns.md`: the five patterns, their failure modes, and the workflow-or-agent test.
-- `references/durable-execution.md`: each durability rule with its engine primitive, and the failure drills.
-- `references/engines.md`: what each engine gives and what it leaves to you, as of December 2026.
-- `references/workflow-spec.md`: the spec format and a manual review guide.

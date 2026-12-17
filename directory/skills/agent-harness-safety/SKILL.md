@@ -23,7 +23,7 @@ Make the harness enforce safety rules; a prompt is not a security boundary. This
 - Log a minimal record of the actor, action, target, time, approval identifier and outcome. Do not log prompts, credentials, personal data or other sensitive payloads.
 - A string-level guard is only a speed bump. It cannot reliably interpret every language or runtime-built command; use operating-system isolation and scoped permissions as the real boundary.
 
-See [the pre-tool guard design checklist](references/pre-tool-guard.md) for a manual review of payload coverage, deny rules, failure behavior and known limitations.
+Review the guard by hand for payload coverage, deny rules, failure behavior and known limitations.
 
 ## Give every agent its own identity
 
@@ -38,7 +38,7 @@ See [the pre-tool guard design checklist](references/pre-tool-guard.md) for a ma
 - Bind approval to those exact fields, make it expire, and ensure it can be consumed only once even when requests arrive simultaneously.
 - Refuse when approval is missing, expired, ambiguous, replayed or broader than the proposed action. Let the agent draft an action, but do not let it execute that draft autonomously.
 
-Use [the approval test cases](references/approval-tests.md) when testing replay, widened approval and concurrent use.
+Test approvals for replay, widened scope and concurrent use.
 
 ## Treat the supply chain as part of the harness
 

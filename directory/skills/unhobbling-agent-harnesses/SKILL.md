@@ -7,7 +7,7 @@ description: "Use when a harness, prompt or skill built for an older model feels
 
 Remove the structure a newer model no longer needs, keep the structure that enforces a boundary, and prove every cut on the same tasks before and after.
 
-Source: "Unhobbling agent harnesses", Lance Martin, claude.dev blog (Playbooks), 8 December 2026, https://claude.dev/blog/unhobbling-agent-harnesses/. Its Figure 1: "The 'goldilocks' zone of harness structure changes from model to model." Its advice: "As Claude gets more capable, it's important to get out of Claude's way by removing structure that is no longer helpful." Its headline (provider self-eval): "For models like Claude Opus 5 and Claude Fable 5, Claude Code removed over 80% of its system prompt, including many fixed rules, with no measurable loss on coding evaluations."
+Source: "Unhobbling agent harnesses", Lance Martin, Claude developer blog (Playbooks), 8 December 2026. Its Figure 1: "The 'goldilocks' zone of harness structure changes from model to model." Its advice: "As Claude gets more capable, it's important to get out of Claude's way by removing structure that is no longer helpful." Its headline (provider self-eval): "For models like Claude Opus 5 and Claude Fable 5, Claude Code removed over 80% of its system prompt, including many fixed rules, with no measurable loss on coding evaluations."
 
 ## Read the three benchmark caveats first
 
@@ -79,8 +79,3 @@ Run the paired comparison with evals-and-testing (the same cases before and afte
 - Auditing a whole setup (eight pillars, seven subsystems) and keeping per-model profiles belongs to agent-harness-audit; this skill carries out its "When the model changes" step in depth.
 - Building evaluation sets and calibrating LLM judges belong to evals-and-testing and judge-calibration; this skill only prescribes the paired before-and-after run.
 - Enforcing boundaries in code belongs to agent-harness-safety.
-
-## References
-
-- Read references/evidence.md before quoting any figure from the article: each number with its figure, baseline and sample size.
-- Read references/worked-example.md when you unhobble a support-desk or coding agent loop built for an earlier model.
